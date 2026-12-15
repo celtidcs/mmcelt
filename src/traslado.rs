@@ -19,8 +19,9 @@ use crate::textos::Texto;
 /// - Comprueba que la carpeta de destino sea una ubicación válida para proyecto (no raíz de disco ni restringida).
 /// - Extrae y valida el nombre del archivo de origen.
 /// - Comprueba que en la carpeta de destino no exista un archivo con el mismo nombre para evitar sobreescrituras.
-/// - Intenta un renombramiento atómico en el mismo sistema de archivos. Si falla (por ejemplo, entre distintos volúmenes),
-///   realiza copia y posterior eliminación del archivo original.
+/// - Intenta un renombrado atómico. Solo si el sistema responde que origen y destino están en
+///   volúmenes distintos copia y borra el original; si el original no se puede borrar, retira la
+///   copia. Cualquier otro fallo del renombrado se rechaza sin copiar nada.
 ///
 /// # Retorno
 /// - `Ok(PathBuf)`: Ruta absoluta final del archivo trasladado en su nuevo destino.
@@ -42,21 +43,53 @@ pub fn trasladar_archivo_mapa(
         return Err(MotivoCarpetaInvalida::DestinoYaExiste);
     }
 
-    // Intenta renombrar atómicamente; si falla entre distintos volúmenes, copia y borra.
-    let movido_con_exito = if std::fs::rename(ruta_origen, &ruta_destino).is_ok() {
-        true
-    } else if std::fs::copy(ruta_origen, &ruta_destino).is_ok() {
-        let _ = std::fs::remove_file(ruta_origen);
-        true
-    } else {
-        false
-    };
+    mover_archivo(ruta_origen, &ruta_destino)?;
+    Ok(ruta_destino)
+}
 
-    if !movido_con_exito {
+/// Mueve un archivo con un renombrado atómico y, solo si origen y destino están en volúmenes
+/// distintos, con copia y borrado.
+///
+/// Antes cualquier fallo del renombrado (permisos, archivo en uso) pasaba a copiar, y si el
+/// original no se podía borrar quedaba el mapa duplicado sin avisar. Ahora un fallo que no sea
+/// de volumen se rechaza, y si el original no se puede borrar se retira la copia para no dejar
+/// dos mapas.
+fn mover_archivo(origen: &Path, destino: &Path) -> Result<(), MotivoCarpetaInvalida> {
+    mover_archivo_con(origen, destino, |origen, destino| {
+        std::fs::rename(origen, destino)
+    })
+}
+
+/// [`mover_archivo`] con el renombrado que se le pase, para poder comprobar qué hace ante
+/// cada fallo del sistema sin tener que provocarlo de verdad.
+pub(crate) fn mover_archivo_con(
+    origen: &Path,
+    destino: &Path,
+    renombrar: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
+) -> Result<(), MotivoCarpetaInvalida> {
+    match renombrar(origen, destino) {
+        Ok(()) => return Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::CrossesDevices => {}
+        Err(error) => {
+            crate::error::registrar(&AppError::escritura(destino, error), "mover el mapa");
+            return Err(MotivoCarpetaInvalida::NoSePudoMoverMapa);
+        }
+    }
+    if let Err(error) = std::fs::copy(origen, destino) {
+        crate::error::registrar(&AppError::escritura(destino, error), "copiar el mapa");
         return Err(MotivoCarpetaInvalida::NoSePudoMoverMapa);
     }
-
-    Ok(ruta_destino)
+    if let Err(error) = std::fs::remove_file(origen) {
+        crate::error::registrar(
+            &AppError::escritura(origen, error),
+            "borrar el mapa original",
+        );
+        if let Err(error) = std::fs::remove_file(destino) {
+            crate::error::registrar(&AppError::escritura(destino, error), "retirar la copia");
+        }
+        return Err(MotivoCarpetaInvalida::NoSePudoMoverMapa);
+    }
+    Ok(())
 }
 
 /// Ejecuta el traslado completo de un mapa mental a una carpeta de proyecto, actualizando
@@ -66,9 +99,16 @@ pub fn ejecutar_traslado_de_mapa(
     ruta_origen: &Path,
     carpeta_destino: &Path,
 ) -> Result<PathBuf, MotivoCarpetaInvalida> {
+    // El archivo es del agente mientras trabaja: moverlo le dejaría escribiendo en otro sitio.
+    if !crate::aplicacion::AccionSobreElMapa::TrasladarElMapa.se_permite_en(app) {
+        app.establecer_estado(Texto::AvisoBloqueoEdicionRechazada.en(app.idioma()));
+        return Err(MotivoCarpetaInvalida::NoSePudoMoverMapa);
+    }
     let ruta_destino = trasladar_archivo_mapa(ruta_origen, carpeta_destino)?;
 
-    app.anotar_guardado(&ruta_destino);
+    // Se movió el archivo tal como estaba en disco: lo que la persona editó después de
+    // guardarlo sigue pendiente. Antes se anotaba como guardado y se perdía al cerrar.
+    crate::aplicacion::registrar_traslado(app.persistencia_mut(), &ruta_destino);
     app.sincronizar_espacio_de_trabajo_con_el_mapa();
     app.presentacion_mut().aviso_mapa_en_raiz = None;
     let idioma = app.idioma();
@@ -83,6 +123,11 @@ pub fn ejecutar_traslado_de_mapa(
 /// mediante el sistema centralizado de errores de la aplicación.
 pub fn pedir_y_trasladar_mapa_en_raiz(app: &mut AplicacionMapaMental, ruta_origen: &Path) {
     let idioma = app.idioma();
+    // Ni siquiera se pide la carpeta: el traslado se rechazaría igual.
+    if !crate::aplicacion::AccionSobreElMapa::TrasladarElMapa.se_permite_en(app) {
+        app.establecer_estado(Texto::AvisoBloqueoEdicionRechazada.en(idioma));
+        return;
+    }
     if let Some(carpeta) =
         crate::ui::dialogos::pedir_carpeta(Texto::BotonMoverMapaACarpeta.en(idioma))
     {
@@ -92,7 +137,7 @@ pub fn pedir_y_trasladar_mapa_en_raiz(app: &mut AplicacionMapaMental, ruta_orige
                     ruta: carpeta,
                     motivo,
                 },
-                Texto::ModalMapaEnRaizTitulo.en(idioma),
+                Texto::ModalMapaEnRaizTitulo,
             );
         }
     }
@@ -123,7 +168,7 @@ pub fn pedir_y_crear_nuevo_en_carpeta(app: &mut AplicacionMapaMental) {
                     ruta: carpeta,
                     motivo: MotivoCarpetaInvalida::UbicacionDemasiadoAmplia,
                 },
-                Texto::ModalMapaEnRaizTitulo.en(idioma),
+                Texto::ModalMapaEnRaizTitulo,
             );
         }
     }

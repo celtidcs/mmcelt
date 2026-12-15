@@ -41,14 +41,18 @@ interfaz o arrancar el servidor MCP. Los módulos principales son estos.
 El modelo de datos está en src/model, con mod.rs como fachada. Dentro, tipos.rs define las
 estructuras del mapa; validacion.rs, las invariantes estructurales y los límites; jerarquia.rs, las
 operaciones de hacer hijo o hermano sin crear ciclos; conexiones.rs, qué conexión cruzada admite la
-interfaz; clasificacion.rs, el estado, la prioridad, el control humano y el rol de cada nodo;
+interfaz; clasificacion.rs, el estado, la prioridad, el control humano y el rol de cada nodo; atribucion.rs,
+de quién viene lo que un nodo le pide a la IA (una corrección o un descarte de la persona, un
+descarte de la propia IA o una corrección que la IA ya atendió);
 filtro_de_busqueda.rs, qué se pide al buscador; y metadatos_externos.rs, los metadatos de MMCelt que
 se incrustan en los formatos externos. Las plantillas y los ejemplos localizados de mapas de partida
 están en plantillas.rs, y escaner_repositorio.rs convierte la estructura acotada de una carpeta en un
 mapa.
 
 La persistencia la forman storage.rs, con la lectura y la escritura de archivos; respaldo.rs, la
-única forma de copiar un archivo antes de sobrescribirlo; proyectos.rs, los casos de uso que separan
+copia junto al original de la configuración de los agentes, con su poda en respaldo/poda.rs;
+carpeta_de_trabajo.rs, la carpeta visible para la persona dentro de la carpeta de trabajo, con
+sus nombres traducidos, su léame y las copias de seguridad de los mapas; proyectos.rs, los casos de uso que separan
 la interfaz del disco; servicios_aplicacion.rs, que compone esos servicios para la interfaz;
 guardado_como.rs, la decisión sobre el destino de «Guardar como»; traslado.rs, la reubicación de
 mapas; autoguardado.rs, la copia periódica y la recuperación tras un cierre inesperado;
@@ -64,6 +68,7 @@ El servidor MCP está en src/mcp_server. Su fachada es mod.rs; protocolo.rs es l
 texto JSON-RPC que llega por la entrada estándar y el resto del servidor; catalogo.rs guarda los
 nombres, descripciones y esquemas públicos de las herramientas; argumentos.rs define los contratos
 de entrada; actualizaciones.rs convierte los cambios pedidos en operaciones sobre el modelo;
+ediciones.rs decide el renombrado, la retirada de etiquetas y el borrado que pide un agente;
 operaciones.rs ejecuta cada herramienta; seguridad.rs delimita el espacio de trabajo y las
 escrituras; y error.rs define el error único de las operaciones MCP.
 
@@ -72,7 +77,7 @@ registra MMCelt en ellos, apoyado en la biblioteca deteccion-agentes, que encuen
 cada uno; proyecto_trabajo.rs, que da una identidad estable y un límite seguro a la
 carpeta de un proyecto; configuracion_agente_proyecto.rs, que conserva el idioma del documento y el
 consentimiento de cada fuente de instrucciones; sesiones_agentes.rs, que compone el prompt neutral y
-persiste el expediente de cada envío; lanzador_agentes.rs, que traduce una sesión en una orden de
+persiste el expediente de cada envío y el historial de encargos; lanzador_agentes.rs, que traduce una sesión en una orden de
 consola y abre la terminal; envio_agente.rs, el caso de uso completo de entregar un mapa a un
 agente; envio_agente_comando.rs, su orquestación fuera del objeto de la aplicación;
 devolucion_agentes.rs, el recibo de vuelta que deja el servidor MCP; vigilante.rs, que avisa cuando
@@ -331,10 +336,17 @@ escribir sobre un mapa y convertirlo en texto, rodeando la protección de los ma
 la IA. Al leer no se exige extensión, porque el agente puede querer abrir un archivo con cualquier
 nombre.
 
-La cuarta es que no hay sobrescritura silenciosa. Antes de pisar un archivo, se copia con marca de
-tiempo, para que las sucesivas copias no se pisen entre sí: con un nombre fijo, la segunda escritura
-del agente machacaría la copia del trabajo del usuario. La copia vive en respaldo.rs, un único sitio
-que usan tanto el servidor como el registro de agentes. Hay una sola excepción,
+La cuarta es que no hay sobrescritura silenciosa. Antes de pisar un archivo, se copia con la fecha y
+la hora en el nombre, para que las sucesivas copias no se pisen entre sí: con un nombre fijo, la
+segunda escritura del agente machacaría la copia del trabajo del usuario. Las copias del servidor
+van a la carpeta de copias de seguridad de la carpeta visible para la persona, en una subcarpeta por
+mapa y con nombres que se abren con MMCelt, como plan 2026-12-15 16.11.05.mmcelt; las decide
+carpeta_de_trabajo/copias_de_los_mapas.rs. Las de la configuración de los agentes quedan junto al
+original, con la terminación .bak, y las hace respaldo.rs. En los dos casos se conservan las más
+recientes de cada archivo, tantas como diga copias_de_seguridad_por_archivo en las preferencias
+(diez de fábrica, nunca menos de una). Qué se borra lo decide una función pura a partir del nombre
+de cada copia, no de su fecha de modificación, y solo se borra lo que tiene el nombre exacto de una
+copia de ese mismo original. Hay una sola excepción,
 mmcelt_sync_ai_progress sobre un mapa que solo ha escrito la IA, que se sincroniza continuamente y
 llenaría la carpeta; sobre un mapa con trabajo de la persona sí deja copia. Está declarada en el
 código, en PoliticaDeCopia, y no se puede pedir desde fuera. Ningún argumento de las herramientas
@@ -442,9 +454,8 @@ donde sorprenda: nunca toca el archivo del usuario ni deja artefactos junto a é
 La copia va a la carpeta de datos del usuario y no a la carpeta de la aplicación porque, si el
 binario está en Program Files o en /usr/local/bin, el proceso no tiene permiso de escritura allí y
 el autoguardado fallaría en silencio justo cuando más falta hace; además, nadie busca sus datos en la
-carpeta del programa. En Windows la ubicación es %APPDATA%\MMCelt\recuperacion; en macOS,
-~/Library/Application Support/MMCelt/recuperacion; y en Linux, $XDG_DATA_HOME/mmcelt/recuperacion o,
-si esa variable no existe, ~/.local/share/mmcelt/recuperacion. La variable de entorno MMCELT_DATOS
+carpeta del programa. En Windows la ubicación es %APPDATA%\MMCelt\recuperacion, y en Linux, $XDG_DATA_HOME/MMCelt/recuperacion o,
+si esa variable no existe, ~/.local/share/MMCelt/recuperacion. La variable de entorno MMCELT_DATOS
 permite reubicarlo, lo que sirve para instalaciones portables y para aislar las pruebas.
 
 Para no reescribir la copia cuando nada ha cambiado, se compara una huella del contenido. Entran en
@@ -523,12 +534,27 @@ guarda en ~/.gemini/config/mcp_config.json, en formato JSON, y solo tiene la cue
 búsqueda de cuentas la hace la biblioteca deteccion-agentes, incluida en el repositorio en
 bibliotecas/deteccion-agentes: mira la carpeta por defecto de cada herramienta, las carpetas de la
 carpeta personal que se llaman como ella seguida de algo más y la que señale su variable, y añade
-las que la persona haya dado de alta a mano. Un detalle cuesta tiempo si no se sabe: el .claude.json
+las que la persona haya dado de alta a mano. MMCelt le pide la búsqueda con
+buscar_cuentas_con_fallos: si la carpeta personal existe pero no se puede leer, por ejemplo por sus
+permisos, la biblioteca lo dice en lugar de devolver una lista vacía sin más, y MMCelt lo deja en
+mmcelt-errores.log con la carpeta y el error del sistema, mientras sigue mostrando las cuentas
+encontradas por las otras vías. Un detalle cuesta tiempo si no se sabe: el .claude.json
 de Claude Code guarda además el historial y las preferencias del usuario.
 
-Codex CLI es el único que no usa JSON. Añadir una dependencia de TOML para una operación tan acotada,
-que consiste en comprobar si una sección existe y, si no, añadirla al final, no compensa, así que se
-trabaja sobre el texto y el resto del archivo no se toca.
+Codex CLI es el único que no usa JSON. Añadir una dependencia de TOML para una operación tan acotada
+no compensa, así que se trabaja sobre el texto. Si la sección de MMCelt no existe, se añade al final;
+si existe, solo se sustituyen sus claves propias, command, args y env, y se conservan las demás
+claves de la sección y sus subtablas, como las aprobaciones de herramientas que haya puesto la
+persona. El resto del archivo no se toca.
+
+conectores/permiso_de_las_herramientas.rs escribe la aprobación de las herramientas de MMCelt cuando
+la persona marca la casilla correspondiente de la ventana de conexión. En Codex fija
+default_tools_approval_mode con el valor approve en la sección de MMCelt y trust_level con el valor
+trusted en la tabla projects de la carpeta de trabajo, escrita como la escribe Codex (en Windows, en
+minúsculas y con barras invertidas). En Claude Code añade la regla mcp__mmcelt__* a
+permissions.allow en .claude/settings.local.json de la carpeta de trabajo, conservando el resto del
+archivo y rechazándolo sin tocarlo si no tiene la forma documentada. En agy no escribe nada. La
+confianza de Claude Code en la carpeta no tiene un ajuste documentado, así que no se escribe.
 
 Estos archivos pertenecen a otros programas y suelen contener ajustes que costó trabajo dejar bien.
 Por eso, antes de modificarlos se hace una copia de seguridad con marca de tiempo; se conserva todo
@@ -570,8 +596,15 @@ persona ya estaba revisando.
 
 Sesión supervisada y consola neutral
 
-sesiones_agentes.rs persiste el prompt aprobado en .mmcelt/sesiones/<sesión>/inicio.md, junto a
-metadatos sin credenciales. lanzador_agentes.rs traduce únicamente Claude Code, Codex CLI y
+sesiones_agentes.rs persiste cada envío en una carpeta de la carpeta de envíos de la carpeta
+visible, nombrada con la fecha y la hora local, el agente y el mapa, que escribe en
+sesiones_agentes/carpeta_del_envio.rs: el encargo en texto plano, el prompt aprobado como
+instrucciones completas para el agente y los metadatos sin credenciales en JSON. Los nombres salen
+del idioma de la interfaz, y se reconoce una carpeta creada en otro idioma antes de crear otra.
+sesiones_agentes/historial_de_encargos.rs añade cada envío al historial de encargos, en texto plano,
+y cuando el agente entrega su trabajo final pasa el expediente a Terminado y lo anota. Los
+expedientes de las versiones anteriores, en .mmcelt/sesiones con inicio.md y sesion.json, se
+siguen leyendo para poder cerrarlos. lanzador_agentes.rs traduce únicamente Claude Code, Codex CLI y
 Antigravity CLI (agy) a una orden con programa, argumentos y carpeta de trabajo separados. El prompt
 completo no viaja en los argumentos del proceso: solo una referencia relativa al expediente.
 
@@ -821,13 +854,15 @@ consulta y el repositorio de fábrica, prepara la consulta real, la lanza en un 
 llamado aviso-de-version y anota los fallos en el registro de errores. ui/estado_version_nueva.rs
 la arranca una vez si la opción está activa y recoge el resultado sin esperar, pidiendo un repintado
 mientras sigue en curso para que el aviso aparezca en cuanto llega. Las preferencias guardan la
-opción y los ajustes, y toman sus valores de fábrica de aviso_de_version.rs.
+opción y los ajustes, y toman sus valores de fábrica de aviso_de_version.rs. Desde la versión 0.3.0
+la biblioteca dice, sin salir a la red, con qué cabecera User-Agent se presentará una consulta ya
+preparada, y una prueba de MMCelt comprueba así que la consulta real lleva su nombre y su versión.
 
 La respuesta se trata como un dato ajeno. Solo se toma tag_name, y solo si tiene la forma X.Y.Z. El
 enlace del aviso se compone con la raíz web y el repositorio de la configuración, y html_url se
 ignora, para que una respuesta manipulada no pueda llevar al usuario a otro sitio.
 
-Con la opción desactivada, la consulta no existe: arrancar_si_procede comprueba la opción antes de
+Con la opción desactivada, la consulta no existe: aviso_de_version::arrancar comprueba la opción antes de
 llamar a la fábrica de la consulta, así que no llega a crearse nada capaz de salir a la red. Una
 prueba lo vigila contando las llamadas.
 

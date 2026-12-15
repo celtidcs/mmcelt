@@ -35,7 +35,7 @@
 //! Por eso la estrategia no es adivinar, sino **proponer un punto de partida razonable y
 //! recordar lo que el usuario decida**. Que es, al final, lo que resuelve su problema.
 
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, OperacionDeFormato};
 use crate::textos::{Idioma, Texto};
 use crate::theme::AppThemeMode;
 use serde::{Deserialize, Serialize};
@@ -72,6 +72,18 @@ pub const TOLERANCIA_ESCALA: f32 = 0.01;
 
 /// Escala por defecto: el tamaño nativo que decida el sistema operativo.
 pub const ESCALA_POR_DEFECTO: f32 = 1.0;
+
+/// Copias de seguridad que se conservan de cada archivo si la persona no elige otra cifra.
+///
+/// Diez cubren una tarde de trabajo con un agente que guarda a menudo sin llenar la carpeta: en
+/// una prueba real con el valor ilimitado anterior se acumularon 48 copias de un solo mapa.
+pub const COPIAS_DE_SEGURIDAD_POR_DEFECTO: usize = 10;
+
+/// Mínimo de copias de seguridad que se conservan de cada archivo.
+///
+/// Con cero, la copia que se acaba de hacer se borraría en el acto y la red de seguridad
+/// desaparecería: al menos se conserva la última.
+pub const COPIAS_DE_SEGURIDAD_MINIMAS: usize = 1;
 
 /// Escalas ofrecidas como botones en el menú, con la clave de su texto descriptivo.
 ///
@@ -218,6 +230,22 @@ pub struct Preferencias {
     /// Cuentas de agentes que el usuario dio de alta a mano, además de las que se encuentran
     /// solas.
     pub cuentas_de_agentes: Vec<crate::conectores::CuentaManual>,
+
+    /// Si, al conectar un agente, se le permite usar las herramientas de MMCelt sin preguntar.
+    ///
+    /// Desmarcada de fábrica: es la persona quien decide dar ese permiso, en la ventana de
+    /// conexión. Un archivo anterior a que existiera no la trae y la deja desmarcada.
+    pub permitir_herramientas_sin_preguntar: bool,
+
+    /// Cuántas copias de seguridad se conservan de cada archivo: de cada mapa y de cada
+    /// documento para la IA en la carpeta de trabajo con agentes, y de cada configuración de
+    /// agente que MMCelt modifica al conectarlo. Al hacer una copia nueva se borran las más
+    /// antiguas que pasen de esta cifra.
+    ///
+    /// Vale [`COPIAS_DE_SEGURIDAD_POR_DEFECTO`] de fábrica y nunca menos de
+    /// [`COPIAS_DE_SEGURIDAD_MINIMAS`]. No tiene control en la interfaz: se cambia en
+    /// `preferencias.json`, como explica el léame de la carpeta de trabajo con agentes.
+    pub copias_de_seguridad_por_archivo: usize,
 }
 
 /// Plantilla de encargo personalizada guardada por el usuario en sus preferencias globales.
@@ -253,6 +281,8 @@ impl Default for Preferencias {
             ajustes_de_version: crate::aviso_de_version::ajustes_de_fabrica(),
             rutas_de_agentes: std::collections::BTreeMap::new(),
             cuentas_de_agentes: Vec::new(),
+            permitir_herramientas_sin_preguntar: false,
+            copias_de_seguridad_por_archivo: COPIAS_DE_SEGURIDAD_POR_DEFECTO,
         }
     }
 }
@@ -401,6 +431,16 @@ impl Preferencias {
                 "cuentas_de_agentes",
                 &mut preferencias.cuentas_de_agentes,
             );
+            leer(
+                &guardado,
+                "permitir_herramientas_sin_preguntar",
+                &mut preferencias.permitir_herramientas_sin_preguntar,
+            );
+            leer(
+                &guardado,
+                "copias_de_seguridad_por_archivo",
+                &mut preferencias.copias_de_seguridad_por_archivo,
+            );
         }
 
         // La biblioteca deja vacío el repositorio que falte, porque no conoce ninguno. En
@@ -416,6 +456,11 @@ impl Preferencias {
         preferencias.escala_interfaz = preferencias
             .escala_interfaz
             .clamp(ESCALA_MINIMA, ESCALA_MAXIMA);
+
+        // Cero copias dejaría sin red de seguridad: la copia recién hecha se podaría en el acto.
+        preferencias.copias_de_seguridad_por_archivo = preferencias
+            .copias_de_seguridad_por_archivo
+            .max(COPIAS_DE_SEGURIDAD_MINIMAS);
 
         preferencias
     }
@@ -435,13 +480,71 @@ impl Preferencias {
                 .map_err(|error| AppError::escritura(carpeta, error))?;
         }
 
-        let json = serde_json::to_string_pretty(self)
-            .map_err(|error| AppError::formato("al serializar las preferencias", error))?;
+        let json = serde_json::to_string_pretty(self).map_err(|error| {
+            AppError::formato(OperacionDeFormato::SerializarPreferencias, error)
+        })?;
 
         // Atómica también, aunque unas preferencias truncadas ya no borren el resto de los
         // ajustes desde la 0.4.7: es la misma utilidad y no cuesta nada.
         crate::storage::escribir_de_forma_atomica(&ruta, json.as_bytes())
     }
+}
+
+/// El idioma que tiene elegido el usuario, para lo que se compone antes de abrir la aplicación
+/// o fuera de ella: el título de la ventana o la salida de `--version`.
+///
+/// # Devuelve
+/// El idioma guardado; si las preferencias no se pueden leer, el de primer arranque. El fallo
+/// no se registra aquí: la aplicación vuelve a cargarlas al arrancar y lo registra entonces.
+pub fn idioma_elegido() -> Idioma {
+    Preferencias::cargar()
+        .map(|preferencias| preferencias.idioma)
+        .unwrap_or_else(|_| Preferencias::primer_arranque().idioma)
+}
+
+/// Cuántas copias de seguridad de cada archivo tiene elegidas el usuario.
+///
+/// Lo consultan quienes hacen copias fuera de la aplicación o sin acceso a su estado: el
+/// servidor MCP y la configuración de los agentes.
+///
+/// # Devuelve
+/// La cifra guardada, nunca menor que [`COPIAS_DE_SEGURIDAD_MINIMAS`]; si las preferencias no
+/// se pueden leer, [`COPIAS_DE_SEGURIDAD_POR_DEFECTO`]. El fallo no se registra aquí, por el
+/// mismo motivo que en [`idioma_elegido`].
+///
+/// Es el único sitio desde el que se lee esa cifra de las preferencias guardadas: quienes
+/// necesitan otra cifra para probarse la reciben como parámetro
+/// (`respaldo::poda::podar_junto_al_original`, `copias_de_los_mapas::copiar_y_podar`,
+/// `leeme::escribir`).
+#[cfg(not(test))]
+pub fn copias_de_seguridad_elegidas() -> usize {
+    Preferencias::cargar()
+        .map(|preferencias| preferencias.copias_de_seguridad_por_archivo)
+        .unwrap_or(COPIAS_DE_SEGURIDAD_POR_DEFECTO)
+        .max(COPIAS_DE_SEGURIDAD_MINIMAS)
+}
+
+/// En las pruebas, la cifra de fábrica, sin leer el disco.
+///
+/// Las pruebas no pueden depender de las preferencias de quien las ejecuta: con la versión de
+/// producción, un recorrido que copiaba un mapa o una configuración leía el archivo de
+/// preferencias real del usuario, y una cifra distinta en ese equipo cambiaba cuántas copias
+/// quedaban. Las que necesitan otra cifra la inyectan en las funciones que la reciben.
+#[cfg(test)]
+pub fn copias_de_seguridad_elegidas() -> usize {
+    COPIAS_DE_SEGURIDAD_POR_DEFECTO
+}
+
+/// Devuelve la ruta del archivo de preferencias de este equipo, la misma de la que leen
+/// [`Preferencias::cargar`] y el guardado.
+///
+/// Sale de [`crate::autoguardado::directorio_datos`], así que respeta la variable
+/// `MMCELT_DATOS` y, en Linux, `XDG_DATA_HOME`.
+///
+/// # Devuelve
+/// `None` si no se puede determinar la carpeta de datos del usuario.
+pub fn ruta_de_las_preferencias() -> Option<PathBuf> {
+    crate::autoguardado::directorio_datos().map(|carpeta| ruta_preferencias_en(&carpeta))
 }
 
 /// Devuelve la ruta del archivo de preferencias **dentro de la carpeta indicada**.
@@ -473,7 +576,7 @@ pub fn escala_sugerida(tamano_monitor: Option<egui::Vec2>, escala_del_sistema: O
 
     // Si el sistema ya está escalando (por ejemplo, Windows al 150 %), respetarlo:
     // volver a escalar encima produciría una interfaz desproporcionada.
-    if escala_del_sistema.unwrap_or(1.0) > 1.2 {
+    if escala_del_sistema.unwrap_or(ESCALA_DEL_SISTEMA_SIN_AJUSTE) > UMBRAL_DE_ESCALA_DEL_SISTEMA {
         return ESCALA_POR_DEFECTO;
     }
 
@@ -481,11 +584,32 @@ pub fn escala_sugerida(tamano_monitor: Option<egui::Vec2>, escala_del_sistema: O
 
     // Los umbrales corresponden a resoluciones reales, no a números redondos elegidos al
     // azar: 3840 es 4K y 2560 es QHD. Por debajo de eso, la escala nativa está bien.
-    if ancho >= 3800.0 {
-        1.5
-    } else if ancho >= 2500.0 {
-        1.25
+    if ancho >= ANCHO_MINIMO_4K {
+        ESCALA_SUGERIDA_4K
+    } else if ancho >= ANCHO_MINIMO_QHD {
+        ESCALA_SUGERIDA_QHD
     } else {
         ESCALA_POR_DEFECTO
     }
 }
+
+/// Puntos por píxel de un sistema que no aplica escala; se supone si el sistema no lo informa.
+const ESCALA_DEL_SISTEMA_SIN_AJUSTE: f32 = 1.0;
+
+/// Por encima de esta escala del sistema se da por hecho que ya está escalando a propósito.
+///
+/// Queda por debajo del 125 % de Windows (1,25), el primer escalado que ofrece, así que ese y
+/// los mayores se respetan.
+const UMBRAL_DE_ESCALA_DEL_SISTEMA: f32 = 1.2;
+
+/// Ancho mínimo, en puntos, para tratar el monitor como 4K (3840 de ancho, con margen).
+const ANCHO_MINIMO_4K: f32 = 3800.0;
+
+/// Ancho mínimo, en puntos, para tratar el monitor como QHD (2560 de ancho, con margen).
+const ANCHO_MINIMO_QHD: f32 = 2500.0;
+
+/// Escala sugerida en un monitor 4K sin escala del sistema.
+const ESCALA_SUGERIDA_4K: f32 = 1.5;
+
+/// Escala sugerida en un monitor QHD sin escala del sistema.
+const ESCALA_SUGERIDA_QHD: f32 = 1.25;

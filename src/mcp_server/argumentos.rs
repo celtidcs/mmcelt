@@ -48,22 +48,19 @@ pub(crate) struct ReferenciaNodo {
     pub(crate) title: Option<String>,
 }
 
-impl ReferenciaNodo {
-    /// Comprueba que la referencia contiene al menos una identidad no vacía.
-    pub(crate) fn validar(&self, contexto: &str) -> Result<(), String> {
-        let tiene_id = self.id.as_deref().is_some_and(|id| !id.trim().is_empty());
-        let tiene_titulo = self
-            .title
-            .as_deref()
-            .is_some_and(|titulo| !titulo.trim().is_empty());
-        if tiene_id || tiene_titulo {
-            Ok(())
-        } else {
-            Err(format!(
-                "{contexto} debe indicar un «id» o un «title» no vacío"
-            ))
-        }
-    }
+/// Qué referencia de un lote llegó sin `id` ni título, para que quien responde redacte el motivo.
+///
+/// Este módulo decide **qué** falla y en **qué** posición; no redacta el mensaje, porque el
+/// mensaje va en el idioma de la persona y se compone en el módulo de textos. Las posiciones se
+/// cuentan desde uno, que es como las nombra el mensaje.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReferenciaIncompleta {
+    /// La actualización de nodo que ocupa esa posición en `node_updates`.
+    Actualizacion(usize),
+    /// El extremo de origen de la conexión que ocupa esa posición en `cross_connections`.
+    OrigenDeConexion(usize),
+    /// El extremo de destino de la conexión que ocupa esa posición en `cross_connections`.
+    DestinoDeConexion(usize),
 }
 
 /// Cambio solicitado sobre un nodo existente o nuevo.
@@ -88,13 +85,36 @@ pub(crate) struct ActualizacionNodo {
     pub(crate) tags: Option<Vec<String>>,
     /// Ruta de código propuesta para el nodo.
     pub(crate) file_path: Option<String>,
+    /// Título nuevo del nodo señalado por `id`: es la única forma de renombrarlo, porque `title`
+    /// identifica al nodo y no puede a la vez decir cómo se llamará.
+    pub(crate) new_title: Option<String>,
+    /// Etiquetas que se quitan del nodo, sin distinguir mayúsculas de minúsculas.
+    pub(crate) remove_tags: Option<Vec<String>>,
+    /// Pide borrar el nodo. Ausente equivale a `false`.
+    #[serde(default)]
+    pub(crate) delete: bool,
+}
+
+/// Dice si dos etiquetas son la misma sin distinguir mayúsculas de minúsculas.
+///
+/// Compara con las reglas de Unicode y no solo con las del ASCII, para que «Ñandú» y «ñandú»,
+/// o una etiqueta en cirílico escrita con otra caja, se reconozcan como la misma. Ignora los
+/// espacios de los extremos, igual que al añadirlas.
+pub(crate) fn misma_etiqueta(una: &str, otra: &str) -> bool {
+    una.trim().to_lowercase() == otra.trim().to_lowercase()
 }
 
 impl ActualizacionNodo {
     /// Valida las combinaciones que JSON Schema expresa mediante `anyOf`.
-    pub(crate) fn validar(&self, posicion: usize) -> Result<(), String> {
-        self.nodo
-            .validar(&format!("La actualización número {}", posicion + 1))
+    ///
+    /// # Errores
+    ///
+    /// [`ReferenciaIncompleta::Actualizacion`] con la posición contada desde uno.
+    pub(crate) fn validar(&self, posicion: usize) -> Result<(), ReferenciaIncompleta> {
+        exigir_identidad(
+            self.nodo.prestada(),
+            ReferenciaIncompleta::Actualizacion(posicion + 1),
+        )
     }
 }
 
@@ -110,10 +130,22 @@ pub(crate) struct ReferenciaNodoPrestada<'a> {
 impl ReferenciaNodo {
     /// Vista prestada de la referencia recibida.
     pub(crate) fn prestada(&self) -> ReferenciaNodoPrestada<'_> {
-        ReferenciaNodoPrestada {
-            id: self.id.as_deref(),
-            titulo: self.title.as_deref(),
-        }
+        referencia_prestada(&self.id, &self.title)
+    }
+}
+
+/// Presta un UUID y un título recibidos como una referencia a un nodo.
+///
+/// Es la única forma de componer una [`ReferenciaNodoPrestada`] a partir de los campos de un
+/// argumento: la usan la referencia de un nodo, el padre de una actualización y los dos extremos
+/// de una conexión.
+pub(crate) fn referencia_prestada<'a>(
+    id: &'a Option<String>,
+    titulo: &'a Option<String>,
+) -> ReferenciaNodoPrestada<'a> {
+    ReferenciaNodoPrestada {
+        id: id.as_deref(),
+        titulo: titulo.as_deref(),
     }
 }
 
@@ -135,43 +167,38 @@ pub(crate) struct ConexionSolicitada {
 }
 
 impl ConexionSolicitada {
-    /// Devuelve la referencia prestada del extremo de origen.
-    pub(crate) fn origen(&self) -> ReferenciaNodoPrestada<'_> {
-        ReferenciaNodoPrestada {
-            id: self.from_id.as_deref(),
-            titulo: self.from_title.as_deref(),
-        }
-    }
-
-    /// Devuelve la referencia prestada del extremo de destino.
-    pub(crate) fn destino(&self) -> ReferenciaNodoPrestada<'_> {
-        ReferenciaNodoPrestada {
-            id: self.to_id.as_deref(),
-            titulo: self.to_title.as_deref(),
-        }
-    }
-
     /// Comprueba que ambos extremos contienen UUID, título o las dos cosas.
     ///
     /// # Errores
     ///
-    /// Devuelve una explicación que identifica la posición y el extremo incompleto.
-    pub(crate) fn validar(&self, posicion: usize) -> Result<(), String> {
-        validar_referencia_prestada(
-            self.origen(),
-            &format!("El origen de la conexión número {}", posicion + 1),
+    /// Devuelve qué extremo está incompleto y en qué posición, contada desde uno.
+    pub(crate) fn validar(&self, posicion: usize) -> Result<(), ReferenciaIncompleta> {
+        exigir_identidad(
+            referencia_prestada(&self.from_id, &self.from_title),
+            ReferenciaIncompleta::OrigenDeConexion(posicion + 1),
         )?;
-        validar_referencia_prestada(
-            self.destino(),
-            &format!("El destino de la conexión número {}", posicion + 1),
+        exigir_identidad(
+            referencia_prestada(&self.to_id, &self.to_title),
+            ReferenciaIncompleta::DestinoDeConexion(posicion + 1),
         )
     }
 }
 
-fn validar_referencia_prestada(
+/// Exige que una referencia traiga un identificador o un título que no estén vacíos.
+///
+/// Es la única validación de identidad de las referencias: la usan las actualizaciones de nodo
+/// y los dos extremos de cada conexión. Un texto hecho solo de espacios cuenta como vacío.
+///
+/// # Parámetros
+/// - `referencia`: la referencia que se comprueba.
+/// - `fallo`: lo que se devuelve si no trae identidad, con su clase y su posición.
+///
+/// # Errores
+/// `fallo`, si ni el identificador ni el título traen texto.
+pub(crate) fn exigir_identidad(
     referencia: ReferenciaNodoPrestada<'_>,
-    contexto: &str,
-) -> Result<(), String> {
+    fallo: ReferenciaIncompleta,
+) -> Result<(), ReferenciaIncompleta> {
     let tiene_id = referencia.id.is_some_and(|id| !id.trim().is_empty());
     let tiene_titulo = referencia
         .titulo
@@ -179,9 +206,7 @@ fn validar_referencia_prestada(
     if tiene_id || tiene_titulo {
         Ok(())
     } else {
-        Err(format!(
-            "{contexto} debe indicar un identificador o un título no vacío"
-        ))
+        Err(fallo)
     }
 }
 
@@ -204,7 +229,11 @@ pub(crate) struct ArgumentosSincronizar {
 
 impl ArgumentosSincronizar {
     /// Valida las reglas de identidad que no puede representar un `derive(Deserialize)`.
-    pub(crate) fn validar(&self) -> Result<(), String> {
+    ///
+    /// # Errores
+    ///
+    /// La primera [`ReferenciaIncompleta`] del lote, en el orden en que llegó.
+    pub(crate) fn validar(&self) -> Result<(), ReferenciaIncompleta> {
         for (posicion, actualizacion) in self.node_updates.iter().enumerate() {
             actualizacion.validar(posicion)?;
         }

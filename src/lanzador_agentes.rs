@@ -4,11 +4,17 @@
 //! no construye cadenas de shell y nunca coloca el prompt completo en la línea de comandos.
 
 use crate::conectores::{Agente, IdAgente};
+use crate::error::MotivoAgenteNoDisponible;
 use crate::error::{AppError, AppResult, MotivoCarpetaInvalida};
 use crate::proyecto_trabajo::ContextoProyecto;
 use crate::sesiones_agentes::SesionPreparada;
+use crate::textos::{componer_para_el_agente, Idioma, TextoAgente};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
+
+/// Cómo llega el segundo encargo a la conversación que el agente ya tiene abierta.
+#[path = "escucha_del_agente/mod.rs"]
+pub(crate) mod escucha;
 
 /// Rasgos portables con los que MMCelt reconoce el mismo archivo antes de abrirlo.
 ///
@@ -85,13 +91,49 @@ impl EjecutorDeConsola for ConsolaDelSistema {
 ///
 /// Solo se transmite una referencia relativa a `inicio.md`. El prompt permanece en el expediente,
 /// fuera de la lista de procesos del sistema y de las reglas de escape de cada terminal.
+///
+/// `idioma` es el de la persona: el mensaje con el que se abre la consola sale en ese idioma,
+/// igual que el expediente que le pide leer.
 pub fn orden_para(
     agente: IdAgente,
     ejecutable: EjecutableConfirmado,
     contexto: &ContextoProyecto,
     sesion: &SesionPreparada,
+    idioma: Idioma,
 ) -> AppResult<OrdenCli> {
     verificar_ejecutable(&ejecutable)?;
+    let mensaje = mensaje_de_inicio(contexto, sesion, idioma)?;
+    let argumentos = match agente {
+        IdAgente::ClaudeCode | IdAgente::CodexCli => vec![mensaje],
+        IdAgente::Agy => vec![
+            "--new-project".to_string(),
+            "--add-dir".to_string(),
+            ruta_portable(contexto.raiz()),
+            "-i".to_string(),
+            mensaje,
+        ],
+        IdAgente::ClaudeDesktop | IdAgente::Antigravity | IdAgente::Cursor | IdAgente::Windsurf => {
+            return Err(AppError::AgenteNoDisponible {
+                motivo: MotivoAgenteNoDisponible::ConsolaNoCompatible,
+            })
+        }
+    };
+    Ok(orden_con(ejecutable, contexto, argumentos))
+}
+
+/// El mensaje que le pide al agente leer el expediente de inicio de `sesion`.
+///
+/// Es el mismo para abrir una consola, reanudar una conversación o dejar el encargo en la
+/// espera del agente: solo cambia por dónde le llega.
+///
+/// # Errores
+/// [`AppError::RutaFueraDelProyecto`] si el expediente no está dentro del proyecto, o el error
+/// de resolver su ruta.
+fn mensaje_de_inicio(
+    contexto: &ContextoProyecto,
+    sesion: &SesionPreparada,
+    idioma: Idioma,
+) -> AppResult<String> {
     let inicio = sesion
         .ruta_inicio
         .canonicalize()
@@ -103,35 +145,27 @@ pub fn orden_para(
         .strip_prefix(contexto.raiz())
         .map_err(|_| AppError::RutaFueraDelProyecto)?;
     let referencia = ruta_portable(relativa);
-    let mensaje = format!(
-        "Lee y sigue el expediente de inicio `{referencia}`. Usa MCP para devolver avances al mapa."
-    );
-    let argumentos = match agente {
-        IdAgente::ClaudeCode | IdAgente::CodexCli => vec![mensaje],
-        IdAgente::Agy => vec![
-            "--new-project".to_string(),
-            "--add-dir".to_string(),
-            ruta_portable(contexto.raiz()),
-            "-i".to_string(),
-            mensaje,
-        ],
-        IdAgente::ClaudeDesktop | IdAgente::Antigravity | IdAgente::Cursor | IdAgente::Windsurf => {
-            return Err(AppError::lectura(
-                "consola del agente",
-                std::io::Error::new(
-                    std::io::ErrorKind::Unsupported,
-                    "el producto seleccionado no ofrece una consola compatible",
-                ),
-            ))
-        }
-    };
+    Ok(componer_para_el_agente(
+        TextoAgente::OrdenDeInicioPorConsola,
+        idioma,
+        &[("referencia", referencia.as_str())],
+    ))
+}
 
-    Ok(OrdenCli {
+/// Junta el ejecutable confirmado, la raíz del proyecto y unos argumentos ya separados.
+///
+/// No vuelve a medir el ejecutable: quien abre el proceso lo comprueba justo antes de crearlo.
+fn orden_con(
+    ejecutable: EjecutableConfirmado,
+    contexto: &ContextoProyecto,
+    argumentos: Vec<String>,
+) -> OrdenCli {
+    OrdenCli {
         programa: ejecutable.ruta_canonica.clone(),
         argumentos,
         directorio: contexto.raiz().to_path_buf(),
         ejecutable_confirmado: ejecutable,
-    })
+    }
 }
 
 /// Resuelve y mide la consola del agente antes de presentar la confirmación al usuario.
@@ -142,14 +176,8 @@ pub fn confirmar_ejecutable(
     agente: &Agente,
     carpeta_dirigida: &Path,
 ) -> AppResult<EjecutableConfirmado> {
-    let capacidad = agente.cli.as_ref().ok_or_else(|| {
-        AppError::lectura(
-            "consola del agente",
-            std::io::Error::new(
-                std::io::ErrorKind::NotFound,
-                "el agente no tiene una consola disponible",
-            ),
-        )
+    let capacidad = agente.cli.as_ref().ok_or(AppError::AgenteNoDisponible {
+        motivo: MotivoAgenteNoDisponible::SinConsola,
     })?;
     let ruta_canonica = capacidad
         .ejecutable
@@ -178,13 +206,11 @@ pub fn confirmar_ejecutable(
 fn verificar_ejecutable(ejecutable: &EjecutableConfirmado) -> AppResult<()> {
     let identidad_actual = medir_ejecutable(&ejecutable.ruta_canonica)?;
     if identidad_actual != ejecutable.identidad {
-        return Err(AppError::lectura(
-            &ejecutable.ruta_canonica,
-            std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "el ejecutable cambió después de mostrar la vista previa",
-            ),
-        ));
+        return Err(AppError::AgenteNoDisponible {
+            motivo: MotivoAgenteNoDisponible::ConsolaCambiada {
+                ruta: ejecutable.ruta_canonica.clone(),
+            },
+        });
     }
     Ok(())
 }
@@ -193,13 +219,11 @@ fn verificar_ejecutable(ejecutable: &EjecutableConfirmado) -> AppResult<()> {
 fn medir_ejecutable(ruta: &Path) -> AppResult<IdentidadArchivo> {
     let metadatos = std::fs::metadata(ruta).map_err(|error| AppError::lectura(ruta, error))?;
     if !metadatos.is_file() {
-        return Err(AppError::lectura(
-            ruta,
-            std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "la ruta de la consola no corresponde a un archivo",
-            ),
-        ));
+        return Err(AppError::AgenteNoDisponible {
+            motivo: MotivoAgenteNoDisponible::ConsolaNoEsUnArchivo {
+                ruta: ruta.to_path_buf(),
+            },
+        });
     }
     let modificado = metadatos
         .modified()
@@ -210,42 +234,50 @@ fn medir_ejecutable(ruta: &Path) -> AppResult<IdentidadArchivo> {
     })
 }
 
-/// Retira el prefijo de ruta extendida (verbatim `\\?\` o `\\?\UNC\`) que `canonicalize`
-/// antepone en Windows, para que las herramientas de consola reciban una ruta limpia.
-pub(crate) fn retirar_prefijo_verbatim(ruta: &Path) -> PathBuf {
-    let texto = ruta.to_string_lossy();
-    if let Some(resto) = texto.strip_prefix(r"\\?\UNC\") {
-        PathBuf::from(format!(r"\\{resto}"))
-    } else if let Some(resto) = texto.strip_prefix(r"\\?\") {
-        PathBuf::from(resto)
-    } else {
-        ruta.to_path_buf()
-    }
-}
-
 /// Normaliza una ruta a formato portable con barras inclinadas `/`, retirando
 /// prefijos técnicos de Windows (`\\?\` o `\\?\UNC\`) para no contaminar argumentos de consola.
+///
+/// El prefijo lo retira [`crate::model::limpiar_ruta_para_interfaz`], el mismo que usa la
+/// interfaz: antes había aquí una copia de esa función.
 pub(crate) fn ruta_portable(ruta: &Path) -> String {
-    let limpia = retirar_prefijo_verbatim(ruta);
-    limpia.to_string_lossy().replace('\\', "/")
+    crate::model::limpiar_ruta_para_interfaz(ruta).replace('\\', "/")
 }
 
-/// Abre directamente una consola nueva en Windows, sin construir una cadena para `cmd.exe`.
+/// Abre una consola nueva en Windows, sin construir una cadena para `cmd.exe`.
+///
+/// La abre el paso intermedio de [`crate::consola_del_agente`], lanzado sin consola y sin la
+/// entrada ni la salida de MMCelt: así el agente escribe en su ventana y lee del teclado aunque
+/// MMCelt tenga las suyas redirigidas. El identificador devuelto es el del paso intermedio, que
+/// vive lo mismo que el agente; su proceso queda en el registro de las consolas abiertas, que
+/// así sabe si la consola sigue abierta.
 #[cfg(windows)]
 fn abrir_en_el_sistema(orden: &OrdenCli) -> AppResult<ResultadoLanzamiento> {
     use std::os::windows::process::CommandExt;
+    use std::process::Stdio;
 
-    const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
+    /// Crea el proceso sin consola: el paso intermedio se crea la suya.
+    const DETACHED_PROCESS: u32 = 0x0000_0008;
     verificar_ejecutable(&orden.ejecutable_confirmado)?;
-    let mut comando = std::process::Command::new(&orden.programa);
+    let propio = crate::conectores::ruta_ejecutable()?;
+    let (programa, argumentos) = crate::consola_del_agente::orden_del_paso_intermedio(
+        &propio,
+        &orden.programa,
+        &orden.argumentos,
+    );
+    let mut comando = std::process::Command::new(&programa);
     ajustar_la_cuenta(orden, &mut comando);
     let proceso = comando
-        .args(&orden.argumentos)
+        .args(&argumentos)
         .current_dir(&orden.directorio)
-        .creation_flags(CREATE_NEW_CONSOLE)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(DETACHED_PROCESS)
         .spawn()
-        .map_err(|error| AppError::escritura(&orden.programa, error))?;
-    Ok(ResultadoLanzamiento { pid: proceso.id() })
+        .map_err(|error| AppError::escritura(&programa, error))?;
+    Ok(ResultadoLanzamiento {
+        pid: escucha::consolas::guardar_el_proceso(proceso),
+    })
 }
 
 /// Abre una terminal conocida en Unix y le pasa programa y argumentos como elementos separados.
@@ -264,28 +296,20 @@ fn abrir_en_el_sistema(orden: &OrdenCli) -> AppResult<ResultadoLanzamiento> {
     let terminal = candidatos
         .iter()
         .find_map(|nombre| crate::conectores::buscar_ejecutable(nombre, &path, OsStr::new("")))
-        .ok_or_else(|| {
-            AppError::lectura(
-                "terminal externa",
-                std::io::Error::new(
-                    std::io::ErrorKind::NotFound,
-                    "no hay una terminal compatible instalada",
-                ),
-            )
+        .ok_or(AppError::AgenteNoDisponible {
+            motivo: MotivoAgenteNoDisponible::SinTerminal,
         })?;
     let nombre = terminal.file_name().and_then(OsStr::to_str).unwrap_or("");
     let separador = match nombre {
         "gnome-terminal" => "--",
         "x-terminal-emulator" | "konsole" => "-e",
         "xfce4-terminal" => "--execute",
-        otro => {
-            return Err(AppError::lectura(
-                &terminal,
-                std::io::Error::new(
-                    std::io::ErrorKind::Unsupported,
-                    format!("terminal no admitida: {otro}"),
-                ),
-            ))
+        _ => {
+            return Err(AppError::AgenteNoDisponible {
+                motivo: MotivoAgenteNoDisponible::TerminalNoAdmitida {
+                    terminal: terminal.clone(),
+                },
+            })
         }
     };
     let mut comando = std::process::Command::new(&terminal);

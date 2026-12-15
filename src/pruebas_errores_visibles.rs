@@ -10,7 +10,8 @@ fn un_error_permanece_visible_aunque_cambie_la_barra_informativa() {
         raiz: "proyecto-activo".into(),
     };
     let motivo = error.mensaje_usuario().en(crate::textos::Idioma::Espanol);
-    app.reportar_error(&error, "Enviar al agente");
+    app.reportar_error(&error, crate::textos::Texto::SesionAgenteTitulo);
+    let operacion = crate::textos::Texto::SesionAgenteTitulo.en(crate::textos::Idioma::Espanol);
     if let Some((_, momento)) = &mut app.presentacion.mensaje_de_estado {
         *momento -= std::time::Duration::from_secs(9);
     }
@@ -18,9 +19,7 @@ fn un_error_permanece_visible_aunque_cambie_la_barra_informativa() {
         app.dibujar_barra_de_estado(ui);
     });
     assert!(
-        textos
-            .iter()
-            .any(|texto| texto.contains("Enviar al agente")),
+        textos.iter().any(|texto| texto.contains(operacion)),
         "operación perdida: {textos:?}"
     );
     assert!(

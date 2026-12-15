@@ -22,14 +22,57 @@ use uuid::Uuid;
 ///
 /// Diez a la izquierda, donde empieza el texto, y otros tantos a la derecha para que no
 /// llegue a tocar el borde ni se meta debajo del área de indicadores de la derecha.
-const MARGEN_DEL_TEXTO: f32 = 20.0;
+const MARGEN_DEL_TEXTO: f32 = crate::layout::MARGEN_HORIZONTAL_DEL_TEXTO;
 
 /// Hueco que se reserva a la derecha y por debajo de la tarjeta para sus botones.
 ///
-/// El «+» se centra a diez píxeles por debajo del borde inferior y el círculo de plegar a
-/// ocho a la derecha; ambos tienen siete de radio. Veinte cubre los dos con holgura, de modo
-/// que el cursor puede ir de la tarjeta al botón sin pasar por ningún punto muerto.
+/// El «+» se centra a diez píxeles por debajo del borde inferior
+/// ([`SEPARACION_DEL_BOTON_ANADIR`]) y el círculo de plegar a ocho a la derecha
+/// ([`SEPARACION_DEL_BOTON_PLEGAR`]); ambos tienen siete de radio
+/// ([`RADIO_DE_LOS_BOTONES_DEL_NODO`]). Veinte cubre los dos con holgura, de modo que el
+/// cursor puede ir de la tarjeta al botón sin pasar por ningún punto muerto.
 const HUECO_DE_LOS_BOTONES: f32 = 20.0;
+
+/// Distancia del borde inferior de la tarjeta al centro del botón «+», a zoom 1.
+const SEPARACION_DEL_BOTON_ANADIR: f32 = 10.0;
+
+/// Distancia del borde derecho de la tarjeta al centro del botón de plegar, a zoom 1.
+const SEPARACION_DEL_BOTON_PLEGAR: f32 = 8.0;
+
+/// Radio del botón «+» y del de plegar, a zoom 1.
+const RADIO_DE_LOS_BOTONES_DEL_NODO: f32 = 7.0;
+
+/// Grosor del borde del botón de plegar, en píxeles de pantalla: no cambia con el zoom.
+const GROSOR_DEL_BORDE_DEL_BOTON_PLEGAR: f32 = 1.0;
+
+/// Tamaño de letra del «+» o del «−» del botón de plegar, a zoom 1.
+const LETRA_DEL_BOTON_PLEGAR: f32 = 10.0;
+
+/// Ancho de la barra de color del borde izquierdo de la tarjeta, que dice su rama, a zoom 1.
+const ANCHO_DE_LA_BARRA_DE_LA_RAMA: f32 = 5.0;
+
+/// Margen horizontal entre el borde de la tarjeta y el campo que edita su título, a zoom 1.
+const MARGEN_HORIZONTAL_DEL_EDITOR: f32 = 10.0;
+
+/// Margen vertical entre el borde de la tarjeta y el campo que edita su título, a zoom 1.
+const MARGEN_VERTICAL_DEL_EDITOR: f32 = 6.0;
+
+/// Ancho mínimo con el que se compone el título, en píxeles de pantalla.
+///
+/// Con una tarjeta muy estrecha y muchos indicadores, el hueco calculado puede salir cero o
+/// negativo, y componer el texto con ese ancho no tiene sentido.
+const ANCHO_MINIMO_DEL_TITULO: f32 = 1.0;
+
+/// Separación entre las líneas de la retícula del fondo, a zoom 1.
+const PASO_DE_LA_RETICULA: f32 = 40.0;
+
+/// Separación en pantalla por debajo de la cual la retícula deja de dibujarse.
+///
+/// Alejado el mapa, las líneas se apelotonan y el fondo se convierte en una mancha.
+const PASO_MINIMO_DE_LA_RETICULA: f32 = 12.0;
+
+/// Grosor de las líneas de la retícula, en píxeles de pantalla: no cambia con el zoom.
+const GROSOR_DE_LA_RETICULA: f32 = 1.0;
 
 /// Cuánto se agranda la ventana al decidir qué nodos merece la pena dibujar.
 ///
@@ -114,8 +157,24 @@ const GROSOR_DEL_BORDE_SELECCIONADO: f32 = 2.5;
 /// Grosor del borde de un nodo que no está seleccionado, a zoom 1.
 const GROSOR_DEL_BORDE_NORMAL: f32 = 1.2;
 
+/// Grosor del anillo que marca el foco de la visión paso a paso, a zoom 1.
+///
+/// El foco también está seleccionado y lleva su borde ([`GROSOR_DEL_BORDE_SELECCIONADO`]);
+/// el anillo va por fuera y algo más grueso, para que el foco se distinga de una tarjeta que
+/// solo esté seleccionada.
+const GROSOR_DEL_ANILLO_DEL_FOCO: f32 = 3.0;
+
+/// Separación entre la tarjeta del foco y su anillo, a zoom 1: deja ver el borde de la tarjeta
+/// entre los dos.
+const SEPARACION_DEL_ANILLO_DEL_FOCO: f32 = 4.0;
+
+/// Grosor de la curva que une un nodo con su padre, a zoom 1.
+const GROSOR_DE_LA_LINEA_JERARQUICA: f32 = 2.2;
+
 /// Grosor de la curva de una conexión cruzada, a zoom 1.
-const GROSOR_DE_LA_CONEXION_CRUZADA: f32 = 2.2;
+///
+/// Es algo más fina que la de la jerarquía, [`GROSOR_DE_LA_LINEA_JERARQUICA`].
+const GROSOR_DE_LA_CONEXION_CRUZADA: f32 = 2.0;
 
 /// Grosor mínimo de cualquier trazo dibujado en el lienzo, en píxeles de pantalla.
 ///
@@ -295,6 +354,31 @@ struct Fotograma<'a> {
     /// en cada sitio que cambiaba el mapa (arrastre, botón «+», hijo rápido), y cada sitio
     /// nuevo era una guarda más que alguien podía olvidar.
     editable: bool,
+    /// El mismo pintor, atenuado, para lo que queda fuera del foco en la visión paso a paso.
+    pintor_atenuado: &'a egui::Painter,
+    /// La tarjeta elegida en la visión paso a paso, si el modo está encendido y hay foco.
+    foco: Option<Uuid>,
+    /// Las tarjetas que se ven nítidas alrededor del foco. Sin foco no se mira.
+    nitidas: &'a HashSet<Uuid>,
+    /// Los nodos que la visión paso a paso da por desplegados aunque estén plegados en el mapa.
+    desplegados: &'a HashSet<Uuid>,
+    /// Si la visión paso a paso está encendida: el clic izquierdo solo recorre el mapa.
+    paso_a_paso: bool,
+}
+
+/// Dice si la tarjeta `id` se ve nítida en este fotograma: siempre, salvo que haya foco y
+/// quede fuera de su vecindario.
+fn es_nitida(fotograma: &Fotograma, id: Uuid) -> bool {
+    fotograma.foco.is_none() || fotograma.nitidas.contains(&id)
+}
+
+/// El pintor que toca: el normal para lo nítido y el atenuado para lo demás.
+fn pintor_para<'a>(fotograma: &Fotograma<'a>, nitido: bool) -> &'a egui::Painter {
+    if nitido {
+        fotograma.painter
+    } else {
+        fotograma.pintor_atenuado
+    }
 }
 
 /// Lo que el usuario ha pedido sobre el lienzo y todavía está sin aplicar.
@@ -341,7 +425,8 @@ impl IndiceEspacialLienzo {
         self.orden.clear();
         for (posicion, (&id, nodo)) in proyecto.nodes.iter().enumerate() {
             self.orden.insert(id, posicion);
-            let (ancho, alto) = estimar_tamano_del_nodo(&nodo.title, nodo.tags.len());
+            let (ancho, alto) =
+                estimar_tamano_del_nodo(&nodo.title, nodo.tags.len(), nodo.parent_id.is_none());
             let minimo_x = celda_de(nodo.pos[0] - ancho / 2.0);
             let maximo_x = celda_de(nodo.pos[0] + ancho / 2.0);
             let minimo_y = celda_de(nodo.pos[1] - alto / 2.0);
@@ -495,7 +580,8 @@ pub fn reserva_horizontal_de_indicadores(cantidad_indicadores: usize, zoom: f32)
     if cantidad_indicadores == 0 {
         0.0
     } else {
-        cantidad_indicadores as f32 * 16.0 * zoom + 4.0 * zoom
+        cantidad_indicadores as f32 * PASO_ENTRE_INDICADORES * zoom
+            + HOLGURA_TRAS_LOS_INDICADORES * zoom
     }
 }
 
@@ -639,16 +725,25 @@ fn dibujar_fotograma_del_lienzo(
         zoom,
         app.presentacion().tema().linea_de_la_reticula,
     );
-    let ocultos = app.mapa().proyecto().nodos_ocultos_por_plegado();
+    let paso_a_paso = super::paso_a_paso::esta_activo(app);
+    let foco_del_fotograma = super::paso_a_paso::foco_del_fotograma(app);
+    let mut pintor_atenuado = painter.clone();
+    pintor_atenuado.multiply_opacity(super::paso_a_paso::OPACIDAD_FUERA_DEL_FOCO);
     let fotograma = Fotograma {
         painter,
         zoom,
         area_visible: area.expand(MARGEN_DE_DIBUJADO),
         a_pantalla: &a_pantalla,
         a_mundo: &a_mundo,
-        ocultos: &ocultos,
+        ocultos: &foco_del_fotograma.ocultos,
         puntero: leer_las_pulsaciones(ui.ctx(), ui.layer_id(), response.rect),
-        editable: !app.es_solo_lectura_por_raiz() && !app.agentes().bloqueo.esta_bloqueado(),
+        editable: !app.es_solo_lectura_por_raiz()
+            && crate::aplicacion::AccionSobreElMapa::Editar.se_permite_en(app),
+        pintor_atenuado: &pintor_atenuado,
+        foco: foco_del_fotograma.foco,
+        nitidas: &foco_del_fotograma.nitidas,
+        desplegados: &foco_del_fotograma.desplegados,
+        paso_a_paso,
     };
     anotar_el_clic_derecho(app, response, &fotograma);
 
@@ -666,6 +761,7 @@ fn dibujar_fotograma_del_lienzo(
         response,
         fotograma.puntero,
         fotograma.editable,
+        fotograma.paso_a_paso,
     );
 }
 
@@ -684,11 +780,25 @@ fn anotar_el_clic_derecho(
     response: &egui::Response,
     fotograma: &Fotograma,
 ) {
-    if !fotograma.editable || !response.secondary_clicked() {
+    if !response.secondary_clicked() {
         return;
     }
-    if let Some(en_pantalla) = response.interact_pointer_pos() {
-        let en_el_lienzo = (fotograma.a_mundo)(en_pantalla);
+    let Some(en_pantalla) = response.interact_pointer_pos() else {
+        return;
+    };
+    let en_el_lienzo = (fotograma.a_mundo)(en_pantalla);
+    // En la visión paso a paso el clic derecho enfoca, también con el mapa bloqueado, que solo
+    // deja mirar; el menú contextual, que casi todo es editar, no se abre.
+    if fotograma.paso_a_paso {
+        let tarjeta = crate::layout::nodo_en_el_punto(
+            app.mapa().proyecto(),
+            [en_el_lienzo.x, en_el_lienzo.y],
+            None,
+        );
+        super::paso_a_paso::atender_el_clic_derecho(app, tarjeta);
+        return;
+    }
+    if fotograma.editable {
         app.lienzo_mut().actualizar_vista().clic_derecho = Some((en_el_lienzo, en_pantalla));
     }
 }
@@ -738,14 +848,16 @@ fn dibujar_las_conexiones_de_la_jerarquia(app: &AplicacionMapaMental, fotograma:
 /// - `fotograma`: el pintor, el zoom, la conversión de coordenadas y los nodos ocultos.
 fn dibujar_las_conexiones_cruzadas(app: &AplicacionMapaMental, fotograma: &Fotograma) {
     let Fotograma {
-        painter,
         zoom,
         a_pantalla,
         ocultos,
+        foco,
         ..
     } = *fotograma;
 
     for conn in &app.mapa().proyecto().connections {
+        let nitida = foco.is_none_or(|foco| crate::model::conexion_del_foco(conn, foco));
+        let painter = pintor_para(fotograma, nitida);
         // Una conexión con un extremo escondido no se dibuja.
         //
         // Al plegar una rama dejaron de verse sus tarjetas, pero las curvas ámbar
@@ -774,7 +886,8 @@ fn dibujar_las_conexiones_cruzadas(app: &AplicacionMapaMental, fotograma: &Fotog
             }
 
             let stroke = Stroke::new(
-                (2.0 * zoom).clamp(GROSOR_MINIMO_CONEXION, GROSOR_MAXIMO_CONEXION),
+                (GROSOR_DE_LA_CONEXION_CRUZADA * zoom)
+                    .clamp(GROSOR_MINIMO_CONEXION, GROSOR_MAXIMO_CONEXION),
                 app.presentacion().tema().linea_de_conexion_cruzada,
             );
             painter.add(CubicBezierShape::from_points_stroke(
@@ -840,10 +953,18 @@ fn dibujar_las_tarjetas(
         let Some(geometria) = geometria_de_la_tarjeta(app, fotograma, id_del_nodo, &datos) else {
             continue;
         };
+        let fotograma_de_la_tarjeta = Fotograma {
+            painter: pintor_para(fotograma, es_nitida(fotograma, id_del_nodo)),
+            ..*fotograma
+        };
+        let fotograma = &fotograma_de_la_tarjeta;
 
         atender_el_arrastre(app, fotograma, id_del_nodo, &datos, &geometria);
         anotar_los_clics(fotograma, id_del_nodo, &geometria, acciones);
         pintar_la_tarjeta(app, fotograma, &datos, &geometria);
+        if fotograma.foco == Some(id_del_nodo) {
+            pintar_el_anillo_del_foco(app, fotograma, &geometria);
+        }
 
         if app.lienzo_mut().editar_titulo().nodo == Some(id_del_nodo) {
             dibujar_el_editor_del_titulo(app, ui, fotograma, id_del_nodo, &geometria, acciones);
@@ -853,7 +974,7 @@ fn dibujar_las_tarjetas(
         }
 
         pintar_el_boton_de_plegar(app, fotograma, id_del_nodo, &datos, &geometria, acciones);
-        if fotograma.editable {
+        if fotograma.editable && !fotograma.paso_a_paso {
             pintar_el_boton_de_anadir_hijo(app, fotograma, id_del_nodo, &geometria, acciones);
         }
     }
@@ -919,7 +1040,7 @@ fn geometria_de_la_tarjeta(
     } = *fotograma;
     let posicion_del_cursor = puntero.posicion;
     let pos = datos.pos;
-    let (w, h) = estimar_tamano_del_nodo(&datos.title, datos.numero_de_etiquetas);
+    let (w, h) = estimar_tamano_del_nodo(&datos.title, datos.numero_de_etiquetas, datos.es_la_raiz);
 
     let screen_w = w * zoom;
     let screen_h = h * zoom;
@@ -980,7 +1101,8 @@ fn atender_el_arrastre(
     datos: &DatosDeLaTarjeta,
     geometria: &GeometriaDeLaTarjeta,
 ) {
-    if !fotograma.editable {
+    // En la visión paso a paso el clic izquierdo solo recorre: no arrastra tarjetas.
+    if !fotograma.editable || fotograma.paso_a_paso {
         return;
     }
     let Fotograma {
@@ -1096,6 +1218,36 @@ fn anotar_los_clics(
     }
 }
 
+/// Pinta el anillo que marca el foco de la visión paso a paso: un contorno del color de acento
+/// del tema, por fuera de la tarjeta y separado de su borde.
+///
+/// # Parámetros
+/// - `app`: el estado, del que se lee el tema.
+/// - `fotograma`: el pintor y el zoom.
+/// - `geometria`: dónde cae la tarjeta del foco.
+fn pintar_el_anillo_del_foco(
+    app: &AplicacionMapaMental,
+    fotograma: &Fotograma,
+    geometria: &GeometriaDeLaTarjeta,
+) {
+    let zoom = fotograma.zoom;
+    let separacion = SEPARACION_DEL_ANILLO_DEL_FOCO * zoom;
+    let radio = ((RADIO_DE_LA_ESQUINA * zoom)
+        .clamp(RADIO_MINIMO_DE_LA_ESQUINA, RADIO_MAXIMO_DE_LA_ESQUINA)
+        + separacion) as u8;
+    fotograma.painter.rect(
+        geometria.caja.expand(separacion),
+        CornerRadius::same(radio),
+        Color32::TRANSPARENT,
+        Stroke::new(
+            (GROSOR_DEL_ANILLO_DEL_FOCO * zoom)
+                .clamp(GROSOR_MINIMO_DEL_TRAZO, GROSOR_MAXIMO_DEL_TRAZO),
+            app.presentacion().tema().acento,
+        ),
+        StrokeKind::Outside,
+    );
+}
+
 /// Pinta el fondo, el borde y la barra de color de la tarjeta.
 ///
 /// # Parámetros
@@ -1168,7 +1320,10 @@ fn pintar_la_tarjeta(
 
     let caja_de_la_barra = Rect::from_min_max(
         caja_del_nodo.min,
-        Pos2::new(caja_del_nodo.min.x + 5.0 * zoom, caja_del_nodo.max.y),
+        Pos2::new(
+            caja_del_nodo.min.x + ANCHO_DE_LA_BARRA_DE_LA_RAMA * zoom,
+            caja_del_nodo.max.y,
+        ),
     );
     painter.rect_filled(
         caja_de_la_barra,
@@ -1207,12 +1362,17 @@ fn dibujar_el_editor_del_titulo(
         ..
     } = *geometria;
 
+    // El campo ocupa la tarjeta menos un margen igual a cada lado.
+    let ancho_del_campo = screen_w - 2.0 * MARGEN_HORIZONTAL_DEL_EDITOR * zoom;
     let caja_de_edicion = Rect::from_min_size(
         Pos2::new(
-            caja_del_nodo.min.x + 10.0 * zoom,
-            caja_del_nodo.min.y + 6.0 * zoom,
+            caja_del_nodo.min.x + MARGEN_HORIZONTAL_DEL_EDITOR * zoom,
+            caja_del_nodo.min.y + MARGEN_VERTICAL_DEL_EDITOR * zoom,
         ),
-        Vec2::new(screen_w - 20.0 * zoom, screen_h - 12.0 * zoom),
+        Vec2::new(
+            ancho_del_campo,
+            screen_h - 2.0 * MARGEN_VERTICAL_DEL_EDITOR * zoom,
+        ),
     );
 
     let mut ui_child = ui.new_child(
@@ -1223,7 +1383,7 @@ fn dibujar_el_editor_del_titulo(
     let respuesta_de_edicion = ui_child.add(
         egui::TextEdit::singleline(&mut app.lienzo_mut().editar_titulo().texto)
             .font(FontId::proportional(LETRA_DEL_TITULO_EN_EDICION * zoom))
-            .desired_width(screen_w - 20.0 * zoom),
+            .desired_width(ancho_del_campo),
     );
     // El foco se pide una sola vez, al abrir la edición. Pedirlo en cada
     // fotograma dejaba `lost_focus()` permanentemente en falso —así que
@@ -1235,12 +1395,15 @@ fn dibujar_el_editor_del_titulo(
         app.lienzo_mut().editar_titulo().foco_pendiente = false;
     }
 
+    // Esc se mira antes que la pérdida del foco: `egui` suelta el foco del campo al pulsar
+    // Esc, y mirarlo después confirmaba lo tecleado justo cuando la persona pedía descartarlo.
+    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        app.lienzo_mut().editar_titulo().nodo = None;
+        return;
+    }
     if respuesta_de_edicion.lost_focus() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
         acciones.nodo_a_renombrar =
             Some((id_del_nodo, app.lienzo_mut().editar_titulo().texto.clone()));
-        app.lienzo_mut().editar_titulo().nodo = None;
-    }
-    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
         app.lienzo_mut().editar_titulo().nodo = None;
     }
 }
@@ -1285,8 +1448,9 @@ fn pintar_el_titulo_y_los_indicadores(
 
     let texto_del_titulo = format!("{} {}", status.emoji(), title);
     let tamano_de_letra = tamano_de_letra_del_titulo(es_la_raiz) * zoom;
-    let ancho_para_el_texto =
-        (caja_del_nodo.width() - (MARGEN_DEL_TEXTO * zoom + reserva_indicadores)).max(1.0);
+    let ancho_para_el_texto = (caja_del_nodo.width()
+        - (MARGEN_DEL_TEXTO * zoom + reserva_indicadores))
+        .max(ANCHO_MINIMO_DEL_TITULO);
 
     let texto_compuesto = painter.layout(
         texto_del_titulo,
@@ -1302,7 +1466,7 @@ fn pintar_el_titulo_y_los_indicadores(
 
     // Indicadores visuales de prioridad y control humano
     if !indicadores.is_empty() {
-        let tamano_letra_indicador = 12.0 * zoom;
+        let tamano_letra_indicador = LETRA_DE_LOS_INDICADORES * zoom;
 
         for (orden_desde_la_derecha, indicador) in indicadores.iter().rev().enumerate() {
             let color = if indicador.es_prioridad {
@@ -1326,7 +1490,8 @@ fn pintar_el_titulo_y_los_indicadores(
     }
 
     // Etiquetas e indicador de notas.
-    let linea_de_los_iconos = caja_del_nodo.max.y - 14.0 * zoom;
+    // La etiqueta se apoya en la misma línea que el icono de notas.
+    let linea_de_los_iconos = caja_del_nodo.max.y - MARGEN_DEL_ICONO_DE_NOTAS * zoom;
     painter.text(
         ancla_del_rol(caja_del_nodo, zoom),
         egui::Align2::RIGHT_BOTTOM,
@@ -1347,7 +1512,10 @@ fn pintar_el_titulo_y_los_indicadores(
     if let Some(primera) = &primera_etiqueta {
         let vista_de_la_etiqueta = format!("#{primera}");
         painter.text(
-            Pos2::new(caja_del_nodo.min.x + 12.0 * zoom, linea_de_los_iconos),
+            Pos2::new(
+                caja_del_nodo.min.x + MARGEN_IZQUIERDO_DE_LA_ETIQUETA * zoom,
+                linea_de_los_iconos,
+            ),
             egui::Align2::LEFT_BOTTOM,
             vista_de_la_etiqueta,
             FontId::proportional(LETRA_DE_LAS_ETIQUETAS * zoom),
@@ -1389,9 +1557,11 @@ fn pintar_el_boton_de_plegar(
 
     // Botón de plegar y desplegar, solo si el nodo tiene hijos
     if !sin_hijos {
-        let centro_del_boton_plegar =
-            Pos2::new(caja_del_nodo.max.x + 8.0 * zoom, caja_del_nodo.center().y);
-        let radio_del_boton_plegar = 7.0 * zoom;
+        let centro_del_boton_plegar = Pos2::new(
+            caja_del_nodo.max.x + SEPARACION_DEL_BOTON_PLEGAR * zoom,
+            caja_del_nodo.center().y,
+        );
+        let radio_del_boton_plegar = RADIO_DE_LOS_BOTONES_DEL_NODO * zoom;
         let caja_del_boton_plegar = Rect::from_center_size(
             centro_del_boton_plegar,
             Vec2::splat(radio_del_boton_plegar * 2.0),
@@ -1409,7 +1579,10 @@ fn pintar_el_boton_de_plegar(
             } else {
                 app.presentacion().tema().fondo_del_nodo
             },
-            Stroke::new(1.0_f32, app.presentacion().tema().borde_del_nodo),
+            Stroke::new(
+                GROSOR_DEL_BORDE_DEL_BOTON_PLEGAR,
+                app.presentacion().tema().borde_del_nodo,
+            ),
         );
 
         let icono_del_plegado = if collapsed { "+" } else { "−" };
@@ -1417,7 +1590,7 @@ fn pintar_el_boton_de_plegar(
             centro_del_boton_plegar,
             egui::Align2::CENTER_CENTER,
             icono_del_plegado,
-            FontId::monospace(10.0 * zoom),
+            FontId::monospace(LETRA_DEL_BOTON_PLEGAR * zoom),
             app.presentacion().tema().texto_principal,
         );
 
@@ -1463,17 +1636,22 @@ fn pintar_el_boton_de_anadir_hijo(
     // era que el botón huía del cursor: al bajar el ratón hacia él se salía de la
     // tarjeta, el botón dejaba de dibujarse y no había forma de llegar a pulsarlo.
     if cursor_en_la_zona_del_nodo && app.lienzo().edicion().nodo.is_none() {
-        let centro_del_boton_anadir =
-            Pos2::new(caja_del_nodo.center().x, caja_del_nodo.max.y + 10.0 * zoom);
-        let caja_del_boton_anadir =
-            Rect::from_center_size(centro_del_boton_anadir, Vec2::splat(14.0 * zoom));
+        let centro_del_boton_anadir = Pos2::new(
+            caja_del_nodo.center().x,
+            caja_del_nodo.max.y + SEPARACION_DEL_BOTON_ANADIR * zoom,
+        );
+        // La zona que se puede pulsar es el cuadrado en que cabe el círculo.
+        let caja_del_boton_anadir = Rect::from_center_size(
+            centro_del_boton_anadir,
+            Vec2::splat(2.0 * RADIO_DE_LOS_BOTONES_DEL_NODO * zoom),
+        );
         let cursor_sobre_el_boton_anadir = posicion_del_cursor
             .map(|p| caja_del_boton_anadir.contains(p))
             .unwrap_or(false);
 
         painter.circle_filled(
             centro_del_boton_anadir,
-            7.0 * zoom,
+            RADIO_DE_LOS_BOTONES_DEL_NODO * zoom,
             if cursor_sobre_el_boton_anadir {
                 app.presentacion().tema().colores_de_las_ramas[0]
             } else {
@@ -1512,30 +1690,44 @@ fn pintar_el_boton_de_anadir_hijo(
 /// - `acciones`: lo que se anotó durante el dibujado.
 /// - `response`: la respuesta del área del lienzo, que dice si se pulsó el fondo.
 /// - `puntero`: la posición del cursor, que distingue un clic en el fondo de uno sin cursor.
+/// - `editable`: si el mapa admite cambios en este fotograma.
+/// - `paso_a_paso`: si la visión paso a paso está encendida; entonces el clic solo recorre.
 fn aplicar_las_acciones_del_lienzo(
     app: &mut AplicacionMapaMental,
     acciones: AccionesDelLienzo,
     response: &egui::Response,
     puntero: PulsacionesDelPuntero,
     editable: bool,
+    paso_a_paso: bool,
 ) {
     let posicion_del_cursor = puntero.posicion;
 
-    if let Some((id, new_title)) = acciones.nodo_a_renombrar {
-        let mut cambio = false;
-        if let Some(n) = app.mapa_mut().proyecto_para_editar().nodes.get_mut(&id) {
-            if n.title != new_title {
-                n.title = new_title;
-                n.marcar_editado_por_una_persona();
-                cambio = true;
-            }
-        }
-        if cambio {
-            app.mapa_mut().proyecto_para_editar().marcar_modificado();
-        }
-        // El título decide el ancho de la tarjeta, así que cambiarlo cambia el sitio
-        // que ocupa y hay que repartir el mapa otra vez.
-        app.recolocar_si_procede();
+    // El campo ya cerró la edición al perder el foco, en el mismo fotograma, para que los
+    // nodos que se dibujan después no la crean abierta. Lo tecleado termina por el mismo
+    // camino que `confirmar_edicion_del_titulo`: si no ha cambiado, no se mueve nada.
+    if let Some((id, titulo)) = acciones.nodo_a_renombrar {
+        app.aplicar_el_titulo_escrito(id, titulo);
+    }
+
+    // En la visión paso a paso el clic izquierdo no selecciona, no abre el título, no pliega ni
+    // añade hijos: pulsar una tarjeta la elige como foco y pulsar el fondo quita el foco.
+    if paso_a_paso {
+        let clic_en_el_fondo = response.clicked()
+            && posicion_del_cursor.is_some()
+            && acciones.nodo_a_plegar.is_none()
+            && acciones.nodo_para_hijo_rapido.is_none();
+        // «El mismo sitio» es lo que `egui` deja mover el puntero sin dejar de contar un clic.
+        let tolerancia = response
+            .ctx
+            .options(|opciones| opciones.input_options.max_click_dist);
+        super::paso_a_paso::atender_el_clic(
+            app,
+            acciones.nodo_pulsado,
+            clic_en_el_fondo,
+            posicion_del_cursor,
+            tolerancia,
+        );
+        return;
     }
 
     // Las acciones que el usuario ha pedido sobre el lienzo se aplican aquí, fuera del
@@ -1587,9 +1779,7 @@ fn aplicar_las_acciones_del_lienzo(
             n.collapsed = !n.collapsed;
             app.mapa_mut().proyecto_para_editar().marcar_modificado();
         }
-        if app.mapa().proyecto().layout_mode != ModoDisposicion::FreeDrag {
-            crate::layout::aplicar_disposicion_automatica(app.mapa_mut().proyecto_para_editar());
-        }
+        app.recolocar_si_procede();
     }
 
     if let Some(id) = acciones.nodo_para_hijo_rapido {
@@ -1599,11 +1789,7 @@ fn aplicar_las_acciones_del_lienzo(
                 .mapa_mut()
                 .proyecto_para_editar()
                 .anadir_hijo(id, titulo);
-            if app.mapa().proyecto().layout_mode != ModoDisposicion::FreeDrag {
-                crate::layout::aplicar_disposicion_automatica(
-                    app.mapa_mut().proyecto_para_editar(),
-                );
-            }
+            app.recolocar_si_procede();
             app.mapa_mut().seleccionar_nodo(Some(id_del_hijo));
             app.abrir_edicion_del_nodo(
                 id_del_hijo,
@@ -1624,8 +1810,8 @@ fn dibujar_reticula(
     zoom: f32,
     grid_color: Color32,
 ) {
-    let paso_de_la_reticula = 40.0 * zoom;
-    if paso_de_la_reticula < 12.0 {
+    let paso_de_la_reticula = PASO_DE_LA_RETICULA * zoom;
+    if paso_de_la_reticula < PASO_MINIMO_DE_LA_RETICULA {
         return;
     }
 
@@ -1640,7 +1826,7 @@ fn dibujar_reticula(
                 Pos2::new(x, area_de_pantalla.min.y),
                 Pos2::new(x, area_de_pantalla.max.y),
             ],
-            Stroke::new(1.0_f32, grid_color),
+            Stroke::new(GROSOR_DE_LA_RETICULA, grid_color),
         );
         x += paso_de_la_reticula;
     }
@@ -1652,7 +1838,7 @@ fn dibujar_reticula(
                 Pos2::new(area_de_pantalla.min.x, y),
                 Pos2::new(area_de_pantalla.max.x, y),
             ],
-            Stroke::new(1.0_f32, grid_color),
+            Stroke::new(GROSOR_DE_LA_RETICULA, grid_color),
         );
         y += paso_de_la_reticula;
     }
@@ -1686,9 +1872,9 @@ fn dibujar_conexiones_de_la_rama(
     arranque: ArranqueDeLaRama,
 ) {
     let Fotograma {
-        painter,
         area_visible,
         a_pantalla,
+        desplegados,
         ..
     } = *fotograma;
     let ArranqueDeLaRama {
@@ -1723,8 +1909,13 @@ fn dibujar_conexiones_de_la_rama(
         let parent_screen = a_pantalla(parent_pos);
         let node_screen = a_pantalla(posicion_del_nodo);
 
-        let (pw, _) = estimar_tamano_del_nodo(&parent_node.title, parent_node.tags.len());
-        let (nw, _) = estimar_tamano_del_nodo(&node.title, node.tags.len());
+        let (pw, _) = estimar_tamano_del_nodo(
+            &parent_node.title,
+            parent_node.tags.len(),
+            parent_node.parent_id.is_none(),
+        );
+        let (nw, _) =
+            estimar_tamano_del_nodo(&node.title, node.tags.len(), node.parent_id.is_none());
 
         // La línea sale del lado por el que queda el hijo, para que no cruce por encima del
         // propio nodo.
@@ -1757,9 +1948,12 @@ fn dibujar_conexiones_de_la_rama(
         // Una curva de Bézier no se sale del rectángulo que encierra sus puntos de control,
         // así que si ese rectángulo no toca la ventana, la curva tampoco.
         if area_visible.intersects(Rect::from_points(&puntos_de_la_curva)) {
-            let grosor_del_trazo = (GROSOR_DE_LA_CONEXION_CRUZADA * app.lienzo().vista().zoom)
+            let grosor_del_trazo = (GROSOR_DE_LA_LINEA_JERARQUICA * app.lienzo().vista().zoom)
                 .clamp(GROSOR_MINIMO_DEL_TRAZO, GROSOR_MAXIMO_DEL_TRAZO);
-            painter.add(CubicBezierShape::from_points_stroke(
+            let nitida = fotograma.foco.is_none_or(|foco| {
+                crate::model::linea_de_la_jerarquia_nitida(app.mapa().proyecto(), foco, parent_id)
+            });
+            pintor_para(fotograma, nitida).add(CubicBezierShape::from_points_stroke(
                 puntos_de_la_curva,
                 false,
                 Color32::TRANSPARENT,
@@ -1767,7 +1961,7 @@ fn dibujar_conexiones_de_la_rama(
             ));
         }
 
-        if !node.collapsed {
+        if !node.collapsed || desplegados.contains(&id_del_nodo) {
             for &id_del_hijo in &node.children {
                 pendientes.push((id_del_nodo, posicion_del_nodo, id_del_hijo));
             }
@@ -1778,6 +1972,16 @@ fn dibujar_conexiones_de_la_rama(
 /// Separación horizontal entre dos indicadores de la esquina superior derecha, a escala natural.
 /// Es también la anchura que reserva cada uno en [`reserva_horizontal_de_indicadores`].
 const PASO_ENTRE_INDICADORES: f32 = 16.0;
+
+/// Holgura que se suma a la reserva de los indicadores para que el título no llegue a
+/// rozarlos, a escala natural. Ver [`reserva_horizontal_de_indicadores`].
+const HOLGURA_TRAS_LOS_INDICADORES: f32 = 4.0;
+
+/// Tamaño de letra de los indicadores de prioridad y de revisión, a escala natural.
+const LETRA_DE_LOS_INDICADORES: f32 = 12.0;
+
+/// Distancia del borde izquierdo de la tarjeta a la primera etiqueta, a escala natural.
+const MARGEN_IZQUIERDO_DE_LA_ETIQUETA: f32 = 12.0;
 
 /// Distancia del borde derecho de la tarjeta al indicador más a la derecha, a escala natural.
 const MARGEN_DERECHO_DE_LOS_INDICADORES: f32 = 10.0;
@@ -1992,9 +2196,9 @@ fn anotar_el_icono_bajo_el_cursor(
 /// Tamaño de letra del título, a escala natural: la raíz algo mayor.
 fn tamano_de_letra_del_titulo(es_la_raiz: bool) -> f32 {
     if es_la_raiz {
-        15.0
+        crate::layout::LETRA_DEL_TITULO_DE_LA_RAIZ
     } else {
-        13.0
+        crate::layout::LETRA_DEL_TITULO
     }
 }
 

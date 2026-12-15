@@ -11,82 +11,35 @@ use crate::layout::aplicar_disposicion_automatica;
 use crate::model::{
     EstadoNodo, EstadoRevision, PrioridadNodo, Proyecto, RolNodo, TipoRelacion, PROFUNDIDAD_MAXIMA,
 };
+use crate::textos::{componer_para_el_agente, Idioma, TextoAgente};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use uuid::Uuid;
 
-/// Devuelve la instrucción / prompt maestro formateado para copiar y pegar en ChatGPT, Claude o Gemini.
-pub fn prompt_maestro_para_ia() -> &'static str {
-    r#"### 🤖 INSTRUCCIÓN / PROMPT MAESTRO PARA CONVERTIR CUALQUIER PROYECTO EN UN MAPA MENTAL MMCELT
+#[path = "avisos_importacion_ia.rs"]
+mod avisos_importacion_ia;
+#[cfg(test)]
+pub(crate) use avisos_importacion_ia::AVISOS_MAXIMOS_EN_LA_BARRA;
+pub(crate) use avisos_importacion_ia::{AvisoImportacionIa, ImportacionIa};
 
-Copia y pega este mensaje en cualquier modelo de Inteligencia Artificial (ChatGPT, Claude, Gemini, DeepSeek, etc.) junto con la información de tu proyecto o conversación:
+/// Marcadores con los que la plantilla del prompt maestro escribe las llaves de su JSON de ejemplo.
+///
+/// Una llave suelta en la plantilla abriría un falso marcador que encerraría los valores de
+/// ejemplo, que se traducen; escritas así, cada idioma lleva exactamente los mismos marcadores.
+const LLAVES_DEL_PROMPT_MAESTRO: [(&str, &str); 2] =
+    [("llave_abierta", "{"), ("llave_cerrada", "}")];
 
----
-"Actúa como un Arquitecto de Información y Estratega de Proyectos. Necesito que analices el proyecto/documento/conversación que te proporcionaré a continuación y lo conviertas en un Mapa Mental estructurado y compatible con la aplicación MMCelt.
-
-Cuando el proyecto tenga código, añade a cada nodo el campo `file_path` con la ruta del archivo o la carpeta que le corresponde. Es lo que permite luego seguir el mapa hasta el código real.
-
-Genera ÚNICAMENTE un bloque de código JSON con la siguiente estructura exacta:
-
-```json
-{
-  "title": "Nombre del Proyecto",
-  "creator_vision": "Explicación detallada de lo que se busca plasmar y la visión estratégica",
-  "project_goals": "Objetivos concretos, hitos y resultados esperados",
-  "target_audience_or_context": "Público objetivo, usuarios o entorno de aplicación",
-  "root_node": {
-    "title": "Idea Central",
-    "notes": "Descripción conceptual central",
-    "children": [
-      {
-        "title": "Pilar 1: Arquitectura Técnica",
-        "notes": "Detalles del pilar técnico...",
-        "file_path": "src/backend/",
-        "role": "PilarEstrategico",
-        "status": "EnProgreso",
-        "priority": "Alta",
-        "tags": ["backend", "rust"],
-        "children": [
-          {
-            "title": "¿Qué base de datos usar?",
-            "notes": "Evaluar SQLite vs PostgreSQL según carga esperada",
-            "role": "HipotesisDuda",
-            "status": "DudaBloqueo",
-            "priority": "Critica",
-            "tags": ["database", "duda"]
-          }
-        ]
-      },
-      {
-        "title": "Pilar 2: Modelo de Negocio",
-        "notes": "Estrategia de monetización y distribución",
-        "role": "PilarEstrategico",
-        "status": "Idea",
-        "priority": "Media",
-        "tags": ["negocio"]
-      }
-    ]
-  },
-  "cross_connections": [
-    {
-      "from_title": "¿Qué base de datos usar?",
-      "to_title": "Pilar 2: Modelo de Negocio",
-      "label": "Costes de hosting afectan al precio",
-      "relation_type": "Dependencia"
-    }
-  ]
-}
-```
-
-Valores válidos para los campos:
-- `role`: "IdeaCentral", "PilarEstrategico", "Subtema", "HipotesisDuda", "AccionTarea", "RecursoHerramienta"
-- `status`: "Idea", "Investigando", "EnProgreso", "DudaBloqueo", "Completado", "Descartado"
-- `priority`: "Baja", "Media", "Alta", "Critica"
-- `relation_type`: "Dependencia", "InspiradoPor", "Bloquea", "AlternativaA", "Sinergia"
-
-Aquí tienes la información de mi proyecto para convertir:
-[PEGA AQUÍ TU TEXTO, CÓDIGO O DESCRIPCIÓN DEL PROYECTO]"
----"#
+/// Devuelve la instrucción / prompt maestro para copiar y pegar en ChatGPT, Claude o Gemini.
+///
+/// # Parámetros
+/// - `idioma`: el idioma de la persona. Las claves JSON y los valores canónicos del ejemplo
+///   son los mismos en todos los idiomas; la prosa y los valores de ejemplo se traducen.
+pub fn prompt_maestro_para_ia(idioma: Idioma) -> String {
+    componer_para_el_agente(
+        TextoAgente::PromptMaestro,
+        idioma,
+        &LLAVES_DEL_PROMPT_MAESTRO,
+    )
 }
 
 /// Proyecto jerárquico tal como lo entrega una IA antes de convertirlo al dominio de MMCelt.
@@ -214,7 +167,10 @@ pub(crate) struct AiJsonConnection {
 ///   Conserva por separado el error del análisis JSON y el del esquema Markdown, porque saber cuál falló y
 ///   por qué es lo que permite al usuario corregir su entrada.
 /// - [`AppError::EstructuraInvalida`] si el mapa reconstruido no supera la validación.
-pub fn importar_de_texto_de_ia(input: &str) -> AppResult<Proyecto> {
+///
+/// # Devuelve
+/// El mapa con los avisos de lo que no se ha podido crear tal como venía.
+pub(crate) fn importar_de_texto_de_ia(input: &str, idioma: Idioma) -> AppResult<ImportacionIa> {
     let clean_input = input.trim();
     if clean_input.is_empty() {
         return Err(AppError::ImportacionIa {
@@ -226,16 +182,21 @@ pub fn importar_de_texto_de_ia(input: &str) -> AppResult<Proyecto> {
     // Primero como JSON: admite tanto JSON suelto como bloques ```json ... ```.
     let json_str = extraer_bloque_json(clean_input);
 
-    let mut proyecto = match serde_json::from_str::<AiJsonProject>(&json_str) {
-        Ok(ai_proj) => construir_proyecto_desde_json(ai_proj)?,
+    let (mut proyecto, avisos) = match serde_json::from_str::<AiJsonProject>(&json_str) {
+        Ok(ai_proj) => {
+            let importado = construir_proyecto_desde_json(ai_proj, idioma)?;
+            (importado.proyecto, importado.avisos)
+        }
         Err(json_err) => {
             // Respaldo: esquema Markdown de títulos y viñetas.
-            interpretar_esquema_markdown(clean_input).map_err(|outline_err| {
-                AppError::ImportacionIa {
-                    error_json: FalloJsonIa::Sintaxis(json_err.to_string()),
-                    error_esquema: outline_err,
-                }
-            })?
+            let proyecto =
+                interpretar_esquema_markdown(clean_input, idioma).map_err(|outline_err| {
+                    AppError::ImportacionIa {
+                        error_json: FalloJsonIa::Sintaxis(json_err.to_string()),
+                        error_esquema: outline_err,
+                    }
+                })?;
+            (proyecto, Vec::new())
         }
     };
 
@@ -248,7 +209,7 @@ pub fn importar_de_texto_de_ia(input: &str) -> AppResult<Proyecto> {
     proyecto.validar_longitudes_de_texto()?;
 
     marcar_como_nuevo_de_la_ia(&mut proyecto);
-    Ok(proyecto)
+    Ok(ImportacionIa { proyecto, avisos })
 }
 
 /// Marca como recién hecho por la IA todo lo que llega en un texto suyo.
@@ -268,6 +229,12 @@ fn marcar_como_nuevo_de_la_ia(proyecto: &mut Proyecto) {
     }
 }
 
+/// Valla que abre y cierra un bloque de código en Markdown.
+const VALLA_DE_BLOQUE: &str = "```";
+
+/// Apertura de un bloque de código marcado como JSON en Markdown.
+const APERTURA_DE_BLOQUE_JSON: &str = "```json";
+
 /// Extrae el bloque JSON de una respuesta conversacional de IA.
 ///
 /// Los modelos rara vez devuelven JSON limpio: suelen envolverlo en un bloque de
@@ -285,13 +252,15 @@ fn marcar_como_nuevo_de_la_ia(proyecto: &mut Proyecto) {
 /// estrategia encuentra nada. No garantiza que el resultado sea JSON válido: de eso
 /// se encarga quien lo analiza después.
 fn extraer_bloque_json(text: &str) -> String {
-    if let Some(start) = text.find("```json") {
-        if let Some(end) = text[start + 7..].find("```") {
-            return text[start + 7..start + 7 + end].trim().to_string();
+    if let Some(start) = text.find(APERTURA_DE_BLOQUE_JSON) {
+        let inicio = start + APERTURA_DE_BLOQUE_JSON.len();
+        if let Some(end) = text[inicio..].find(VALLA_DE_BLOQUE) {
+            return text[inicio..inicio + end].trim().to_string();
         }
-    } else if let Some(start) = text.find("```") {
-        if let Some(end) = text[start + 3..].find("```") {
-            let interior = text[start + 3..start + 3 + end].trim();
+    } else if let Some(start) = text.find(VALLA_DE_BLOQUE) {
+        let inicio = start + VALLA_DE_BLOQUE.len();
+        if let Some(end) = text[inicio..].find(VALLA_DE_BLOQUE) {
+            let interior = text[inicio..inicio + end].trim();
             if interior.starts_with('{') {
                 return interior.to_string();
             }
@@ -338,16 +307,34 @@ fn interpretar_tipo_de_relacion(rel_str: Option<&str>) -> TipoRelacion {
 /// # Errores
 /// Devuelve [`AppError::ImportacionIa`] si el JSON no contiene un `root_node`, sin el
 /// cual no hay mapa que construir.
-pub(crate) fn construir_proyecto_desde_json(ai_proj: AiJsonProject) -> AppResult<Proyecto> {
-    let title = ai_proj.title.unwrap_or_else(|| "Proyecto IA".to_string());
+///
+/// # Devuelve
+/// El mapa con los avisos de lo descartado: nodos demasiado hondos, conexiones con un extremo
+/// que no existe o que tienen varios nodos, y tipos de relación desconocidos.
+pub(crate) fn construir_proyecto_desde_json(
+    ai_proj: AiJsonProject,
+    idioma: Idioma,
+) -> AppResult<ImportacionIa> {
+    let title = ai_proj.title.unwrap_or_else(|| {
+        TextoAgente::TituloPorDefectoDeUnMapaDeIa
+            .en(idioma)
+            .to_string()
+    });
     let mut proyecto = Proyecto::nuevo_vacio(title.clone());
     proyecto.title = title;
     proyecto.creator_vision = ai_proj.creator_vision.unwrap_or_default();
     proyecto.project_goals = ai_proj.project_goals.unwrap_or_default();
     proyecto.target_audience_or_context = ai_proj.target_audience_or_context.unwrap_or_default();
-    proyecto.author = ai_proj.author.unwrap_or_else(|| "IA Copilot".to_string());
+    proyecto.author = ai_proj.author.unwrap_or_else(|| {
+        TextoAgente::AutorPorDefectoDeUnMapaDeIa
+            .en(idioma)
+            .to_string()
+    });
 
-    let mut title_to_uuid: HashMap<String, Uuid> = HashMap::new();
+    // Cada título apunta a todos los nodos que lo llevan: con uno solo, el último repetido
+    // sobrescribía al anterior y la conexión se enganchaba a un nodo al azar.
+    let mut title_to_uuid: HashMap<String, Vec<Uuid>> = HashMap::new();
+    let mut avisos = Vec::new();
 
     // Sin nodo raíz no hay mapa. Antes se devolvía en silencio un proyecto vacío que
     // el usuario recibía como una importación «correcta».
@@ -383,36 +370,97 @@ pub(crate) fn construir_proyecto_desde_json(ai_proj: AiJsonProject) -> AppResult
                 nodo_raiz.correction_feedback = correccion.trim().to_string();
             }
         }
-        title_to_uuid.insert(ai_root.title.trim().to_lowercase(), root_id);
+        title_to_uuid
+            .entry(ai_root.title.trim().to_lowercase())
+            .or_default()
+            .push(root_id);
 
+        let mut demasiado_hondos = 0;
         if let Some(children) = ai_root.children {
             for child_ai in children {
-                insertar_subnodos_de_ia(&mut proyecto, root_id, child_ai, 1, &mut title_to_uuid);
+                demasiado_hondos += insertar_subnodos_de_ia(
+                    &mut proyecto,
+                    root_id,
+                    child_ai,
+                    1,
+                    &mut title_to_uuid,
+                );
             }
+        }
+        if demasiado_hondos > 0 {
+            avisos.push(AvisoImportacionIa::NodosDemasiadoHondos {
+                cuantos: demasiado_hondos,
+            });
         }
     }
 
     // Las conexiones cruzadas, que no son jerarquía y viajan aparte.
     if let Some(conns) = ai_proj.cross_connections {
         for conn in conns {
-            let from_key = conn.from_title.trim().to_lowercase();
-            let to_key = conn.to_title.trim().to_lowercase();
+            let desde = resolver_titulo(&title_to_uuid, &conn.from_title, &mut avisos);
+            let hacia = resolver_titulo(&title_to_uuid, &conn.to_title, &mut avisos);
 
-            if let (Some(&from_id), Some(&to_id)) =
-                (title_to_uuid.get(&from_key), title_to_uuid.get(&to_key))
-            {
+            if let (Some(from_id), Some(to_id)) = (desde, hacia) {
+                let tipo = conn.relation_type.as_deref().unwrap_or("");
+                if !tipo.trim().is_empty() && TipoRelacion::reconocer_texto(tipo).is_none() {
+                    avisos.push(AvisoImportacionIa::RelacionDesconocida {
+                        valor: tipo.to_string(),
+                    });
+                }
                 proyecto.anadir_conexion_cruzada(
                     from_id,
                     to_id,
                     conn.label.unwrap_or_default(),
-                    interpretar_tipo_de_relacion(conn.relation_type.as_deref()),
+                    interpretar_tipo_de_relacion(Some(tipo)),
                 );
             }
         }
     }
 
     aplicar_disposicion_automatica(&mut proyecto);
-    Ok(proyecto)
+    Ok(ImportacionIa { proyecto, avisos })
+}
+
+/// El único nodo que lleva un título, o `None` con su aviso si no lo lleva ninguno o varios.
+///
+/// # Parámetros
+/// - `titulos`: índice de título en minúsculas a los nodos que lo llevan.
+/// - `titulo`: el título tal como lo escribió la IA.
+/// - `avisos`: donde se anota por qué no se ha resuelto.
+fn resolver_titulo(
+    titulos: &HashMap<String, Vec<Uuid>>,
+    titulo: &str,
+    avisos: &mut Vec<AvisoImportacionIa>,
+) -> Option<Uuid> {
+    match titulos
+        .get(&titulo.trim().to_lowercase())
+        .map(Vec::as_slice)
+    {
+        Some([unico]) => Some(*unico),
+        Some([_, _, ..]) => {
+            avisos.push(AvisoImportacionIa::ConexionAmbigua {
+                titulo: titulo.to_string(),
+            });
+            None
+        }
+        _ => {
+            avisos.push(AvisoImportacionIa::ConexionSinExtremo {
+                titulo: titulo.to_string(),
+            });
+            None
+        }
+    }
+}
+
+/// Cuántos nodos hay en un nodo de la IA contando toda su descendencia.
+fn nodos_en(ai_node: &AiJsonNode) -> usize {
+    1 + ai_node
+        .children
+        .as_deref()
+        .unwrap_or_default()
+        .iter()
+        .map(nodos_en)
+        .sum::<usize>()
 }
 
 /// Marca el mapa entero como trabajo de la IA, sin rastro de supervisión humana.
@@ -498,22 +546,28 @@ fn revision_sin_firmar(texto: &str) -> EstadoRevision {
 /// - `ai_node`: nodo tal como lo describió la IA.
 /// - `profundidad`: profundidad actual, usada para asignar el rol por defecto y para el
 ///   control del límite.
-/// - `mapa_de_titulos`: índice de título a identificador, necesario después para resolver
-///   las conexiones cruzadas, que la IA expresa por título y no por identificador.
+/// - `mapa_de_titulos`: índice de título a los nodos que lo llevan, necesario después para
+///   resolver las conexiones cruzadas, que la IA expresa por título y no por identificador.
+///
+/// # Devuelve
+/// Cuántos nodos se han quedado fuera por estar por debajo de [`PROFUNDIDAD_MAXIMA`].
 fn insertar_subnodos_de_ia(
     proyecto: &mut Proyecto,
     parent_id: Uuid,
     ai_node: AiJsonNode,
     profundidad: usize,
-    mapa_de_titulos: &mut HashMap<String, Uuid>,
-) {
+    mapa_de_titulos: &mut HashMap<String, Vec<Uuid>>,
+) -> usize {
     if profundidad > PROFUNDIDAD_MAXIMA {
-        return;
+        return nodos_en(&ai_node);
     }
 
     let title = ai_node.title.trim().to_string();
     let id_del_hijo = proyecto.anadir_hijo(parent_id, title.clone());
-    mapa_de_titulos.insert(title.to_lowercase(), id_del_hijo);
+    mapa_de_titulos
+        .entry(title.to_lowercase())
+        .or_default()
+        .push(id_del_hijo);
 
     if let Some(node) = proyecto.nodes.get_mut(&id_del_hijo) {
         node.notes = ai_node.notes.unwrap_or_default();
@@ -544,9 +598,10 @@ fn insertar_subnodos_de_ia(
         }
     }
 
+    let mut descartados = 0;
     if let Some(children) = ai_node.children {
         for subchild in children {
-            insertar_subnodos_de_ia(
+            descartados += insertar_subnodos_de_ia(
                 proyecto,
                 id_del_hijo,
                 subchild,
@@ -555,6 +610,7 @@ fn insertar_subnodos_de_ia(
             );
         }
     }
+    descartados
 }
 
 /// Cuántos espacios de sangría equivalen a un nivel de anidamiento en una lista Markdown.
@@ -599,13 +655,17 @@ fn desapilar_hasta(pila: &mut Vec<(usize, Uuid)>, nivel: usize) {
 /// y devolvía «éxito» ante cualquier otra entrada, normalmente un mapa con un único
 /// nodo. El usuario veía un mensaje de importación correcta y un lienzo vacío, sin
 /// saber que su texto no se había entendido: un fallo silencioso, peor que un error.
-fn interpretar_esquema_markdown(text: &str) -> Result<Proyecto, FalloEsquemaMarkdown> {
+fn interpretar_esquema_markdown(
+    text: &str,
+    idioma: Idioma,
+) -> Result<Proyecto, FalloEsquemaMarkdown> {
     let lineas_del_texto: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
     if lineas_del_texto.is_empty() {
         return Err(FalloEsquemaMarkdown::SinLineasDeContenido);
     }
 
-    let mut proyecto = Proyecto::nuevo_vacio("Mapa Mental Importado");
+    let mut proyecto =
+        Proyecto::nuevo_vacio(TextoAgente::TituloPorDefectoDeUnEsquemaImportado.en(idioma));
 
     // Títulos y viñetas se miden con la **misma** escala, y por eso pueden convivir en una
     // sola pila. Antes no era así: los títulos entraban todos con nivel 1 y las viñetas con

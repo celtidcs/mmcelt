@@ -35,8 +35,7 @@
 //! | Sistema | Ubicación |
 //! |---|---|
 //! | Windows | `%APPDATA%\MMCelt\recuperacion\` |
-//! | macOS | `~/Library/Application Support/MMCelt/recuperacion/` |
-//! | Linux | `$XDG_DATA_HOME/mmcelt/recuperacion/` o `~/.local/share/mmcelt/recuperacion/` |
+//! | Linux | `$XDG_DATA_HOME/MMCelt/recuperacion/` o `~/.local/share/MMCelt/recuperacion/` |
 //!
 //! ## Ciclo de vida
 //!
@@ -55,8 +54,9 @@
 //! archivo del usuario ya contiene el trabajo y mantener la copia solo serviría para
 //! ofrecer una restauración obsoleta en el próximo arranque.
 
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, OperacionDeFormato};
 use crate::model::{ModoDisposicion, Proyecto, RevisionProyecto};
+use crate::textos::{Idioma, Texto};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use std::collections::hash_map::DefaultHasher;
@@ -81,6 +81,12 @@ pub const INTERVALO_AUTOGUARDADO: Duration = Duration::from_secs(120);
 /// escribiría el mapa entero continuamente, y uno de ocho horas es no tener autoguardado
 /// mientras aparenta tenerlo.
 pub const MINUTOS_DE_AUTOGUARDADO_OFRECIDOS: [u64; 5] = [0, 1, 2, 5, 10];
+
+/// Formato de la fecha de la copia de recuperación en la frase que la describe.
+pub(crate) const FORMATO_FECHA_DE_LA_COPIA: &str = "%d/%m/%Y";
+
+/// Formato de la hora de la copia de recuperación, en el reloj del equipo.
+pub(crate) const FORMATO_HORA_DE_LA_COPIA: &str = "%H:%M";
 
 /// Cuántos minutos separan dos copias mientras el usuario no diga otra cosa.
 pub const MINUTOS_DE_AUTOGUARDADO_POR_DEFECTO: u64 = 2;
@@ -120,10 +126,27 @@ pub struct Recuperacion {
 impl Recuperacion {
     /// Describe la copia en una frase, para mostrarla al usuario al arrancar.
     ///
+    /// La hora es la del reloj del equipo: la copia guarda el instante en UTC, y mostrarlo así
+    /// confundía a quien no vive en ese huso.
+    ///
+    /// # Parámetros
+    /// - `idioma`: el del usuario.
+    ///
     /// # Devuelve
-    /// Un texto del estilo «del 21/08/2026 a las 19:45, de `mapa.mmcelt`».
-    pub fn descripcion(&self) -> String {
-        let momento = self.momento.strftime("%d/%m/%Y a las %H:%M");
+    /// Un texto del estilo «del 21/08/2026 a las 19:45, de «mapa.mmcelt»».
+    pub fn descripcion(&self, idioma: Idioma) -> String {
+        let local = self.momento.to_zoned_datetime(jiff::tz::TimeZone::system());
+        let fecha = local.strftime(FORMATO_FECHA_DE_LA_COPIA).to_string();
+        let hora = local.strftime(FORMATO_HORA_DE_LA_COPIA).to_string();
+
+        let plantilla = match &self.ruta_original {
+            Some(_) => Texto::RecuperacionDelArchivo,
+            None => Texto::RecuperacionSinArchivo,
+        };
+        let frase = plantilla
+            .en(idioma)
+            .replace("{fecha}", &fecha)
+            .replace("{hora}", &hora);
 
         match &self.ruta_original {
             Some(ruta) => {
@@ -131,9 +154,9 @@ impl Recuperacion {
                     .file_name()
                     .map(|n| n.to_string_lossy().to_string())
                     .unwrap_or_else(|| ruta.display().to_string());
-                format!("del {momento}, de «{nombre}»")
+                frase.replace("{nombre}", &nombre)
             }
-            None => format!("del {momento}, de un mapa que nunca llegó a guardarse"),
+            None => frase,
         }
     }
 }
@@ -170,10 +193,8 @@ pub fn directorio_datos() -> Option<PathBuf> {
         // %APPDATA% apunta a AppData\Roaming, que es donde va la configuración que
         // acompaña al usuario entre equipos de un dominio.
         std::env::var_os("APPDATA").map(PathBuf::from)
-    } else if cfg!(target_os = "macos") {
-        std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library/Application Support"))
     } else {
-        // Linux y demás: se respeta XDG_DATA_HOME si está definida.
+        // Linux: se respeta XDG_DATA_HOME si está definida.
         std::env::var_os("XDG_DATA_HOME")
             .map(PathBuf::from)
             .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
@@ -233,7 +254,7 @@ pub fn escribir_recuperacion_en(
     };
 
     let json = serde_json::to_string(&contenido)
-        .map_err(|e| AppError::formato("al serializar la copia de recuperación", e))?;
+        .map_err(|e| AppError::formato(OperacionDeFormato::SerializarRecuperacion, e))?;
 
     // Atómica: la copia de recuperación se reescribe cada dos minutos, así que es la
     // escritura con más ocasiones de caer dentro de la ventana en que el archivo está
@@ -266,19 +287,21 @@ pub enum EstadoRecuperacion {
 pub fn evaluar_recuperacion_en(carpeta_datos: &Path) -> EstadoRecuperacion {
     let ruta = ruta_recuperacion_en(carpeta_datos);
 
-    let contenido = match std::fs::read_to_string(&ruta) {
+    if !ruta.exists() {
+        return EstadoRecuperacion::NoExiste;
+    }
+    // Con el mismo tope que un mapa: la copia es un mapa con su fecha, y antes se leía entera
+    // por grande que fuera.
+    let contenido = match crate::storage::leer_documento_de_texto(&ruta) {
         Ok(c) => c,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return EstadoRecuperacion::NoExiste;
-        }
-        Err(error) => return EstadoRecuperacion::Danada(AppError::lectura(&ruta, error)),
+        Err(error) => return EstadoRecuperacion::Danada(error),
     };
 
     let recuperacion: Recuperacion = match serde_json::from_str(&contenido) {
         Ok(r) => r,
         Err(error) => {
             return EstadoRecuperacion::Danada(AppError::formato(
-                "al leer la copia de recuperación",
+                OperacionDeFormato::LeerRecuperacion,
                 error,
             ));
         }
@@ -456,6 +479,7 @@ impl ControlAutoguardado {
     ///
     /// # Errores
     /// Propaga los de [`escribir_recuperacion_en`].
+    #[cfg(test)]
     pub fn autoguardar_si_cambio(
         &mut self,
         carpeta_datos: &Path,
@@ -494,6 +518,11 @@ impl ControlAutoguardado {
     /// de una instantánea que otro hilo guardó mientras la persona seguía editando.
     pub fn dar_por_copiado(&mut self, revision: crate::model::RevisionProyecto) {
         self.revision_copiada = Some(revision);
+        self.ultima_comprobacion = Instant::now();
+    }
+
+    /// Anota que se acaba de comprobar, para no volver a hacerlo hasta el siguiente intervalo.
+    pub fn anotar_la_comprobacion(&mut self) {
         self.ultima_comprobacion = Instant::now();
     }
 

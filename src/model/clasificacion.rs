@@ -3,9 +3,12 @@
 //! Estado de madurez, prioridad, control humano y rol de un nodo, cambiados por operaciones con
 //! nombre en vez de escribiendo el campo desde la interfaz.
 //!
-//! Las tres comparten una regla: **solo un cambio real marca el mapa como modificado**. Elegir
+//! Las cuatro comparten dos reglas. **Solo un cambio real marca el mapa como modificado**: elegir
 //! en un menú el valor que ya tenía no es un cambio, y marcarlo como tal pediría guardar un mapa
-//! idéntico y metería un paso vacío en el historial de deshacer.
+//! idéntico y metería un paso vacío en el historial de deshacer. Y **son operaciones de la
+//! persona**: cada cambio real deja constancia de que lo ha hecho ella
+//! ([`Nodo::registrar_la_edicion_de_una_persona`]), para que un descarte suyo no se atribuya a
+//! la IA ni el agente pueda borrar el nodo.
 
 use super::tipos::{EstadoNodo, EstadoRevision, Nodo, PrioridadNodo, Proyecto, RolNodo};
 use jiff::Timestamp;
@@ -50,8 +53,8 @@ impl Proyecto {
 
     /// Escribe `valor` en el campo que elige `campo` si es distinto del que hay.
     ///
-    /// Es la única pieza que decide «¿ha cambiado?» para las tres operaciones: así la regla
-    /// vive en un solo sitio.
+    /// Es la única pieza que decide «¿ha cambiado?» para las cuatro operaciones: así la regla
+    /// vive en un solo sitio. Un cambio real deja además constancia de que lo hizo la persona.
     fn cambiar_si_difiere<T: PartialEq>(
         &mut self,
         id: Uuid,
@@ -61,11 +64,12 @@ impl Proyecto {
         let Some(nodo) = self.nodes.get_mut(&id) else {
             return false;
         };
-        let destino = campo(nodo);
-        if *destino == valor {
+        if *campo(nodo) == valor {
             return false;
         }
-        *destino = valor;
+        let antes = nodo.clone();
+        *campo(nodo) = valor;
+        nodo.registrar_la_edicion_de_una_persona(&antes);
         self.updated_at = Timestamp::now();
         self.marcar_modificado();
         true

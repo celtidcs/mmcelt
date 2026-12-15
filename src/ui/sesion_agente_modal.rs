@@ -19,6 +19,8 @@ const ALTURA_MAXIMA_VISTA_COMPLETA: f32 = 180.0;
 const ALTURA_RESERVADA_PIE: f32 = 90.0;
 /// Proporción del espacio restante destinada a la lectura final.
 const PROPORCION_VISTA_COMPLETA: f32 = 0.28;
+/// Altura máxima que se le da al contenido del editor de la sesión dentro de su ventana.
+const ALTURA_MAXIMA_DEL_EDITOR: f32 = 480.0;
 
 /// Compone la representación exacta que el modal puede confirmar y el expediente persistirá.
 ///
@@ -29,6 +31,33 @@ pub(crate) fn componer_vista_previa(
     borrador: &BorradorSesion,
 ) -> AppResult<crate::sesiones_agentes::PromptSesionCompuesto> {
     crate::sesiones_agentes::componer_prompt_validado(borrador)
+}
+
+/// La vista previa ya compuesta y el borrador del que salió.
+pub(crate) type VistaPreviaCompuesta = (
+    BorradorSesion,
+    Result<crate::sesiones_agentes::PromptSesionCompuesto, crate::error::ClaveError>,
+);
+
+/// La vista previa de `borrador`, compuesta solo si cambió desde la última vez.
+///
+/// La ventana se dibuja en cada fotograma, y componer el prompt entero en cada uno costaba lo
+/// mismo que componerlo una vez por cambio del borrador.
+pub(crate) fn vista_previa_al_dia<'a>(
+    compuesta: &'a mut Option<VistaPreviaCompuesta>,
+    borrador: &BorradorSesion,
+) -> &'a Result<crate::sesiones_agentes::PromptSesionCompuesto, crate::error::ClaveError> {
+    let al_dia = matches!(compuesta, Some((de_borrador, _)) if de_borrador == borrador);
+    if !al_dia {
+        *compuesta = None;
+    }
+    &compuesta
+        .get_or_insert_with(|| {
+            let resultado =
+                componer_vista_previa(borrador).map_err(|error| error.mensaje_usuario());
+            (borrador.clone(), resultado)
+        })
+        .1
 }
 
 /// Borrador visible que existe únicamente entre elegir un agente y confirmar o cancelar.
@@ -48,6 +77,8 @@ pub struct EditorSesionAgente {
     pub ejecutable_confirmado: Option<crate::lanzador_agentes::EjecutableConfirmado>,
     /// Perfil portable tal como estaba antes de editar esta sesión.
     pub(crate) reglas_originales: String,
+    /// La vista previa del prompt, compuesta la última vez que cambió el borrador.
+    pub(crate) vista_previa: Option<VistaPreviaCompuesta>,
 }
 
 /// Acciones que la vista comunica al controlador después de terminar el fotograma.
@@ -65,6 +96,9 @@ pub fn dibujar_modal_sesion_agente(app: &mut AplicacionMapaMental, ctx: &egui::C
     };
     let idioma = app.idioma();
     let preparando = app.agentes_mut().envio == crate::envio_agente::EstadoEnvio::Preparando;
+    // Con un agente trabajando en el mapa no se confirma ningún envío: la ventana se queda para
+    // verla, pero sin poder iniciarla, y dice por qué.
+    let se_permite = crate::aplicacion::AccionSobreElMapa::EnviarAlAgente.se_permite_en(app);
     let mut abierta = true;
     let mut acciones = AccionesEditor::default();
 
@@ -79,10 +113,22 @@ pub fn dibujar_modal_sesion_agente(app: &mut AplicacionMapaMental, ctx: &egui::C
                     ui.strong(Texto::SesionAgentePreparando.en(idioma));
                 });
                 ui.separator();
+            } else if !se_permite {
+                ui.label(
+                    RichText::new(Texto::IaEnvioEsperaAlAgente.en(idioma))
+                        .strong()
+                        .color(ui.visuals().warn_fg_color),
+                );
+                ui.separator();
             }
-            ui.add_enabled_ui(!preparando, |ui| {
-                acciones =
-                    dibujar_contenido_editor(&mut editor, app.mapa().proyecto(), idioma, 480.0, ui);
+            ui.add_enabled_ui(!preparando && se_permite, |ui| {
+                acciones = dibujar_contenido_editor(
+                    &mut editor,
+                    app.mapa().proyecto(),
+                    idioma,
+                    ALTURA_MAXIMA_DEL_EDITOR,
+                    ui,
+                );
             });
         });
 
@@ -97,10 +143,7 @@ pub fn dibujar_modal_sesion_agente(app: &mut AplicacionMapaMental, ctx: &egui::C
         return;
     }
     if acciones.abrir_configuracion_encargo {
-        app.cancelar_sesion_agente();
-        app.abrir_proyecto_ia_en_pestana(
-            crate::ui::proyecto_ia_modal::PestanaProyectoIa::Plantillas,
-        );
+        super::vuelta_al_envio::configurar_el_encargo(app, editor.agente);
         return;
     }
     app.agentes_mut().editor_sesion = Some(editor);
@@ -109,9 +152,9 @@ pub fn dibujar_modal_sesion_agente(app: &mut AplicacionMapaMental, ctx: &egui::C
             Ok(true) => {}
             Ok(false) => {}
             Err(error @ AppError::ConfirmacionCaducada) => {
-                app.reportar_error(&error, Texto::ProyectoIaConfirmacionCaducada.en(idioma))
+                app.reportar_error(&error, Texto::ProyectoIaConfirmacionCaducada)
             }
-            Err(error) => app.reportar_error(&error, Texto::SesionAgenteTitulo.en(idioma)),
+            Err(error) => app.reportar_error(&error, Texto::SesionAgenteTitulo),
         }
     }
 }
@@ -144,6 +187,15 @@ fn dibujar_contenido_editor(
         ui.label(RichText::new(Texto::ProyectoIaIdiomaDocumento.en(idioma)).strong());
         ui.label(editor.idioma_documento.nombre_para_interfaz());
     });
+    // Claude Code pregunta una vez si se confía en la carpeta, y ningún ajuste documentado lo
+    // evita: se avisa aquí para que la pregunta no sorprenda a la persona.
+    if editor.agente.id == crate::conectores::IdAgente::ClaudeCode {
+        ui.label(
+            RichText::new(Texto::SesionAgenteClaudeCodePreguntaPorLaCarpeta.en(idioma))
+                .small()
+                .italics(),
+        );
+    }
     ui.separator();
 
     let altura_disponible = ui.available_height();
@@ -235,8 +287,8 @@ fn dibujar_contenido_editor(
             }
         });
 
-    let composicion = componer_vista_previa(&editor.borrador);
-    if let Ok(prompt) = &composicion {
+    let composicion = vista_previa_al_dia(&mut editor.vista_previa, &editor.borrador);
+    if let Ok(prompt) = composicion {
         ui.separator();
         ui.label(RichText::new(Texto::PestanaProyectoIaVistaCompleta.en(idioma)).strong());
         ScrollArea::vertical()
@@ -245,11 +297,8 @@ fn dibujar_contenido_editor(
             .show(ui, |ui| {
                 ui.monospace(prompt.texto());
             });
-    } else if let Err(error) = &composicion {
-        ui.colored_label(
-            ui.visuals().error_fg_color,
-            error.mensaje_usuario().en(idioma),
-        );
+    } else if let Err(clave) = composicion {
+        ui.colored_label(ui.visuals().error_fg_color, clave.en(idioma));
     }
 
     ui.separator();
@@ -286,10 +335,7 @@ pub(crate) fn dibujar_contenido_para_prueba(app: &mut AplicacionMapaMental, ui: 
         let proyecto = app.mapa().proyecto().clone();
         let acciones = dibujar_contenido_editor(&mut editor, &proyecto, idioma, 10_000.0, ui);
         if acciones.abrir_configuracion_encargo {
-            app.cancelar_sesion_agente();
-            app.abrir_proyecto_ia_en_pestana(
-                crate::ui::proyecto_ia_modal::PestanaProyectoIa::Plantillas,
-            );
+            super::vuelta_al_envio::configurar_el_encargo(app, editor.agente);
         }
     }
 }
@@ -303,12 +349,10 @@ pub(crate) fn dibujar_contenido_real_para_prueba(
     let idioma = app.idioma();
     if let Some(mut editor) = app.agentes_mut().editor_sesion.clone() {
         let proyecto = app.mapa().proyecto().clone();
-        let acciones = dibujar_contenido_editor(&mut editor, &proyecto, idioma, 480.0, ui);
+        let acciones =
+            dibujar_contenido_editor(&mut editor, &proyecto, idioma, ALTURA_MAXIMA_DEL_EDITOR, ui);
         if acciones.abrir_configuracion_encargo {
-            app.cancelar_sesion_agente();
-            app.abrir_proyecto_ia_en_pestana(
-                crate::ui::proyecto_ia_modal::PestanaProyectoIa::Plantillas,
-            );
+            super::vuelta_al_envio::configurar_el_encargo(app, editor.agente);
         }
     }
 }

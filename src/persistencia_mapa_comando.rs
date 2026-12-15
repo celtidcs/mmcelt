@@ -4,7 +4,6 @@
 //! sobre estado e inputs explícitos. No conoce `AplicacionMapaMental` ni dibuja diálogos: la capa
 //! de presentación traduce sus resultados a avisos, modales y cambios visibles.
 
-use super::ServiciosAplicacion;
 use crate::autoguardado::Recuperacion;
 use crate::error::{AppError, AppResult};
 use crate::model::Proyecto;
@@ -12,49 +11,42 @@ use crate::ui::estado_persistencia::EstadoPersistencia;
 use std::path::{Path, PathBuf};
 
 /// Resultado semántico de una comprobación periódica de autoguardado.
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) enum ResultadoAutoguardado {
-    /// No tocaba comprobar o el contenido no había cambiado.
+    /// No tocaba comprobar, el contenido no había cambiado o el trabajador estaba ocupado.
     SinCambios,
-    /// Se escribió una copia nueva del mapa.
-    Guardado,
-    /// La copia no pudo escribirse y la presentación debe informar sin interrumpir.
-    Fallo(AppError),
+    /// Se pidió al trabajador una copia nueva; su resultado llega con los guardados.
+    Pedida,
 }
 
-/// Autoguarda el mapa cuando vence el intervalo y existe una carpeta de recuperación.
+/// Pide la copia de recuperación cuando vence el intervalo, hay cambios y existe una carpeta
+/// de recuperación.
+///
+/// No la pide mientras haya un guardado o una copia sin recoger: el guardado, al registrarse,
+/// descarta la copia, y una copia pedida detrás de él la volvería a dejar con lo mismo que ya
+/// está en el archivo. Se pide en la siguiente comprobación, cuando ya se sepa cómo terminó.
 pub(crate) fn autoguardar_si_toca(
     estado: &mut EstadoPersistencia,
     proyecto: &Proyecto,
     es_solo_lectura_por_raiz: bool,
 ) -> ResultadoAutoguardado {
-    if es_solo_lectura_por_raiz || !estado.autoguardado.toca_comprobar() {
+    if es_solo_lectura_por_raiz
+        || !estado.autoguardado.toca_comprobar()
+        || estado.guardado.hay_trabajo_en_curso()
+    {
         return ResultadoAutoguardado::SinCambios;
     }
-    let Some(carpeta) = estado.carpeta_datos.as_deref() else {
+    let Some(carpeta) = estado.carpeta_datos.clone() else {
         return ResultadoAutoguardado::SinCambios;
     };
-
-    match estado.autoguardado.autoguardar_si_cambio(
-        carpeta,
-        proyecto,
-        estado.ruta_actual.as_deref(),
-    ) {
-        Ok(true) => ResultadoAutoguardado::Guardado,
-        Ok(false) => ResultadoAutoguardado::SinCambios,
-        Err(error) => ResultadoAutoguardado::Fallo(error),
+    estado.autoguardado.anotar_la_comprobacion();
+    if !estado.autoguardado.ha_cambiado_desde_la_copia(proyecto) {
+        return ResultadoAutoguardado::SinCambios;
     }
-}
-
-/// Guarda el proyecto en el destino y registra la nueva referencia persistida.
-pub(crate) fn guardar(
-    servicios: &ServiciosAplicacion,
-    estado: &mut EstadoPersistencia,
-    proyecto: &Proyecto,
-    destino: &Path,
-) -> AppResult<()> {
-    servicios.guardar(proyecto, destino)?;
-    registrar_guardado(estado, proyecto, destino);
-    Ok(())
+    estado
+        .guardado
+        .solicitar_copia(proyecto.clone(), carpeta, estado.ruta_actual.clone());
+    ResultadoAutoguardado::Pedida
 }
 
 /// Extrae la recuperación pendiente para que la presentación decida cómo aplicarla.
@@ -96,6 +88,7 @@ pub(crate) fn descartar_recuperacion(estado: &mut EstadoPersistencia) {
 }
 
 /// Registra un guardado y calcula la huella del archivo resultante.
+#[cfg(test)]
 pub(crate) fn registrar_guardado(
     estado: &mut EstadoPersistencia,
     proyecto: &Proyecto,
@@ -125,6 +118,15 @@ pub(crate) fn registrar_guardado_con_huella(
     estado.recuperacion = None;
     estado.ultima_huella_guardada = huella;
     estado.cambio_externo_pendiente = false;
+}
+
+/// Registra que el archivo del mapa se ha movido a `ruta` sin escribirlo.
+///
+/// No toca la revisión guardada ni la copia de recuperación: el archivo movido es el último
+/// guardado, y lo editado después sigue pendiente.
+pub(crate) fn registrar_traslado(estado: &mut EstadoPersistencia, ruta: &Path) {
+    estado.ruta_actual = Some(ruta.to_path_buf());
+    estado.ultima_huella_guardada = crate::proyectos::huella(ruta);
 }
 
 /// Indica si el mapa o una edición transitoria difieren del último guardado.

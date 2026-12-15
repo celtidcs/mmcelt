@@ -31,8 +31,8 @@ X.Y.Z, con una v delante opcional. El enlace del aviso se compone desde la confi
 desde la respuesta.
 
 La petición lleva la cabecera User-Agent, que GitHub exige, con el nombre y la versión de MMCelt
-seguidos de los de la biblioteca que hace la consulta, por ejemplo mmcelt/0.16.1
-aviso-version-github/0.2.4, y la cabecera Accept con el valor application/vnd.github+json. No lleva autenticación; sin
+seguidos de los de la biblioteca que hace la consulta, con la forma mmcelt/X.Y.Z
+aviso-version-github/X.Y.Z, cada uno con su versión, y la cabecera Accept con el valor application/vnd.github+json. No lleva autenticación; sin
 autenticar, GitHub admite 60 peticiones por hora y dirección IP, según
 https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api. El transporte es
 solo HTTPS con certificado verificado, mediante ureq y rustls, y cualquier dirección http:// se
@@ -49,8 +49,9 @@ usa el de MMCelt. Se validan antes de usarse: solo se aceptan direcciones https:
 servidor, sin credenciales ni puerto y, como mucho, con una ruta limpia, y un repositorio con la
 forma dueño/nombre.
 
-La consulta sale por el proxy del sistema. Primero mira las variables de entorno HTTPS_PROXY,
-HTTP_PROXY y ALL_PROXY, con las excepciones de NO_PROXY; si no hay ninguna y MMCelt corre en
+La consulta sale por el proxy del sistema. Primero mira, por este orden, las variables de entorno
+ALL_PROXY, HTTPS_PROXY y HTTP_PROXY, en mayúsculas o en minúsculas, y usa la primera que encuentre,
+con las excepciones de NO_PROXY; si no hay ninguna y MMCelt corre en
 Windows, usa el proxy activado en las opciones de internet, con sus excepciones. No interpreta la
 configuración automática por PAC o WPAD ni hace la autenticación integrada NTLM o Kerberos; detrás de
 un proxy así no aparece el aviso, y se puede rodear definiendo HTTPS_PROXY.
@@ -102,12 +103,31 @@ carpeta de la cuenta, que por defecto es ~/.codex y si no la que señala CODEX_H
 (agy) la guarda en el archivo JSON ~/.gemini/config/mcp_config.json y solo usa su cuenta por defecto.
 
 La integración ofrece estas garantías. Hace una copia de seguridad con marca de tiempo de cada
-archivo antes de tocarlo, porque son configuraciones de otras herramientas que pueden contener
-ajustes que costó trabajo dejar bien. Conectar varias veces actualiza la entrada en vez de
+archivo antes de tocarlo, junto al original, porque son configuraciones de otras herramientas que
+pueden contener ajustes que costó trabajo dejar bien. De cada archivo conserva las diez copias más
+recientes, o las que diga copias_de_seguridad_por_archivo en preferencias.json, y borra las más
+antiguas. En Codex CLI, volver a conectar solo reescribe las claves command, args y env de la
+sección de MMCelt, y conserva las demás claves y subtablas que haya puesto la persona, como las
+aprobaciones de cada herramienta; solo retira, con la casilla de permisos desmarcada, la aprobación
+default_tools_approval_mode con el valor approve que escribe MMCelt. Conectar varias veces actualiza la entrada en vez de
 duplicarla. Conserva lo que ya hubiera: los demás servidores MCP y el resto de ajustes del archivo se
 mantienen intactos. Si un archivo contiene JSON no válido, lo deja intacto y avisa, en lugar de
 sobrescribirlo. Y una entrada cuyo ejecutable desapareció o que no arranca en modo servidor no se
 presenta como conectada, aunque su nombre siga escrito en el archivo.
+
+La ventana de conexión tiene además la casilla «Permitir que el agente use las herramientas de
+MMCelt sin preguntar», desmarcada de fábrica. Si está marcada al conectar, en Codex CLI se escribe
+default_tools_approval_mode con el valor approve en la sección de MMCelt y trust_level con el valor
+trusted para la carpeta de trabajo en la tabla projects; en Claude Code se añade la regla
+mcp__mmcelt__* a permissions.allow en el archivo .claude/settings.local.json de la carpeta de
+trabajo; en agy no se escribe nada. Es un solo ajuste para todos los agentes, y al cambiarlo MMCelt
+vuelve a conectar enseguida los agentes ya conectados a la carpeta de trabajo en uso. Desmarcada, la
+conexión retira la línea default_tools_approval_mode = "approve" de la sección de MMCelt, pero
+conserva otro valor escrito a mano, y retira la regla mcp__mmcelt__* de
+.claude/settings.local.json sin tocar lo demás; la confianza trust_level de la carpeta en Codex CLI
+se queda y se borra a mano en su config.toml. Claude Code sigue preguntando
+una vez si se confía en la carpeta, porque no tiene un ajuste documentado para aceptarlo por
+adelantado.
 
 Después de configurar hay que reiniciar los agentes, porque ninguno relee su configuración en
 caliente. Para comprobar que funcionó, pide a tu agente algo como «Crea un mapa mental de prueba con
@@ -125,9 +145,10 @@ en Linux se busca una terminal entre x-terminal-emulator, gnome-terminal, konsol
 La consola y MCP son capacidades independientes. Una consola sin MCP permite conversar, pero no
 cerrar el bucle estructurado. Un cliente que solo habla MCP es un destino en el que la acción
 «Enviar a...» se convierte en «Preparar para MCP»: MMCelt guarda el mapa, exporta el archivo _AI.md,
-crea el archivo inicio.md dentro de .mmcelt/sesiones/ en una subcarpeta propia de cada sesión y
-activa la vigilancia, pero no abre ninguna consola. La persona abre o menciona ese inicio.md desde su
-cliente, y el mapa vuelve igualmente por el servidor MCP.
+crea la carpeta del envío dentro de la carpeta de envíos de la carpeta visible «Trabajo con
+agentes», con el archivo de instrucciones completas para el agente, y activa la vigilancia, pero no
+abre ninguna consola. La persona abre o menciona ese archivo de instrucciones desde su cliente, y el
+mapa vuelve igualmente por el servidor MCP.
 
 Configuración manual
 
@@ -183,14 +204,27 @@ El servidor ofrece seis herramientas. mmcelt_workspace_info declara la carpeta a
 mapas .mmcelt que contiene, sin escribir nada. mmcelt_create_mindmap crea un mapa y su Markdown
 acompañante. mmcelt_read_mindmap lee la jerarquía, las notas, las dudas y las conexiones, sin
 escribir. mmcelt_get_human_feedback obtiene las correcciones que exige el usuario, sin escribir.
-mmcelt_sync_ai_progress desarrolla un mapa existente: nodos, rol, etiquetas y conexiones cruzadas.
+mmcelt_sync_ai_progress desarrolla un mapa existente: nodos, rol, etiquetas y conexiones cruzadas,
+y además renombra, quita etiquetas y borra los borradores de la propia IA.
 mmcelt_export_ai_markdown convierte un .mmcelt en Markdown y lo escribe.
+
+La respuesta de mmcelt_get_human_feedback separa de quién viene cada cosa. corrections_required
+reúne lo que la persona exige: los nodos que requieren corrección, los que llevan una corrección
+escrita que la IA todavía no ha atendido y los caminos que descartó la persona.
+discarded_by_ai_pending_review reúne los nodos descartados cuya revisión sigue en GeneradoPorIA o
+PendienteRevision y que ninguna persona ha tocado desde el último cambio de la IA, es decir, los que
+descartó la IA y la persona aún no ha revisado; no son órdenes de la persona. corrections_attended_pending_review reúne las correcciones escritas que la IA ya atendió,
+con el nodo en PendienteRevision, a la espera de que la persona las revise. Cada entrada lleva su
+clasificación en el campo attribution, con los valores correction_required, discarded_by_person,
+discarded_by_ai_pending_review o correction_attended_pending_review. El documento para la IA hace la
+misma separación en su sección de correcciones humanas.
 
 mmcelt_workspace_info es la que hay que llamar primero: devuelve la carpeta ya resuelta y las rutas
 relativas que el agente tiene que reenviar tal cual en file_path, de modo que no necesita adivinar
 ninguna. Enumera solo archivos .mmcelt, porque la carpeta de trabajo suele ser la del proyecto, llena
-de archivos .json que son del usuario. No sigue enlaces simbólicos, no entra en carpetas ocultas, no
-abre ningún archivo, baja como mucho seis niveles y se detiene a los 500 mapas avisando con el campo
+de archivos .json que son del usuario. No sigue enlaces simbólicos, no entra en carpetas ocultas ni en la
+carpeta visible «Trabajo con agentes», cuyas copias de seguridad no son mapas de trabajo, no abre
+ningún archivo, baja como mucho seis niveles y se detiene a los 500 mapas avisando con el campo
 truncated. Sin carpeta definida se niega a operar, como el resto: es de solo lectura, y por eso mismo
 es donde más tentaría hacer una excepción.
 
@@ -223,7 +257,7 @@ Desarrollar un mapa hecho por una persona
 mmcelt_create_mindmap se niega a escribir sobre un mapa que contenga trabajo humano, y es lo correcto.
 Para que un agente pueda enriquecer el mapa de otra persona sin crear un archivo nuevo ni editar el
 .mmcelt por su cuenta, mmcelt_sync_ai_progress acepta, además de título, padre, estado, prioridad,
-notas y ruta de código, tres campos más. El campo role, en cada elemento de node_updates, admite
+notas y ruta de código, varios campos más. El campo role, en cada elemento de node_updates, admite
 IdeaCentral, PilarEstrategico, Subtema, HipotesisDuda, AccionTarea o RecursoHerramienta. El campo
 tags, también en cada elemento de node_updates, añade etiquetas que se suman a las que ya tenga el
 nodo. Y el campo cross_connections, junto a node_updates, sigue el mismo contrato que en
@@ -231,11 +265,23 @@ mmcelt_create_mindmap, con from_title, to_title, label y relation_type, más fro
 falta porque una jerarquía no sabe expresar un bucle, y los bucles se dibujan con conexiones
 cruzadas.
 
+Tres campos más de cada elemento de node_updates exigen señalar el nodo por su id. new_title le cambia
+el título, que no puede quedar vacío; title, si llega, sigue siendo el título actual y sirve para
+comprobar el UUID. remove_tags quita etiquetas sin distinguir mayúsculas de minúsculas, ignora las
+que el nodo no tenga y no quita nunca ia_progress; una misma etiqueta no puede ir a la vez en tags y
+en remove_tags. delete, con el valor true, borra el nodo con sus conexiones cruzadas, pero solo si es
+una hoja que creó la IA y que ninguna persona ha tocado: su revisión es GeneradoPorIA, no tiene hijos
+ni corrección escrita, y la petición no trae ningún otro campo salvo title. La raíz no se borra
+nunca. Cualquier otro borrado se rechaza con un mensaje que explica el motivo, y lo que la IA quiera
+quitar del trabajo de la persona lo tiene que marcar con el estado Descartado, para que decida ella.
+Renombrar y quitar etiquetas cuentan como cambios de la IA.
+
 Las conexiones se resuelven después de los nodos, de modo que pueden apuntar a uno creado en la misma
 llamada, que es el caso normal: se añade un paso al flujo y se enlaza con lo que ya había.
 
-Hay reglas que no cambian, porque son las que hacen auditable el bucle entero. No se borra ni se
-mueve ningún nodo, y parent_title sigue valiendo solo para los nodos nuevos. Las etiquetas del agente
+Hay reglas que no cambian, porque son las que hacen auditable el bucle entero. No se mueve ningún nodo, solo se
+borran los borradores de la IA que nadie ha tocado, y parent_title sigue valiendo solo para los
+nodos nuevos. Las etiquetas del agente
 se añaden, y las del usuario no se sustituyen ni se duplican. Todo nodo nuevo nace con el estado
 GeneradoPorIA y con la etiqueta ia_progress por delante. El agente no puede escribir la aprobación
 humana, y cualquier cambio suyo sobre un nodo aprobado lo devuelve a PendienteRevision. Un role que
@@ -304,8 +350,11 @@ capaces de distinguir títulos repetidos.
 Restricciones de escritura
 
 El servidor rechaza toda ruta fuera de MMCELT_WORKSPACE. Solo escribe archivos con las extensiones
-.mmcelt, .json y .md. Al sobrescribir conserva una copia .bak, y no hay ningún argumento
-para saltársela. La única excepción la decide el propio servidor: mmcelt_sync_ai_progress sobre un
+.mmcelt, .json y .md. Al sobrescribir conserva una copia en la carpeta «Copias de seguridad»
+de la carpeta visible «Trabajo con agentes», en una subcarpeta por mapa y con la fecha y la hora en
+el nombre, como plan 2026-12-15 16.11.05.mmcelt, y no hay ningún argumento para saltársela. De cada
+archivo se conservan las diez copias más recientes, o las que diga copias_de_seguridad_por_archivo
+en preferencias.json. La única excepción la decide el propio servidor: mmcelt_sync_ai_progress sobre un
 mapa que solo ha escrito la IA no deja copia, porque se sincroniza continuamente y llenaría la
 carpeta. Si faltan argumentos, devuelve un error que explica qué falta, en lugar de fallar de
 forma opaca.

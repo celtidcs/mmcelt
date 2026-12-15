@@ -6,7 +6,7 @@ Speichert am von Ihnen gewählten Ort. Falls ein Fehler auftritt — fehlende Be
 Bei der Ordnerauswahl öffnet sich der Dialog am wahrscheinlichsten Ort: im Verzeichnis der aktuellen Datei oder **im Verzeichnis des Projekts, auf das sich die Dateipfade der Knoten beziehen**.
 
 ### 🛟 Automatisches Backup
-Alle zwei Minuten wird bei Änderungen ein Sicherheits-Backup geschrieben. Schließt sich das Programm unerwartet, wird Ihnen beim nächsten Start die Wiederherstellung angeboten.
+Alle {minutos} Min. wird bei Änderungen ein Sicherheits-Backup geschrieben. Schließt sich das Programm unerwartet, wird Ihnen beim nächsten Start die Wiederherstellung angeboten.
 
 Dieses Intervall **lässt sich ändern oder ganz abschalten**, unter `🎨 Ansicht und Layout → 💾 Automatisches Speichern`: aus, jede Minute, alle zwei, fünf oder zehn Minuten. Die Wahl bleibt über Sitzungen hinweg erhalten.
 
@@ -30,7 +30,7 @@ Ohne Datei öffnet **Speichern** den Dialog „Speichern unter“; brechen Sie d
 Der Dialog zeigt Erstellungszeitpunkt und Map-Titel des Backups an. Sie entscheiden: Wurde das Programm bewusst ohne Speichern geschlossen, verwerfen Sie die Kopie. Eine automatische Wiederherstellung ohne Bestätigung erfolgt nicht.
 
 ### 🛡️ Beschädigte Dateien
-Dateien mit ungültigen Strukturen — zyklische Abhängigkeiten, fehlender Hauptknoten, fehlerhafte Referenzen — werden beim Öffnen unter Angabe des betroffenen Knotens abgewiesen. Dies verhindert Programmabstürze. Wurde die Datei von einer KI erzeugt, fordern Sie eine Neugenerierung an; liegt eine `.bak`-Datei vor, versuchen Sie diese zu öffnen.
+Dateien mit ungültigen Strukturen — zyklische Abhängigkeiten, fehlender Hauptknoten, fehlerhafte Referenzen — werden beim Öffnen unter Angabe des betroffenen Knotens abgewiesen. Dies verhindert Programmabstürze. Wurde die Datei von einer KI erzeugt, fordern Sie eine Neugenerierung an; hat ein Agent sie überschrieben, suchen Sie die vorherige Kopie in `Arbeit mit Agenten/Sicherungskopien` und öffnen Sie diese.
 
 ### 🌐 Offene Austauschformate (OPML und FreeMind .mm)
 Neben dem nativen Format `.mmcelt` können Sie Mindmaps in zwei offenen, nicht-proprietären Standards exportieren und importieren: OPML (hierarchische Gliederungen) und `.mm` (FreeMind und Freeplane).

@@ -1,6 +1,6 @@
 [package]
 name = "deteccion-agentes"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2021"
 description = "Busca en el equipo las cuentas de los agentes de programación de consola (Claude Code, Codex CLI y Antigravity CLI) y dice dónde se registra un servidor MCP en cada una y cómo abrir su consola con ella."
 authors = ["celtidcs <261796974+celtidcs@users.noreply.github.com>"]

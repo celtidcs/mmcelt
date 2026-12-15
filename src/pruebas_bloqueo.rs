@@ -12,7 +12,10 @@ use super::pruebas_vigilancia::{
     encolar_envio_de_un_mapa_sin_archivo, escribir_como_el_agente,
     esperar_el_envio_y_su_vigilancia, TITULO_DEL_AGENTE,
 };
-use crate::bloqueo_por_agente::{es_la_entrega_final, INTERVALO_DE_LECTURA_DEL_RECIBO};
+use crate::bloqueo_por_agente::{
+    comprobar_el_fin, es_la_entrega_final, trabajador_del_fin_con, trabajador_del_fin_sin_hilo,
+    INTERVALO_DE_LECTURA_DEL_RECIBO,
+};
 use crate::devolucion_agentes::{consultar_recibo, OperacionDevolucion, ReciboDevolucion};
 use crate::envio_agente::EstadoEnvio;
 use crate::proyecto_trabajo::{ContextoProyecto, IdProyecto};
@@ -29,11 +32,18 @@ const HUELLA_PARCIAL: u64 = 1;
 const TITULO_INTENTADO: &str = "Cambio con el mapa bloqueado";
 
 /// Tiempo máximo de espera del envío en segundo plano.
-const ESPERA_MAXIMA: Duration = Duration::from_secs(5);
+const ESPERA_MAXIMA: Duration = super::ESPERA_DE_UN_TRABAJO_CON_DISCO;
+
+/// Lo que la mirada retenida espera a que la prueba la suelte. Es mucho más que el tope del
+/// hilo de la interfaz: si la mirada volviera a ese hilo, el fotograma tardaría esto.
+const PLAZO_DE_LA_MIRADA_RETENIDA: Duration = Duration::from_secs(2);
+
+/// Lo más que puede tardar el fotograma que pide mirar si el agente terminó.
+const TOPE_DEL_HILO_DE_LA_INTERFAZ: Duration = Duration::from_secs(1);
 
 /// Escribe en `raiz` el recibo de una entrega del agente sobre `mapa` y devuelve su
 /// identificador.
-fn escribir_recibo(raiz: &Path, mapa: &str, terminado: bool) -> uuid::Uuid {
+pub(super) fn escribir_recibo(raiz: &Path, mapa: &str, terminado: bool) -> uuid::Uuid {
     let contexto =
         ContextoProyecto::nuevo(IdProyecto::nuevo(), "prueba", raiz).expect("contexto de prueba");
     let mut recibo = ReciboDevolucion::nuevo(
@@ -61,7 +71,9 @@ fn con_el_mapa_bloqueado_un_cambio_se_deshace() {
     let antes = app.mapa().proyecto().revision();
     let id_raiz = app.mapa().proyecto().root_id;
     let titulo = app.mapa().proyecto().nodes[&id_raiz].title.clone();
-    app.agentes.bloqueo.bloquear(&app.mapa.proyecto, &raiz);
+    app.agentes
+        .bloqueo
+        .bloquear(&app.mapa.proyecto, &raiz, None);
 
     let proyecto = app.mapa_mut().proyecto_para_editar();
     proyecto.nodes.get_mut(&id_raiz).expect("raíz").title = TITULO_INTENTADO.to_owned();
@@ -169,7 +181,7 @@ fn el_recibo_final_en_disco_desbloquea() {
     std::fs::write(&ruta, "mapa").expect("mapa");
     escribir_recibo(&raiz, "mapa.mmcelt", true);
     let mut bloqueo = crate::bloqueo_por_agente::BloqueoPorAgente::default();
-    bloqueo.bloquear(app.mapa().proyecto(), &raiz);
+    bloqueo.bloquear(app.mapa().proyecto(), &raiz, None);
 
     let inicio = Instant::now();
     assert!(
@@ -207,7 +219,9 @@ fn el_recibo_final_en_disco_desbloquea() {
 fn recuperar_el_control_desbloquea() {
     let (mut app, _ctx) = crate::arnes_interfaz::aplicacion_de_prueba();
     let raiz = carpeta_temporal_contexto("bl3-recuperar");
-    app.agentes.bloqueo.bloquear(&app.mapa.proyecto, &raiz);
+    app.agentes
+        .bloqueo
+        .bloquear(&app.mapa.proyecto, &raiz, None);
     app.agentes.bloqueo.desbloquear();
     let id_raiz = app.mapa().proyecto().root_id;
     let proyecto = app.mapa_mut().proyecto_para_editar();
@@ -241,7 +255,9 @@ fn un_envio_que_falla_no_deja_bloqueo() {
             }
         });
     let _ruta = encolar_envio_de_un_mapa_sin_archivo(&mut app, &raiz);
-    app.agentes.bloqueo.bloquear(&app.mapa.proyecto, &raiz);
+    app.agentes
+        .bloqueo
+        .bloquear(&app.mapa.proyecto, &raiz, None);
 
     let limite = Instant::now() + ESPERA_MAXIMA;
     while app.agentes.envio == EstadoEnvio::Preparando {
@@ -255,15 +271,36 @@ fn un_envio_que_falla_no_deja_bloqueo() {
     std::fs::remove_dir_all(raiz).expect("limpiar");
 }
 
+/// Atiende un fotograma de la vigilancia sin que pueda recargarse el mapa: sin vigilante,
+/// ninguna lectura del archivo sustituye lo que hay en pantalla.
+fn un_fotograma_sin_recargar_el_mapa(app: &mut crate::AplicacionMapaMental) {
+    let vigilante = app.persistencia.vigilante.take();
+    app.procesar_eventos_de_vigilancia();
+    app.persistencia.vigilante = vigilante;
+}
+
+/// Dice si en pantalla está el mapa que escribió el agente.
+fn esta_cargado_el_mapa_del_agente(app: &crate::AplicacionMapaMental) -> bool {
+    app.mapa.proyecto.nodes[&app.mapa.proyecto.root_id].title == TITULO_DEL_AGENTE
+}
+
 /// Caso hallado en una revisión: con la entrega final del agente en disco, el mapa sigue bloqueado hasta
 /// que en pantalla está ese mapa, y solo entonces se desbloquea.
+///
+/// El orden se fuerza: el recibo final se atiende con el mapa enviado aún en pantalla. Si la
+/// recarga llegara antes, ver el recibo con el mapa ya cargado desbloquearía igual por las
+/// dos vías y la prueba no distinguiría una de otra.
 #[test]
 fn la_entrega_final_desbloquea_al_cargar_su_mapa() {
     let (mut app, ctx) = crate::arnes_interfaz::aplicacion_de_prueba();
     let raiz = carpeta_temporal_contexto("bl2-orden");
     let ruta = encolar_envio_de_un_mapa_sin_archivo(&mut app, &raiz);
     esperar_el_envio_y_su_vigilancia(&mut app, &ctx, &ruta);
-    app.agentes.bloqueo.bloquear(&app.mapa.proyecto, &raiz);
+    // El recibo se mira en el hilo de la prueba: su resultado llega al fotograma siguiente.
+    app.agentes.fin_del_agente = trabajador_del_fin_sin_hilo();
+    app.agentes
+        .bloqueo
+        .bloquear(&app.mapa.proyecto, &raiz, None);
 
     escribir_como_el_agente(&ruta);
     let nombre = ruta
@@ -272,11 +309,31 @@ fn la_entrega_final_desbloquea_al_cargar_su_mapa() {
         .expect("nombre del mapa");
     escribir_recibo(&raiz, nombre, true);
 
+    // Primer fotograma: se mira el recibo, que ya declara terminada la entrega.
+    un_fotograma_sin_recargar_el_mapa(&mut app);
+    assert!(
+        app.agentes.fin_del_agente.hay_uno_en_curso(),
+        "se miró el recibo"
+    );
+    // Segundo fotograma: se recoge lo visto, con el mapa enviado aún en pantalla.
+    un_fotograma_sin_recargar_el_mapa(&mut app);
+    assert!(
+        !app.agentes.fin_del_agente.hay_uno_en_curso(),
+        "se recogió el recibo"
+    );
+    assert!(
+        !esta_cargado_el_mapa_del_agente(&app),
+        "el mapa del agente aún no se ha cargado"
+    );
+    assert!(
+        app.agentes.bloqueo.esta_bloqueado(),
+        "se desbloqueó al ver el recibo, antes de cargar la entrega final"
+    );
+
     let limite = Instant::now() + ESPERA_MAXIMA;
     loop {
         app.procesar_eventos_de_vigilancia();
-        let cargado =
-            app.mapa.proyecto.nodes[&app.mapa.proyecto.root_id].title == TITULO_DEL_AGENTE;
+        let cargado = esta_cargado_el_mapa_del_agente(&app);
         assert!(
             cargado || app.agentes.bloqueo.esta_bloqueado(),
             "se desbloqueó antes de cargar la entrega final"
@@ -310,4 +367,70 @@ fn un_recibo_ilegible_es_un_error_y_su_falta_no() {
         consultar_recibo(&raiz),
         Err(crate::error::AppError::Formato { .. })
     ));
+    std::fs::remove_dir_all(raiz).expect("limpiar");
+}
+
+/// Mirar si el agente ha terminado no detiene la ventana aunque el disco tarde: el recibo y la
+/// huella se leen en otro hilo.
+#[test]
+fn mirar_si_el_agente_termino_no_espera_al_disco() {
+    let (mut app, ctx) = crate::arnes_interfaz::aplicacion_de_prueba();
+    let raiz = carpeta_temporal_contexto("bl-fin-lento");
+    let ruta = raiz.join("mapa.mmcelt");
+    std::fs::write(&ruta, "mapa").expect("mapa");
+    app.persistencia.ruta_actual = Some(ruta);
+    app.agentes.espacio_de_trabajo = raiz.clone();
+    app.agentes
+        .bloqueo
+        .bloquear(&app.mapa.proyecto, &raiz, None);
+    let (soltar, retenida) = std::sync::mpsc::channel::<()>();
+    let retenida = std::sync::Mutex::new(retenida);
+    app.agentes.fin_del_agente = trabajador_del_fin_con(
+        ctx,
+        std::sync::Arc::new(move |peticion| {
+            let _ = retenida
+                .lock()
+                .expect("cerrojo de la mirada")
+                .recv_timeout(PLAZO_DE_LA_MIRADA_RETENIDA);
+            comprobar_el_fin(peticion)
+        }),
+    );
+
+    let inicio = Instant::now();
+    app.procesar_eventos_de_vigilancia();
+    let tardanza = inicio.elapsed();
+    let pedida = app.agentes.fin_del_agente.hay_uno_en_curso();
+    let _ = soltar.send(());
+    drop(app);
+
+    assert!(
+        tardanza < TOPE_DEL_HILO_DE_LA_INTERFAZ,
+        "mirar el recibo tardó {tardanza:?}"
+    );
+    assert!(pedida, "se pidió mirar el recibo");
+    std::fs::remove_dir_all(raiz).expect("limpiar");
+}
+
+/// Lo que se vio para un bloqueo anterior no desbloquea el siguiente, aunque llegue después.
+#[test]
+fn la_mirada_de_un_bloqueo_anterior_no_cuenta() {
+    let (app, _ctx) = crate::arnes_interfaz::aplicacion_de_prueba();
+    let raiz = carpeta_temporal_contexto("bl-fin-anterior");
+    let ruta = raiz.join("mapa.mmcelt");
+    std::fs::write(&ruta, "mapa").expect("mapa");
+    let mut bloqueo = crate::bloqueo_por_agente::BloqueoPorAgente::default();
+    bloqueo.bloquear(app.mapa().proyecto(), &raiz, None);
+    let peticion = bloqueo
+        .pedir_comprobacion(&raiz, &ruta, Instant::now())
+        .expect("toca mirar");
+    escribir_recibo(&raiz, "mapa.mmcelt", true);
+    let vista = comprobar_el_fin(&peticion);
+    bloqueo.desbloquear();
+    bloqueo.bloquear(app.mapa().proyecto(), &raiz, None);
+
+    assert!(
+        !bloqueo.anotar_comprobacion(vista),
+        "la mirada era del bloqueo anterior"
+    );
+    std::fs::remove_dir_all(raiz).expect("limpiar");
 }

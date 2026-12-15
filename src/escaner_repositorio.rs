@@ -1,6 +1,6 @@
 //! Adaptador que convierte la estructura acotada de una carpeta en un mapa mental.
 
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
 use crate::model::{Proyecto, RolNodo};
 use std::path::Path;
 use uuid::Uuid;
@@ -17,6 +17,13 @@ pub const PROFUNDIDAD_ESCANEO: usize = 3;
 /// archivos entero: pasado cierto número, los nodos dejan de ayudar y estorban.
 const ARCHIVOS_DE_CODIGO_POR_CARPETA: usize = 15;
 
+/// Carpetas de compilación y dependencias que no se recorren: `target` es la de Cargo,
+/// `node_modules` la de npm, y `dist` y `build` las salidas habituales de los empaquetadores.
+const CARPETAS_EXCLUIDAS: [&str; 4] = ["target", "node_modules", "dist", "build"];
+
+/// Comienzo del nombre de los archivos y carpetas ocultos en Unix, que no se recorren.
+const PREFIJO_DE_LO_OCULTO: char = '.';
+
 /// Extensiones que el escáner considera código y mapea como nodos.
 ///
 /// Están aquí, y no dentro del recorrido, porque añadir un lenguaje es lo que más a menudo se
@@ -29,8 +36,20 @@ const EXTENSIONES_DE_CODIGO: &[&str] = &[
 ///
 /// Esta es la puerta pública del caso de uso. El constructor asociado se conserva para que los
 /// consumidores anteriores sigan compilando mientras migran a esta dependencia explícita.
-pub fn escanear_carpeta(ruta: &Path, idioma: crate::textos::Idioma) -> AppResult<Proyecto> {
-    Proyecto::desde_escaneo_de_carpeta(ruta, idioma)
+///
+/// # Errores
+/// [`AppError::Lectura`] si la carpeta elegida no se puede leer, y
+/// [`AppError::EstructuraInvalida`] si el mapa que resulta no supera la validación.
+pub fn escanear_carpeta(ruta: &Path, idioma: crate::textos::Idioma) -> AppResult<CarpetaEscaneada> {
+    escanear(ruta, idioma)
+}
+
+/// Lo que deja un escaneo: el mapa y cuántas carpetas o entradas no se pudieron leer.
+pub struct CarpetaEscaneada {
+    /// El mapa construido y validado.
+    pub proyecto: Proyecto,
+    /// Carpetas o entradas que no se pudieron leer y por eso no están en el mapa.
+    pub sin_leer: usize,
 }
 
 /// Indica si un archivo debe mapearse como nodo de código.
@@ -81,42 +100,62 @@ impl Proyecto {
     /// validación. No debería ocurrir —lo construye esta misma función—, y por eso se
     /// comprueba: significaría que el escaneo tiene un defecto, y más vale decirlo que
     /// entregar un mapa que después congele la aplicación al dibujarlo.
+    #[cfg(test)]
     pub fn desde_escaneo_de_carpeta(
         root_path: &std::path::Path,
         idioma: crate::textos::Idioma,
     ) -> AppResult<Self> {
-        use crate::textos::Texto;
-        let dir_name = root_path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or_else(|| Texto::EscaneoRepositorioDefecto.en(idioma));
-
-        let mut proyecto = Self::nuevo_vacio(
-            Texto::EscaneoEstructuraDe
-                .en(idioma)
-                .replace("{}", dir_name),
-        );
-        proyecto.creator_vision = Texto::EscaneoVision
-            .en(idioma)
-            .replace("{}", &root_path.display().to_string());
-        proyecto.project_goals = Texto::EscaneoObjetivos.en(idioma).to_string();
-
-        let root_id = proyecto.root_id;
-        if let Some(r) = proyecto.nodes.get_mut(&root_id) {
-            r.title = format!("📂 {}", dir_name);
-            r.file_path = Some(root_path.to_string_lossy().to_string());
-        }
-
-        escanear_carpeta_recursiva(&mut proyecto, root_id, root_path, 1, PROFUNDIDAD_ESCANEO);
-
-        // Se valida antes de disponer los nodos: el escaneo lee del sistema de archivos,
-        // que es una fuente externa, y un enlace simbólico circular podría producir una
-        // estructura que los recorridos de `layout` no saben manejar.
-        proyecto.validar_estructura()?;
-
-        crate::layout::aplicar_disposicion_automatica(&mut proyecto);
-        Ok(proyecto)
+        escanear(root_path, idioma).map(|escaneada| escaneada.proyecto)
     }
+}
+
+/// Escanea `root_path` y cuenta lo que no se pudo leer: es lo que hay detrás de «Escanear
+/// Carpeta de Código».
+fn escanear(
+    root_path: &std::path::Path,
+    idioma: crate::textos::Idioma,
+) -> AppResult<CarpetaEscaneada> {
+    use crate::textos::Texto;
+    // La carpeta elegida tiene que poder leerse: sin ella no hay mapa que dar.
+    std::fs::read_dir(root_path).map_err(|error| AppError::lectura(root_path, error))?;
+    let dir_name = root_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_else(|| Texto::EscaneoRepositorioDefecto.en(idioma));
+
+    let mut proyecto = Proyecto::nuevo_vacio(
+        Texto::EscaneoEstructuraDe
+            .en(idioma)
+            .replace("{}", dir_name),
+    );
+    proyecto.creator_vision = Texto::EscaneoVision
+        .en(idioma)
+        .replace("{}", &root_path.display().to_string());
+    proyecto.project_goals = Texto::EscaneoObjetivos.en(idioma).to_string();
+
+    let root_id = proyecto.root_id;
+    if let Some(r) = proyecto.nodes.get_mut(&root_id) {
+        r.title = format!("📂 {}", dir_name);
+        r.file_path = Some(root_path.to_string_lossy().to_string());
+    }
+
+    let mut sin_leer = 0;
+    escanear_carpeta_recursiva(
+        &mut proyecto,
+        root_id,
+        root_path,
+        1,
+        PROFUNDIDAD_ESCANEO,
+        &mut sin_leer,
+    );
+
+    // Se valida antes de disponer los nodos: el escaneo lee del sistema de archivos,
+    // que es una fuente externa, y un enlace simbólico circular podría producir una
+    // estructura que los recorridos de `layout` no saben manejar.
+    proyecto.validar_estructura()?;
+
+    crate::layout::aplicar_disposicion_automatica(&mut proyecto);
+    Ok(CarpetaEscaneada { proyecto, sin_leer })
 }
 
 /// Recorre una carpeta y añade sus subcarpetas y archivos de código al mapa.
@@ -133,12 +172,14 @@ impl Proyecto {
 /// - `dir`: carpeta que se está recorriendo.
 /// - `current_depth`: profundidad actual del recorrido.
 /// - `max_depth`: profundidad máxima permitida.
+/// - `sin_leer`: cuenta de carpetas y entradas que no se pudieron leer.
 fn escanear_carpeta_recursiva(
     proyecto: &mut Proyecto,
     parent_id: Uuid,
     dir: &std::path::Path,
     current_depth: usize,
     max_depth: usize,
+    sin_leer: &mut usize,
 ) {
     if current_depth > max_depth {
         return;
@@ -146,22 +187,24 @@ fn escanear_carpeta_recursiva(
 
     let entries = match std::fs::read_dir(dir) {
         Ok(e) => e,
-        Err(_) => return,
+        Err(_) => {
+            *sin_leer += 1;
+            return;
+        }
     };
 
     let mut carpetas = Vec::new();
     let mut archivos = Vec::new();
 
-    for entry in entries.flatten() {
+    for entry in entries {
+        let Ok(entry) = entry else {
+            *sin_leer += 1;
+            continue;
+        };
         let name = entry.file_name().to_string_lossy().to_string();
         // Las carpetas ocultas, las de control de versiones y las de compilación no
         // aportan nada al mapa: son ruido que taparía el código de verdad.
-        if name.starts_with('.')
-            || name == "target"
-            || name == "node_modules"
-            || name == "dist"
-            || name == "build"
-        {
+        if name.starts_with(PREFIJO_DE_LO_OCULTO) || CARPETAS_EXCLUIDAS.contains(&name.as_str()) {
             continue;
         }
 
@@ -183,7 +226,14 @@ fn escanear_carpeta_recursiva(
             n.file_path = Some(path.to_string_lossy().to_string());
             n.tags = vec!["directorio".into()];
         }
-        escanear_carpeta_recursiva(proyecto, id_del_hijo, &path, current_depth + 1, max_depth);
+        escanear_carpeta_recursiva(
+            proyecto,
+            id_del_hijo,
+            &path,
+            current_depth + 1,
+            max_depth,
+            sin_leer,
+        );
     }
 
     // El recorte se aplica **después** de quedarse con los archivos de código, no antes.

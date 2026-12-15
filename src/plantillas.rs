@@ -274,6 +274,10 @@ impl Proyecto {
     }
 
     /// Crea el mapa mental inicial de bienvenida en el idioma indicado.
+    ///
+    /// Las notas de la idea central quedan vacías: el inspector ya enseña una pista mientras
+    /// no hay nada escrito, y un texto de relleno de verdad se confundiría con la descripción
+    /// del proyecto, también para la IA que lea el mapa.
     pub fn nuevo_ejemplo_inicial(idioma: crate::textos::Idioma) -> Self {
         use crate::textos::Texto;
         let mut proyecto = Self::nuevo_vacio(Texto::MapaInicialNombreProyecto.en(idioma));
@@ -282,7 +286,6 @@ impl Proyecto {
         let root_id = proyecto.root_id;
         if let Some(root) = proyecto.nodes.get_mut(&root_id) {
             root.title = Texto::MapaInicialIdeaCentral.en(idioma).to_string();
-            root.notes = Texto::MapaInicialNotaIdeaCentral.en(idioma).to_string();
         }
 
         let p1 = proyecto.anadir_hijo(root_id, Texto::MapaInicialPilarArquitectura.en(idioma));
@@ -331,7 +334,7 @@ fn rama_de_la_logica_del_ahorcado(
     let logica = proyecto.anadir_hijo(raiz, Texto::EjemploAhorcadoLogica.en(idioma));
     if let Some(n) = proyecto.nodes.get_mut(&logica) {
         n.notes = Texto::EjemploAhorcadoLogicaNotas.en(idioma).to_string();
-        n.tags = vec!["nucleo".into()];
+        n.tags = vec![Texto::EtiquetaEjemploNucleo.en(idioma).into()];
         n.status = EstadoNodo::EnProgreso;
         n.priority = PrioridadNodo::Alta;
     }
@@ -431,7 +434,7 @@ fn rama_de_las_palabras_del_ahorcado(
     let palabras = proyecto.anadir_hijo(raiz, Texto::EjemploAhorcadoPalabras.en(idioma));
     if let Some(n) = proyecto.nodes.get_mut(&palabras) {
         n.notes = Texto::EjemploAhorcadoPalabrasNotas.en(idioma).to_string();
-        n.tags = vec!["datos".into()];
+        n.tags = vec![Texto::EtiquetaEjemploDatos.en(idioma).into()];
     }
 
     let origen = proyecto.anadir_hijo(palabras, Texto::EjemploAhorcadoOrigen.en(idioma));
@@ -473,7 +476,7 @@ fn rama_de_las_estadisticas_del_ahorcado(
         n.notes = Texto::EjemploAhorcadoEstadisticasNotas
             .en(idioma)
             .to_string();
-        n.tags = vec!["datos".into()];
+        n.tags = vec![Texto::EtiquetaEjemploDatos.en(idioma).into()];
         n.status = EstadoNodo::Idea;
         n.priority = PrioridadNodo::Baja;
     }
@@ -498,7 +501,7 @@ fn rama_de_las_pruebas_del_ahorcado(
     let pruebas = proyecto.anadir_hijo(raiz, Texto::EjemploAhorcadoPruebas.en(idioma));
     if let Some(n) = proyecto.nodes.get_mut(&pruebas) {
         n.notes = Texto::EjemploAhorcadoPruebasNotas.en(idioma).to_string();
-        n.tags = vec!["calidad".into()];
+        n.tags = vec![Texto::EtiquetaEjemploCalidad.en(idioma).into()];
         n.status = EstadoNodo::EnProgreso;
         n.priority = PrioridadNodo::Alta;
     }
@@ -528,7 +531,7 @@ fn rama_del_producto_del_negocio(
     let producto = proyecto.anadir_hijo(raiz, Texto::EjemploNegocioProducto.en(idioma));
     if let Some(n) = proyecto.nodes.get_mut(&producto) {
         n.notes = Texto::EjemploNegocioProductoNotas.en(idioma).to_string();
-        n.tags = vec!["producto".into()];
+        n.tags = vec![Texto::EtiquetaEjemploProducto.en(idioma).into()];
         n.status = EstadoNodo::EnProgreso;
         n.priority = PrioridadNodo::Alta;
     }
@@ -631,7 +634,7 @@ fn rama_de_las_finanzas_del_negocio(
     let finanzas = proyecto.anadir_hijo(raiz, Texto::EjemploNegocioFinanzas.en(idioma));
     if let Some(n) = proyecto.nodes.get_mut(&finanzas) {
         n.notes = Texto::EjemploNegocioFinanzasNotas.en(idioma).to_string();
-        n.tags = vec!["finanzas".into()];
+        n.tags = vec![Texto::EtiquetaEjemploFinanzas.en(idioma).into()];
         n.status = EstadoNodo::EnProgreso;
         n.priority = PrioridadNodo::Alta;
     }
@@ -731,7 +734,7 @@ fn rama_de_las_operaciones_del_negocio(
     let operaciones = proyecto.anadir_hijo(raiz, Texto::EjemploNegocioOperaciones.en(idioma));
     if let Some(n) = proyecto.nodes.get_mut(&operaciones) {
         n.notes = Texto::EjemploNegocioOperacionesNotas.en(idioma).to_string();
-        n.tags = vec!["operaciones".into()];
+        n.tags = vec![Texto::EtiquetaEjemploOperaciones.en(idioma).into()];
         n.status = EstadoNodo::Idea;
     }
 }

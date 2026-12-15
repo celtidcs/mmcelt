@@ -47,7 +47,9 @@ use serde_json::error::Category;
 use serde_json::{json, Map, Number, Value};
 use std::io::BufRead;
 
+use super::operaciones::para_el_agente;
 use crate::error::{AppError, AppResult};
+use crate::textos::TextoAgente;
 
 /// Máximo que puede ocupar una petición MCP antes de analizar su JSON: 16 MiB.
 pub(crate) const BYTES_MAXIMOS_MENSAJE_MCP: u64 = 16 * 1024 * 1024;
@@ -219,6 +221,14 @@ impl ErrorJsonRpc {
         }
     }
 
+    /// El servidor no pudo componer su respuesta.
+    pub(super) fn interno(mensaje: impl Into<String>) -> Self {
+        Self {
+            codigo: CODIGO_ERROR_INTERNO,
+            mensaje: mensaje.into(),
+        }
+    }
+
     /// El método pedido no lo ofrece este servidor.
     ///
     /// Un método que no se ofrece se contesta con el error que manda JSON-RPC, no con un
@@ -228,7 +238,7 @@ impl ErrorJsonRpc {
     pub(super) fn metodo_no_encontrado(metodo: &str) -> Self {
         Self {
             codigo: CODIGO_METODO_NO_ENCONTRADO,
-            mensaje: format!("Método no soportado: {metodo}"),
+            mensaje: para_el_agente(TextoAgente::MetodoNoSoportado, &[("metodo", metodo)]),
         }
     }
 }
@@ -293,7 +303,7 @@ impl RespuestaJsonRpc {
                 "id": Value::Null,
                 "error": {
                     "code": CODIGO_ERROR_INTERNO,
-                    "message": "La respuesta no se pudo convertir a JSON"
+                    "message": para_el_agente(TextoAgente::RespuestaNoConvertible, &[])
                 }
             })
             .to_string()
@@ -370,8 +380,9 @@ pub(crate) fn leer_linea_acotada<R: BufRead>(
 pub(super) fn respuesta_entrada_demasiado_grande(limite: u64) -> String {
     RespuestaJsonRpc::con_error(
         &IdJsonRpc::Nulo,
-        ErrorJsonRpc::peticion_invalida(format!(
-            "La petición supera el límite de seguridad de {limite} bytes"
+        ErrorJsonRpc::peticion_invalida(para_el_agente(
+            TextoAgente::PeticionDemasiadoGrande,
+            &[("limite", limite.to_string().as_str())],
         )),
     )
     .en_linea()
@@ -433,9 +444,10 @@ impl SobreCrudo {
                 None => {
                     return Err((
                         IdJsonRpc::Nulo,
-                        ErrorJsonRpc::peticion_invalida(
-                            "El campo «id» solo admite texto, número o nulo",
-                        ),
+                        ErrorJsonRpc::peticion_invalida(para_el_agente(
+                            TextoAgente::IdentificadorJsonRpcNoValido,
+                            &[],
+                        )),
                     ))
                 }
             },
@@ -447,8 +459,9 @@ impl SobreCrudo {
         if version.as_ref().and_then(Value::as_str) != Some(VERSION_JSON_RPC) {
             return Err((
                 referencia,
-                ErrorJsonRpc::peticion_invalida(format!(
-                    "El campo «jsonrpc» debe estar y valer «{VERSION_JSON_RPC}»"
+                ErrorJsonRpc::peticion_invalida(para_el_agente(
+                    TextoAgente::VersionJsonRpcNoValida,
+                    &[("version", VERSION_JSON_RPC)],
                 )),
             ));
         }
@@ -456,9 +469,10 @@ impl SobreCrudo {
         let Some(metodo) = metodo.as_ref().and_then(Value::as_str) else {
             return Err((
                 referencia,
-                ErrorJsonRpc::peticion_invalida(
-                    "El campo «method» debe estar y ser el nombre del método, en texto",
-                ),
+                ErrorJsonRpc::peticion_invalida(para_el_agente(
+                    TextoAgente::MetodoJsonRpcNoValido,
+                    &[],
+                )),
             ));
         };
 
@@ -511,9 +525,15 @@ pub(crate) fn procesar_linea(espacio: &EspacioMcp, linea: &str) -> Option<String
 /// objeto de petición —un array, un número, una cadena— (`-32600`).
 fn traducir_fallo(fallo: &serde_json::Error) -> ErrorJsonRpc {
     if matches!(fallo.classify(), Category::Data) {
-        ErrorJsonRpc::peticion_invalida(format!("La petición no es un objeto JSON-RPC: {fallo}"))
+        ErrorJsonRpc::peticion_invalida(para_el_agente(
+            TextoAgente::PeticionNoEsUnObjeto,
+            &[("error", fallo.to_string().as_str())],
+        ))
     } else {
-        ErrorJsonRpc::json_mal_formado(format!("JSON mal formado: {fallo}"))
+        ErrorJsonRpc::json_mal_formado(para_el_agente(
+            TextoAgente::JsonMalFormado,
+            &[("error", fallo.to_string().as_str())],
+        ))
     }
 }
 

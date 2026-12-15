@@ -30,3 +30,24 @@ pub(crate) fn preparar_salida_de_version() {
 /// Fuera de Windows no hay subsistemas de consola separados y no hace falta preparar nada.
 #[cfg(not(windows))]
 pub(crate) fn preparar_salida_de_version() {}
+
+/// Da al paso intermedio que abre la consola de un agente una consola propia y nueva.
+///
+/// El paso intermedio se lanza sin consola y sin la entrada ni la salida de MMCelt; aquí crea la
+/// suya, que es la ventana que verá la persona. Si ya tuviera una, `AllocConsole` falla y se
+/// sigue con ella: en los dos casos el agente escribe en una consola, no en una tubería.
+#[cfg(windows)]
+pub(crate) fn crear_consola_propia() {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn AllocConsole() -> i32;
+    }
+
+    // SEGURIDAD: `AllocConsole` no recibe argumentos ni conserva memoria de Rust. Su fallo solo
+    // significa que el proceso ya tenía consola, que también sirve.
+    let _ = unsafe { AllocConsole() };
+}
+
+/// Fuera de Windows la terminal ya da su propia pseudoterminal al agente: no hay nada que crear.
+#[cfg(not(windows))]
+pub(crate) fn crear_consola_propia() {}

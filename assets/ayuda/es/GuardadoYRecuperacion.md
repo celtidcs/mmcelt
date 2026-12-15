@@ -6,7 +6,7 @@ Va donde tú elijas. Si algo falla —permisos, disco lleno, carpeta de nube sin
 Cuando hay que elegir carpeta, el diálogo se abre en el sitio más probable: la del archivo actual, o **la del proyecto de código al que se refiere el mapa** si sus nodos llevan rutas de archivo. Es una sugerencia: puedes ir a donde quieras.
 
 ### 🛟 Guardado automático
-Cada dos minutos, si el mapa ha cambiado, se escribe una copia de seguridad. Si el programa se cierra de forma inesperada, al volver a abrirlo se te ofrece recuperarla.
+Cada {minutos} min, si el mapa ha cambiado, se escribe una copia de seguridad. Si el programa se cierra de forma inesperada, al volver a abrirlo se te ofrece recuperarla.
 
 Ese intervalo **se puede cambiar, o apagar del todo**, en `🎨 Ver y Diseño → 💾 Autoguardado`: desactivado, cada minuto, cada dos, cada cinco o cada diez. La elección se recuerda entre sesiones.
 
@@ -30,7 +30,7 @@ Sin archivo, **Guardar** abre «Guardar como»; si ahí cancelas o el guardado f
 Te dice de cuándo es la copia y qué mapa contiene. Decides tú: si cerraste a propósito sin guardar, descártala. No se restaura sola.
 
 ### 🛡️ Archivos dañados
-Un mapa que describa una estructura imposible —con ciclos, sin nodo raíz, con referencias rotas— se rechaza al abrirlo, indicando el nodo concreto. No es una restricción caprichosa: cargarlo bloquearía la aplicación. Si el archivo lo generó una IA, pídele que lo regenere; si hay un `.bak` al lado, prueba con él.
+Un mapa que describa una estructura imposible —con ciclos, sin nodo raíz, con referencias rotas— se rechaza al abrirlo, indicando el nodo concreto. No es una restricción caprichosa: cargarlo bloquearía la aplicación. Si el archivo lo generó una IA, pídele que lo regenere; si un agente lo sobrescribió, busca su copia anterior en `Trabajo con agentes/Copias de seguridad` y ábrela.
 
 ### 🌐 Formatos abiertos de intercambio (OPML y FreeMind .mm)
 Además del formato nativo `.mmcelt`, puedes exportar e importar mapas en dos estándares abiertos no propietarios: OPML (esquemas jerárquicos) y `.mm` (FreeMind y Freeplane).

@@ -5,11 +5,10 @@
 //! en una unidad de red o sincronizada. Este módulo hace esas tres operaciones en un único
 //! trabajador estable y devuelve a la interfaz únicamente resultados ya preparados.
 
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, OperacionDeFormato};
 use crate::model::Proyecto;
+use crate::trabajador_unico::TrabajadorConUnaEspera;
 use std::path::PathBuf;
-use std::sync::mpsc::{channel, sync_channel, Receiver, SyncSender, TryRecvError, TrySendError};
-use std::thread::JoinHandle;
 
 /// Resultado completo de intentar cargar una versión externa del mapa.
 pub struct ResultadoCargaExterna {
@@ -27,9 +26,7 @@ pub struct ResultadoCargaExterna {
 /// archivo mientras se está leyendo, basta conservar una repetición: esa segunda lectura
 /// verá el contenido más reciente y evita crear un hilo nuevo por cada evento de `notify`.
 pub struct CargadorExterno {
-    solicitudes: Option<SyncSender<PathBuf>>,
-    resultados: Receiver<ResultadoCargaExterna>,
-    trabajador: Option<JoinHandle<()>>,
+    trabajador: TrabajadorConUnaEspera<PathBuf, ResultadoCargaExterna>,
 }
 
 impl CargadorExterno {
@@ -43,51 +40,25 @@ impl CargadorExterno {
     /// Devuelve `true` si la solicitud entró en el canal. Un `false` significa que ya hay
     /// otra lectura de esa misma clase esperando; no es un error y no bloquea la interfaz.
     pub fn solicitar(&self, ruta: PathBuf) -> bool {
-        let Some(solicitudes) = &self.solicitudes else {
-            return false;
-        };
-        match solicitudes.try_send(ruta) {
-            Ok(()) => true,
-            Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) => false,
-        }
+        self.trabajador.solicitar(ruta)
     }
 
     /// Recoge el último resultado disponible sin detener el fotograma actual.
     pub fn intentar_recibir(&self) -> Option<ResultadoCargaExterna> {
-        let mut ultimo = None;
-        loop {
-            match self.resultados.try_recv() {
-                Ok(resultado) => ultimo = Some(resultado),
-                Err(TryRecvError::Empty | TryRecvError::Disconnected) => return ultimo,
-            }
-        }
+        self.trabajador.recibir_el_ultimo()
     }
 
     fn con_funcion_interna<F>(ctx: egui::Context, cargar: F) -> Self
     where
         F: Fn(PathBuf) -> ResultadoCargaExterna + Send + 'static,
     {
-        let (solicitudes_tx, solicitudes_rx) = sync_channel::<PathBuf>(1);
-        // Los resultados no bloquean al trabajador durante el cierre. En la práctica hay
-        // como máximo dos (uno leído y otro en espera), porque la entrada sí está acotada.
-        let (resultados_tx, resultados_rx) = channel::<ResultadoCargaExterna>();
-        let trabajador = std::thread::Builder::new()
-            .name("mmcelt-carga-externa".to_string())
-            .spawn(move || {
-                while let Ok(ruta) = solicitudes_rx.recv() {
-                    let resultado = cargar(ruta);
-                    if resultados_tx.send(resultado).is_err() {
-                        break;
-                    }
-                    ctx.request_repaint();
-                }
-            })
-            .expect("no se pudo crear el trabajador de carga externa");
-
         Self {
-            solicitudes: Some(solicitudes_tx),
-            resultados: resultados_rx,
-            trabajador: Some(trabajador),
+            trabajador: TrabajadorConUnaEspera::nuevo(
+                ctx,
+                NOMBRE_DEL_HILO,
+                "crear el trabajador de carga externa; los cambios de fuera no se cargarán solos",
+                cargar,
+            ),
         }
     }
 
@@ -100,15 +71,8 @@ impl CargadorExterno {
     }
 }
 
-impl Drop for CargadorExterno {
-    fn drop(&mut self) {
-        // Cerrar primero el emisor despierta a un trabajador que esté esperando `recv`.
-        self.solicitudes.take();
-        if let Some(trabajador) = self.trabajador.take() {
-            let _ = trabajador.join();
-        }
-    }
-}
+/// Nombre del hilo que lee los cambios de fuera.
+const NOMBRE_DEL_HILO: &str = "mmcelt-carga-externa";
 
 /// Lee, analiza y valida una versión del mapa enteramente en el trabajador.
 fn cargar_archivo(ruta: PathBuf) -> ResultadoCargaExterna {
@@ -124,7 +88,7 @@ fn cargar_archivo(ruta: PathBuf) -> ResultadoCargaExterna {
     };
     let huella = crate::vigilante::calcular_huella_bytes(&contenido);
     let proyecto = serde_json::from_slice::<Proyecto>(&contenido)
-        .map_err(|origen| AppError::formato("cargar un cambio externo del mapa", origen))
+        .map_err(|origen| AppError::formato(OperacionDeFormato::InterpretarCambioExterno, origen))
         .and_then(|proyecto| {
             proyecto.validar_estructura()?;
             Ok(proyecto)

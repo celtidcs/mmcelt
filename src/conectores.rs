@@ -65,12 +65,16 @@
 //! - Un archivo con contenido ilegible **se deja intacto** y se informa del problema, en
 //!   lugar de sobrescribirlo.
 
-use crate::error::{AppError, AppResult, MotivoCarpetaInvalida};
+use crate::error::{AppError, AppResult, MotivoCarpetaInvalida, OperacionDeFormato};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+
+/// Permiso explícito para que el agente use las herramientas de MMCelt sin preguntar.
+pub(crate) mod permiso_de_las_herramientas;
+pub use permiso_de_las_herramientas::PermisoDeLasHerramientas;
 
 /// Nombre con el que MMCelt se registra en los agentes.
 const NOMBRE_SERVIDOR: &str = "mmcelt";
@@ -182,6 +186,11 @@ pub struct Agente {
     /// —por ejemplo, si la escribió una versión anterior de MMCelt o se editó a mano—.
     pub espacio_registrado: Option<String>,
 
+    /// Si su configuración tiene una entrada «mmcelt» que no es de este ejecutable: otra copia
+    /// u otra versión de MMCelt, o una entrada que ya no arranca. El agente la carga igual y
+    /// trabajaría con lo que ella diga, así que no basta con tratarlo como «sin conectar».
+    pub registrado_por_otra_copia: bool,
+
     /// Si el archivo de configuración ya existe físicamente en el disco.
     pub existe_configuracion: bool,
 
@@ -281,21 +290,6 @@ fn carpeta_personal() -> Option<PathBuf> {
     std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from)
 }
 
-/// Busca los agentes de IA instalados en el equipo.
-///
-/// La detección se basa en la presencia de la carpeta de configuración de cada agente,
-/// que es lo que sobrevive con independencia de dónde se haya instalado el programa.
-///
-/// **Se ejecuta cada vez que se abre la ventana de conexión**, de modo que un agente
-/// instalado después aparece sin necesidad de reiniciar MMCelt.
-///
-/// # Devuelve
-/// Los agentes encontrados, cada uno con su estado de conexión ya comprobado. La lista
-/// está vacía si no hay ninguno.
-pub fn detectar_agentes() -> Vec<Agente> {
-    detectar_agentes_con_rutas(&RutasDeAgentes::new(), &[])
-}
-
 /// Busca los agentes de IA instalados, respetando el programa que el usuario eligió para cada uno.
 ///
 /// # Parámetros
@@ -318,11 +312,38 @@ pub fn detectar_agentes_con_rutas(
         pathext: &pathext,
         sistema: sistema_actual(),
     };
+    let busqueda =
+        deteccion_agentes::buscar_cuentas_con_fallos(&personal, |nombre| std::env::var_os(nombre));
     let cuentas = deteccion_agentes::con_cuentas_manuales(
-        deteccion_agentes::buscar_cuentas(&personal, |nombre| std::env::var_os(nombre)),
+        cuentas_registrando_el_fallo(busqueda, &registrar_fallo_de_la_carpeta_personal),
         &cuentas_de_la_biblioteca(manuales),
     );
     agentes_de_las_cuentas(&entorno, rutas_elegidas, &cuentas)
+}
+
+/// Contexto con que se registra una carpeta personal que existe pero no se puede leer.
+pub(crate) const CONTEXTO_DE_LA_CARPETA_PERSONAL: &str =
+    "buscar los agentes en la carpeta personal";
+
+/// Deja en `mmcelt-errores.log` que la carpeta personal no se pudo leer.
+pub(crate) fn registrar_fallo_de_la_carpeta_personal(error: &AppError) {
+    crate::error::registrar(error, CONTEXTO_DE_LA_CARPETA_PERSONAL);
+}
+
+/// Devuelve las cuentas de `busqueda` y, si la carpeta personal no se pudo leer, se lo pasa a
+/// `registrar`: sin ella no se buscan cuentas por el nombre de su carpeta, y la lista que ve la
+/// persona saldría corta sin ninguna explicación.
+pub(crate) fn cuentas_registrando_el_fallo(
+    busqueda: deteccion_agentes::BusquedaDeCuentas,
+    registrar: &dyn Fn(&AppError),
+) -> Vec<deteccion_agentes::Cuenta> {
+    if let Some(fallo) = busqueda.carpeta_personal_ilegible {
+        registrar(&AppError::Lectura {
+            ruta: fallo.carpeta,
+            origen: fallo.error,
+        });
+    }
+    busqueda.cuentas
 }
 
 /// Pasa las cuentas manuales de las preferencias al tipo de la biblioteca.
@@ -395,6 +416,17 @@ const HERRAMIENTAS_CON_CONSOLA: [(IdAgente, &str, FormatoConfiguracion); 3] = [
     ),
 ];
 
+/// Nombre visible de una herramienta con consola, el mismo con que la presenta la interfaz.
+///
+/// # Devuelve
+/// `None` para las identidades históricas, que ya no se ofrecen.
+pub(crate) fn nombre_visible_de_la_herramienta(agente: IdAgente) -> Option<&'static str> {
+    HERRAMIENTAS_CON_CONSOLA
+        .iter()
+        .find(|(id, _, _)| *id == agente)
+        .map(|(_, nombre, _)| *nombre)
+}
+
 /// Un agente por cada cuenta de las herramientas con consola, en orden estable.
 ///
 /// Una herramienta sin ninguna cuenta pero con su programa localizado aparece con su cuenta por
@@ -430,11 +462,22 @@ pub(crate) fn agentes_de_las_cuentas(
         }
         for cuenta in propias {
             let ruta_configuracion = cuenta.archivo_de_configuracion(entorno.personal);
+            // Se lee una sola vez: de ella salen la conexión y la carpeta registrada.
+            let contenido = std::fs::read_to_string(&ruta_configuracion).ok();
+            let conectado = contenido
+                .as_deref()
+                .is_some_and(|contenido| esta_conectado_en(contenido, formato));
             agentes.push(Agente {
                 id,
                 nombre,
-                conectado: esta_conectado(&ruta_configuracion, formato),
-                espacio_registrado: espacio_registrado(&ruta_configuracion, formato),
+                conectado,
+                registrado_por_otra_copia: !conectado
+                    && contenido
+                        .as_deref()
+                        .is_some_and(|contenido| tiene_entrada_en(contenido, formato)),
+                espacio_registrado: contenido
+                    .as_deref()
+                    .and_then(|contenido| espacio_registrado_en(contenido, formato)),
                 existe_configuracion: ruta_configuracion.exists(),
                 ruta_configuracion,
                 formato,
@@ -459,10 +502,10 @@ const VARIABLE_DATOS_LOCALES_WINDOWS: &str = "LOCALAPPDATA";
 
 /// Carpeta de programas del usuario que usan los instaladores oficiales: `~/.local/bin`.
 ///
-/// Claude Code la usa en los tres sistemas («rm -f ~/.local/bin/claude» y
+/// Claude Code la usa en Windows y en Linux («rm -f ~/.local/bin/claude» y
 /// «$env:USERPROFILE\.local\bin\claude.exe» en <https://code.claude.com/docs/en/setup>),
-/// Codex CLI en macOS y Linux («BIN_DIR="${CODEX_INSTALL_DIR:-$HOME/.local/bin}"» en
-/// <https://releases.openai.com/codex/install.sh>) y Antigravity CLI en macOS y Linux
+/// Codex CLI en Linux («BIN_DIR="${CODEX_INSTALL_DIR:-$HOME/.local/bin}"» en
+/// <https://releases.openai.com/codex/install.sh>) y Antigravity CLI en Linux
 /// («Default binary location: ~/.local/bin/agy» en
 /// <https://antigravity.google/docs/getting-started?tab=cli>).
 const CARPETAS_BIN_DEL_USUARIO: [&str; 2] = [".local", "bin"];
@@ -487,7 +530,7 @@ const CARPETAS_INSTALADOR_AGY_WINDOWS: [&str; 2] = ["agy", "bin"];
 pub(crate) enum Sistema {
     /// Windows: los programas llevan extensión y hay carpeta de datos locales.
     Windows,
-    /// macOS y Linux: los programas no llevan extensión.
+    /// Linux: los programas no llevan extensión.
     Unix,
 }
 
@@ -522,7 +565,7 @@ pub(crate) struct EntornoDeBusqueda<'a> {
 /// Único punto que lo decide para la ventana de conexiones: quita el prefijo técnico de Windows
 /// (`\\?\`) igual que el resto de rutas de la interfaz.
 pub fn ruta_de_programa_para_interfaz(ruta: &Path) -> String {
-    crate::ui::limpiar_ruta_para_interfaz(ruta)
+    crate::model::limpiar_ruta_para_interfaz(ruta)
 }
 
 /// Carpetas, bajo la de datos locales, donde deja el programa el instalador oficial de Windows.
@@ -658,7 +701,7 @@ fn buscar_en_las_carpetas_del_path(
 
 /// Nombres de archivo posibles de una orden en un sistema dado.
 ///
-/// En Windows se le añade cada extensión de `PATHEXT`, salvo que ya traiga una; en macOS y
+/// En Windows se le añade cada extensión de `PATHEXT`, salvo que ya traiga una; en
 /// Linux el programa no lleva extensión.
 fn nombres_segun_el_sistema(nombre: &str, pathext: &OsStr, sistema: Sistema) -> Vec<String> {
     if sistema == Sistema::Unix || Path::new(nombre).extension().is_some() {
@@ -708,6 +751,29 @@ pub enum EstadoDeLaConexion {
     /// dos situaciones lo que el agente obedecerá no es lo que la ventana promete, y la
     /// reparación es la misma —volver a registrarlo—.
     ConectadoAOtraCarpeta,
+
+    /// Tiene una entrada «mmcelt», pero de otro ejecutable (otra copia o versión de MMCelt) o
+    /// que ya no arranca. El agente la cargaría igual, así que hay que volver a registrarlo.
+    RegistradoPorOtraCopia,
+}
+
+/// Los agentes que ya están conectados a la carpeta en uso, con esa misma carpeta.
+///
+/// Son los que reciben otra vez la conexión cuando la persona cambia la casilla de las
+/// herramientas: los registrados con otra carpeta o por otra copia de MMCelt no se tocan, porque
+/// reconectarlos cambiaría también su carpeta y eso lo pide la persona con su propio botón.
+///
+/// # Parámetros
+/// - `agentes`: los agentes detectados.
+/// - `espacio_en_uso`: la carpeta que la ventana está proponiendo ahora mismo.
+pub fn agentes_conectados_a(agentes: &[Agente], espacio_en_uso: &Path) -> Vec<Agente> {
+    agentes
+        .iter()
+        .filter(|agente| {
+            estado_de_la_conexion(agente, espacio_en_uso) == EstadoDeLaConexion::Conectado
+        })
+        .cloned()
+        .collect()
 }
 
 /// Compara lo que el agente tiene registrado con la carpeta que MMCelt está mostrando.
@@ -720,7 +786,11 @@ pub enum EstadoDeLaConexion {
 /// Cuál de las tres situaciones de [`EstadoDeLaConexion`] se da.
 pub fn estado_de_la_conexion(agente: &Agente, espacio_en_uso: &Path) -> EstadoDeLaConexion {
     if !agente.conectado {
-        return EstadoDeLaConexion::SinConectar;
+        return if agente.registrado_por_otra_copia {
+            EstadoDeLaConexion::RegistradoPorOtraCopia
+        } else {
+            EstadoDeLaConexion::SinConectar
+        };
     }
 
     let en_uso = ruta_para_configuracion(espacio_en_uso);
@@ -737,8 +807,8 @@ pub fn estado_de_la_conexion(agente: &Agente, espacio_en_uso: &Path) -> EstadoDe
 /// otro programa y pudo cambiarlo cualquiera, incluido el propio usuario a mano.
 ///
 /// El texto se devuelve **tal cual está escrito**, sin deshacer los escapes del TOML. No
-/// hace falta: [`conectar`] normaliza las rutas con barras normales antes de escribirlas,
-/// así que en la práctica no queda ningún escape que deshacer. Una carpeta cuyo nombre
+/// hace falta: [`conectar_con_permiso`] normaliza las rutas con barras normales antes de
+/// escribirlas, así que en la práctica no queda ningún escape que deshacer. Una carpeta cuyo nombre
 /// contuviera comillas o saltos de línea se leería distinta de la real y el agente
 /// aparecería como pendiente de actualizar, que es el lado reparable del error.
 ///
@@ -749,12 +819,16 @@ pub fn estado_de_la_conexion(agente: &Agente, espacio_en_uso: &Path) -> EstadoDe
 /// # Devuelve
 /// La carpeta registrada, o `None` si no hay entrada, no se puede leer o no declara la
 /// variable [`VARIABLE_ESPACIO_TRABAJO`].
+#[cfg(test)]
 pub(crate) fn espacio_registrado(ruta: &Path, formato: FormatoConfiguracion) -> Option<String> {
-    let contenido = std::fs::read_to_string(ruta).ok()?;
+    espacio_registrado_en(&std::fs::read_to_string(ruta).ok()?, formato)
+}
 
+/// La carpeta de trabajo escrita en `contenido`, una configuración de agente ya leída.
+fn espacio_registrado_en(contenido: &str, formato: FormatoConfiguracion) -> Option<String> {
     match formato {
         FormatoConfiguracion::Json => {
-            let raiz: Value = serde_json::from_str(&contenido).ok()?;
+            let raiz: Value = serde_json::from_str(contenido).ok()?;
 
             raiz.get("mcpServers")?
                 .get(NOMBRE_SERVIDOR)?
@@ -765,9 +839,9 @@ pub(crate) fn espacio_registrado(ruta: &Path, formato: FormatoConfiguracion) -> 
         }
 
         FormatoConfiguracion::Toml => {
-            let cabecera = format!("[mcp_servers.{NOMBRE_SERVIDOR}]");
+            let cabecera = cabecera_toml();
 
-            seccion_toml(&contenido, &cabecera)?
+            seccion_toml(contenido, &cabecera)?
                 .iter()
                 .copied()
                 .find_map(|linea| {
@@ -798,16 +872,35 @@ pub(crate) fn espacio_registrado(ruta: &Path, formato: FormatoConfiguracion) -> 
 ///
 /// # Devuelve
 /// `true` solo si la entrada existe y pertenece al ejecutable actual. Ante cualquier duda
-/// devuelve `false`: la ventana ofrece entonces «Conectar» y [`conectar`] reescribe la
-/// entrada con los valores correctos, de modo que equivocarse por este lado cuesta un
+/// devuelve `false`: la ventana ofrece entonces «Conectar» y [`conectar_con_permiso`]
+/// reescribe la entrada con los valores correctos, de modo que equivocarse por este lado cuesta un
 /// clic y equivocarse por el otro deja al usuario sin explicación.
+#[cfg(test)]
 pub(crate) fn esta_conectado(ruta: &Path, formato: FormatoConfiguracion) -> bool {
-    let Ok(contenido) = std::fs::read_to_string(ruta) else {
-        return false;
-    };
+    std::fs::read_to_string(ruta).is_ok_and(|contenido| esta_conectado_en(&contenido, formato))
+}
 
+/// Dice si `contenido` tiene una entrada «mmcelt», sirva o no para este ejecutable.
+fn tiene_entrada_en(contenido: &str, formato: FormatoConfiguracion) -> bool {
     match formato {
-        FormatoConfiguracion::Json => serde_json::from_str::<Value>(&contenido)
+        FormatoConfiguracion::Json => {
+            serde_json::from_str::<Value>(contenido)
+                .ok()
+                .is_some_and(|v| {
+                    v.get("mcpServers")
+                        .and_then(Value::as_object)
+                        .is_some_and(|m| m.contains_key(NOMBRE_SERVIDOR))
+                })
+        }
+        FormatoConfiguracion::Toml => seccion_toml(contenido, &cabecera_toml()).is_some(),
+    }
+}
+
+/// Comprueba la conexión en `contenido`, una configuración de agente ya leída, como
+/// `esta_conectado`.
+fn esta_conectado_en(contenido: &str, formato: FormatoConfiguracion) -> bool {
+    match formato {
+        FormatoConfiguracion::Json => serde_json::from_str::<Value>(contenido)
             .ok()
             .and_then(|v| {
                 v.get("mcpServers")
@@ -818,8 +911,8 @@ pub(crate) fn esta_conectado(ruta: &Path, formato: FormatoConfiguracion) -> bool
             .unwrap_or(false),
 
         FormatoConfiguracion::Toml => {
-            let cabecera = format!("[mcp_servers.{NOMBRE_SERVIDOR}]");
-            seccion_toml(&contenido, &cabecera)
+            let cabecera = cabecera_toml();
+            seccion_toml(contenido, &cabecera)
                 .map(|lineas| seccion_toml_utilizable(&lineas))
                 .unwrap_or(false)
         }
@@ -1118,8 +1211,8 @@ pub fn ruta_ejecutable() -> AppResult<PathBuf> {
 /// Siempre con barras normales: es lo que esperan estos archivos, también en Windows, y
 /// además evita que el escape de las cadenas de TOML tenga que lidiar con `C:\Users\…`.
 ///
-/// Existe como función porque la usan **los dos extremos**: [`conectar`] al escribir y
-/// [`estado_de_la_conexion`] al comparar. Si cada uno normalizara por su cuenta, un cambio
+/// Existe como función porque la usan **los dos extremos**: [`conectar_con_permiso`] al
+/// escribir y [`estado_de_la_conexion`] al comparar. Si cada uno normalizara por su cuenta, un cambio
 /// en uno haría que todos los agentes aparecieran de golpe como pendientes de actualizar.
 ///
 /// # Parámetros
@@ -1128,12 +1221,14 @@ fn ruta_para_configuracion(ruta: &Path) -> String {
     ruta.display().to_string().replace('\\', "/")
 }
 
-/// Crea una copia de seguridad del archivo antes de modificarlo.
+/// Crea una copia de seguridad del archivo antes de modificarlo, junto al original y con el
+/// nombre de siempre, y borra las más antiguas de ese archivo que pasen de las que conserva el
+/// usuario.
 ///
 /// # Devuelve
 /// La ruta de la copia, o `None` si el archivo no existía todavía.
 fn copia_de_seguridad(ruta: &Path) -> AppResult<Option<PathBuf>> {
-    crate::respaldo::copiar_antes_de_sobrescribir(ruta).map_err(|e| AppError::escritura(ruta, e))
+    crate::respaldo::copiar_y_conservar_las_ultimas(ruta).map_err(|e| AppError::escritura(ruta, e))
 }
 
 /// Lee una configuración sin confundir «no existe» con «no puedo leerla».
@@ -1156,20 +1251,40 @@ pub(crate) fn leer_configuracion(ruta: &Path) -> AppResult<Option<String>> {
     }
 }
 
+/// Registra MMCelt como servidor MCP en el agente indicado, sin aprobar sus herramientas.
+///
+/// Equivale a [`conectar_con_permiso`] con [`PermisoDeLasHerramientas::Preguntar`].
+#[cfg(test)]
+pub fn conectar(agente: &Agente, espacio_trabajo: &Path) -> AppResult<Option<PathBuf>> {
+    conectar_con_permiso(agente, espacio_trabajo, PermisoDeLasHerramientas::Preguntar)
+}
+
 /// Registra MMCelt como servidor MCP en el agente indicado.
 ///
 /// # Parámetros
 /// - `agente`: agente a configurar.
 /// - `espacio_trabajo`: carpeta dentro de la cual podrá leer y escribir el agente.
+/// - `permiso`: si además se aprueban sus herramientas para que el agente no pregunte. En
+///   Codex se escribe en su `config.toml`; en Claude Code, en
+///   `<espacio_trabajo>/.claude/settings.local.json`; en agy no hace falta nada. Con
+///   [`PermisoDeLasHerramientas::Preguntar`] se retira de esos mismos sitios la aprobación que
+///   escribe MMCelt, salvo la confianza de Codex en la carpeta.
 ///
 /// # Devuelve
-/// La ruta de la copia de seguridad creada, si hubo que crear alguna.
+/// La ruta de la copia de seguridad creada del archivo del agente, si hubo que crear alguna.
 ///
 /// # Errores
 /// - [`AppError::Formato`] si el archivo existe pero su contenido no es legible. En ese
 ///   caso **no se modifica nada**.
 /// - [`AppError::Escritura`] si no se puede escribir el archivo o su copia.
-pub fn conectar(agente: &Agente, espacio_trabajo: &Path) -> AppResult<Option<PathBuf>> {
+/// - [`AppError::ConfianzaDeCodexEscritaAMano`] si, con la casilla, la configuración de Codex
+///   ya nombra la carpeta de trabajo de una forma que MMCelt no reescribe. Tampoco entonces se
+///   modifica nada.
+pub fn conectar_con_permiso(
+    agente: &Agente,
+    espacio_trabajo: &Path,
+    permiso: PermisoDeLasHerramientas,
+) -> AppResult<Option<PathBuf>> {
     let motivo = if !es_carpeta_valida_para_espacio_trabajo(espacio_trabajo) {
         Some(MotivoCarpetaInvalida::RaizDeVolumenONoValida)
     } else if carpeta_contiene_otros_proyectos(espacio_trabajo) {
@@ -1190,10 +1305,43 @@ pub fn conectar(agente: &Agente, espacio_trabajo: &Path) -> AppResult<Option<Pat
     let espacio = ruta_para_configuracion(espacio_trabajo);
 
     match agente.formato {
-        FormatoConfiguracion::Json => conectar_json(agente, &ejecutable, &espacio),
-        FormatoConfiguracion::Toml => conectar_toml(agente, &ejecutable, &espacio),
+        FormatoConfiguracion::Json => {
+            let respaldo = conectar_json(agente, &ejecutable, &espacio)?;
+            if agente.id == IdAgente::ClaudeCode {
+                match permiso {
+                    PermisoDeLasHerramientas::SinPreguntar => {
+                        permiso_de_las_herramientas::permitir_las_herramientas_en_claude_code(
+                            espacio_trabajo,
+                        )?
+                    }
+                    PermisoDeLasHerramientas::Preguntar => {
+                        permiso_de_las_herramientas::retirar_las_herramientas_en_claude_code(
+                            espacio_trabajo,
+                        )?
+                    }
+                }
+            }
+            Ok(respaldo)
+        }
+        FormatoConfiguracion::Toml => {
+            let proyecto = permiso_de_las_herramientas::clave_de_proyecto_para_codex(
+                &crate::model::limpiar_ruta_para_interfaz(espacio_trabajo),
+                sistema_actual(),
+            );
+            conectar_toml(
+                agente,
+                &ejecutable,
+                &espacio,
+                permiso,
+                &proyecto,
+                sistema_actual(),
+            )
+        }
     }
 }
+
+/// Clave de los servidores MCP en las configuraciones JSON de los agentes.
+const CLAVE_SERVIDORES: &str = "mcpServers";
 
 /// Registra el servidor en un archivo con estructura `{ "mcpServers": { … } }`.
 fn conectar_json(agente: &Agente, ejecutable: &str, espacio: &str) -> AppResult<Option<PathBuf>> {
@@ -1202,53 +1350,48 @@ fn conectar_json(agente: &Agente, ejecutable: &str, espacio: &str) -> AppResult<
     // Se parte de lo que ya hubiera. Algunos clientes crean el archivo vacío antes del primer
     // servidor; tratarlo como error impediría configurarlos.
     let mut raiz: Value = match leer_configuracion(ruta)? {
-        Some(texto) if !texto.trim().is_empty() => serde_json::from_str(&texto)
-            .map_err(|e| AppError::formato(format!("al leer {}", ruta.display()), e))?,
+        Some(texto) if !texto.trim().is_empty() => serde_json::from_str(&texto).map_err(|e| {
+            AppError::formato(
+                OperacionDeFormato::LeerConfiguracionDelAgente(ruta.clone()),
+                e,
+            )
+        })?,
         Some(_) | None => Value::Object(Map::new()),
     };
 
-    if !raiz.is_object() {
+    let Some(objeto) = raiz.as_object_mut() else {
         return Err(AppError::EstructuraInvalida {
             fallo: crate::error::FalloEstructural::RaizInexistente {
                 root_id: format!("el archivo {} no contiene un objeto JSON", ruta.display()),
             },
         });
-    }
+    };
 
     let respaldo = copia_de_seguridad(ruta)?;
 
-    let objeto = raiz
-        .as_object_mut()
-        .expect("ya se comprobó que es un objeto");
-
     // Se conserva lo que hubiera: otros servidores MCP y, en el caso de Claude Code,
-    // también el historial y las preferencias del usuario, que viven en este archivo.
-    let servidores = objeto
-        .entry("mcpServers")
-        .or_insert_with(|| Value::Object(Map::new()));
-
-    if !servidores.is_object() {
-        *servidores = Value::Object(Map::new());
-    }
-
-    servidores
-        .as_object_mut()
-        .expect("acaba de asegurarse")
-        .insert(
-            NOMBRE_SERVIDOR.to_string(),
-            json!({
-                "command": ejecutable,
-                "args": [ARGUMENTO_SERVIDOR],
-                "env": { VARIABLE_ESPACIO_TRABAJO: espacio }
-            }),
-        );
+    // también el historial y las preferencias del usuario, que viven en este archivo. Un
+    // «mcpServers» que no sea un objeto no se puede completar y se sustituye.
+    let mut servidores = match objeto.remove(CLAVE_SERVIDORES) {
+        Some(Value::Object(servidores)) => servidores,
+        _ => Map::new(),
+    };
+    servidores.insert(
+        NOMBRE_SERVIDOR.to_string(),
+        json!({
+            "command": ejecutable,
+            "args": [ARGUMENTO_SERVIDOR],
+            "env": { VARIABLE_ESPACIO_TRABAJO: espacio }
+        }),
+    );
+    objeto.insert(CLAVE_SERVIDORES.to_string(), Value::Object(servidores));
 
     if let Some(carpeta) = ruta.parent() {
         std::fs::create_dir_all(carpeta).map_err(|e| AppError::escritura(carpeta, e))?;
     }
 
     let texto = serde_json::to_string_pretty(&raiz)
-        .map_err(|e| AppError::formato("al generar la configuración", e))?;
+        .map_err(|e| AppError::formato(OperacionDeFormato::GenerarConfiguracionDelAgente, e))?;
 
     crate::storage::escribir_de_forma_atomica(ruta, texto.as_bytes())?;
 
@@ -1258,30 +1401,35 @@ fn conectar_json(agente: &Agente, ejecutable: &str, espacio: &str) -> AppResult<
 /// Registra el servidor en el `config.toml` de Codex.
 ///
 /// No se usa un analizador de TOML —haría falta otra dependencia solo para esto— sino
-/// que se trabaja sobre el texto. Es viable porque la operación es acotada: comprobar si
-/// la sección existe y, si no, añadirla al final. El resto del archivo no se toca.
-fn conectar_toml(agente: &Agente, ejecutable: &str, espacio: &str) -> AppResult<Option<PathBuf>> {
+/// que se trabaja sobre el texto: ver [`configuracion_toml_conectada`].
+///
+/// # Parámetros
+/// - `ejecutable`, `espacio`: rutas ya normalizadas con [`ruta_para_configuracion`], sin escapar.
+/// - `permiso`: si además se aprueban las herramientas y se confía en la carpeta.
+/// - `proyecto`: la carpeta de trabajo tal como Codex la escribe en su tabla `projects`.
+/// - `sistema`: el sistema en que se ejecuta Codex.
+///
+/// # Errores
+/// Los de [`configuracion_toml_conectada`], antes de tocar el archivo ni hacer su copia, y los
+/// de disco al hacer la copia o escribir.
+fn conectar_toml(
+    agente: &Agente,
+    ejecutable: &str,
+    espacio: &str,
+    permiso: PermisoDeLasHerramientas,
+    proyecto: &str,
+    sistema: Sistema,
+) -> AppResult<Option<PathBuf>> {
     let ejecutable = &escapar_cadena_toml(ejecutable);
     let espacio = &escapar_cadena_toml(espacio);
     let ruta = &agente.ruta_configuracion;
-    let cabecera = format!("[mcp_servers.{NOMBRE_SERVIDOR}]");
 
     let contenido = leer_configuracion(ruta)?.unwrap_or_default();
+    // Primero se decide el texto nuevo: si no se puede, el archivo se queda como estaba y no se
+    // deja una copia de seguridad de algo que no ha cambiado.
+    let nuevo =
+        configuracion_toml_conectada(&contenido, ejecutable, espacio, permiso, proyecto, sistema)?;
     let respaldo = copia_de_seguridad(ruta)?;
-
-    let nuevo = if contenido.lines().any(|l| l.trim() == cabecera) {
-        // Ya existe: se reemplaza la sección entera, desde su cabecera hasta la siguiente.
-        reemplazar_seccion_toml(&contenido, &cabecera, ejecutable, espacio)
-    } else {
-        format!(
-            "{contenido}\n\
-             # --- MMCelt: mapas mentales para dirigir modelos de IA ---\n\
-             {cabecera}\n\
-             command = \"{ejecutable}\"\n\
-             args = [\"{ARGUMENTO_SERVIDOR}\"]\n\
-             env = {{ {VARIABLE_ESPACIO_TRABAJO} = \"{espacio}\" }}\n"
-        )
-    };
 
     if let Some(carpeta) = ruta.parent() {
         std::fs::create_dir_all(carpeta).map_err(|e| AppError::escritura(carpeta, e))?;
@@ -1296,7 +1444,7 @@ fn conectar_toml(agente: &Agente, ejecutable: &str, espacio: &str) -> AppResult<
 ///
 /// Las rutas se normalizan antes con barras normales, así que el caso de Windows —donde
 /// `C:\\Users\\...` haría que TOML leyera `\\U` como un escape Unicode inválido— ya está
-/// resuelto de raíz. Queda el resto: en Linux y macOS un nombre de carpeta **puede**
+/// resuelto de raíz. Queda el resto: en Linux un nombre de carpeta **puede**
 /// contener comillas dobles o saltos de línea, y sin escapar romperían la sintaxis del
 /// archivo de configuración del agente, que dejaría de arrancar.
 ///
@@ -1313,18 +1461,433 @@ fn escapar_cadena_toml(texto: &str) -> String {
         .replace('\r', "\\r")
 }
 
-/// Sustituye una sección existente del TOML por una nueva.
+/// Comienzo del comentario con que MMCelt anuncia su sección en el `config.toml` de Codex.
 ///
-/// Recorre las líneas copiándolas, y al encontrar la cabecera buscada omite tanto esa
-/// tabla como sus subsecciones hasta llegar a una tabla ajena. Codex representa mapas
-/// como `env` mediante una subsección; conservarla al sustituir la tabla padre definiría
-/// la misma clave dos veces y dejaría todo el archivo inválido.
-fn reemplazar_seccion_toml(
+/// Al desconectar se retira cualquier línea que empiece así, de modo que el comentario se va
+/// con la sección aunque su tema haya cambiado de una versión a otra.
+const MARCA_DE_LA_SECCION_TOML: &str = "# --- MMCelt:";
+
+/// Resto del comentario que anuncia la sección, detrás de [`MARCA_DE_LA_SECCION_TOML`].
+const TEMA_DE_LA_SECCION_TOML: &str = " mapas mentales para dirigir modelos de IA ---";
+
+/// Cabecera de la tabla de MMCelt en el `config.toml` de Codex.
+fn cabecera_toml() -> String {
+    format!("[mcp_servers.{NOMBRE_SERVIDOR}]")
+}
+
+/// La tabla de MMCelt completa, con su cabecera y un salto de línea al final de cada clave.
+///
+/// # Parámetros
+/// - `cabecera`: la de [`cabecera_toml`].
+/// - `ejecutable`, `espacio`: ya escapados con [`escapar_cadena_toml`].
+fn tabla_toml_de_mmcelt(cabecera: &str, ejecutable: &str, espacio: &str) -> String {
+    claves_toml_de_mmcelt(ejecutable, espacio).iter().fold(
+        format!("{cabecera}\n"),
+        |mut tabla, (_, linea)| {
+            tabla.push_str(linea);
+            tabla.push('\n');
+            tabla
+        },
+    )
+}
+
+/// Las claves de la tabla de MMCelt que escribe siempre MMCelt al conectar, en su orden.
+///
+/// Cada una va con la línea que la asigna, sin salto de línea. Cualquier otra clave de la
+/// tabla, y cualquier subtabla que no sea de estas, es de la persona o de Codex y se conserva
+/// tal cual.
+///
+/// # Parámetros
+/// - `ejecutable`, `espacio`: ya escapados con [`escapar_cadena_toml`].
+fn claves_toml_de_mmcelt(ejecutable: &str, espacio: &str) -> [(&'static str, String); 3] {
+    [
+        ("command", format!("command = \"{ejecutable}\"")),
+        ("args", format!("args = [\"{ARGUMENTO_SERVIDOR}\"]")),
+        (
+            "env",
+            format!("env = {{ {VARIABLE_ESPACIO_TRABAJO} = \"{espacio}\" }}"),
+        ),
+    ]
+}
+
+/// Sustituye los valores de la tabla de MMCelt y conserva todo lo demás.
+///
+/// Solo se reescriben las claves de [`claves_toml_de_mmcelt`], cada una en el sitio que ya
+/// ocupaba, con [`sustituir_claves_de_la_tabla_toml`]. Las demás claves de la tabla —por
+/// ejemplo `default_tools_approval_mode` o `startup_timeout_sec`— y sus subtablas, como las
+/// aprobaciones `[mcp_servers.mmcelt.tools.<herramienta>]`, se copian sin tocar un byte. La
+/// subtabla `[mcp_servers.mmcelt.env]` sí se retira: MMCelt escribe `env` en línea, y
+/// conservar las dos definiría la misma clave dos veces y dejaría todo el archivo inválido.
+///
+/// # Parámetros
+/// - `contenido`: el texto del archivo.
+/// - `cabecera`: la de la tabla que se sustituye, con sus corchetes.
+/// - `ejecutable`, `espacio`: ya escapados con [`escapar_cadena_toml`].
+pub(crate) fn reemplazar_seccion_toml(
     contenido: &str,
     cabecera: &str,
     ejecutable: &str,
     espacio: &str,
 ) -> String {
+    sustituir_claves_de_la_tabla_toml(
+        contenido,
+        cabecera,
+        &claves_toml_de_mmcelt(ejecutable, espacio),
+    )
+}
+
+/// El `config.toml` de Codex con MMCelt registrado.
+///
+/// Si la tabla de MMCelt ya existe, se sustituyen sus valores con [`reemplazar_seccion_toml`];
+/// si no, se añade al final con el comentario que la anuncia. Con
+/// [`PermisoDeLasHerramientas::SinPreguntar`] se fija además la aprobación de las herramientas
+/// y la confianza en la carpeta del proyecto. Con [`PermisoDeLasHerramientas::Preguntar`] no se
+/// escribe ninguna de las dos, y se retira la aprobación `default_tools_approval_mode = "approve"`
+/// que escribe MMCelt; un valor distinto puesto a mano y la confianza en la carpeta se quedan.
+///
+/// # Parámetros
+/// - `contenido`: el archivo tal como estaba; vacío si no existía.
+/// - `ejecutable`, `espacio`: ya escapados con [`escapar_cadena_toml`].
+/// - `permiso`: si se aprueban las herramientas.
+/// - `proyecto`: la carpeta de trabajo tal como la escribe Codex, sin escapar; ver
+///   [`permiso_de_las_herramientas::clave_de_proyecto_para_codex`].
+/// - `sistema`: el sistema en que se ejecuta Codex, que decide si las mayúsculas distinguen
+///   carpetas al buscar la de trabajo.
+///
+/// # Devuelve
+/// El texto completo que se escribirá en el archivo.
+///
+/// # Errores
+/// Los de [`permiso_de_las_herramientas::confiar_en_el_proyecto_toml`], solo con
+/// [`PermisoDeLasHerramientas::SinPreguntar`].
+pub(crate) fn configuracion_toml_conectada(
+    contenido: &str,
+    ejecutable: &str,
+    espacio: &str,
+    permiso: PermisoDeLasHerramientas,
+    proyecto: &str,
+    sistema: Sistema,
+) -> AppResult<String> {
+    let cabecera = cabecera_toml();
+
+    let conectado = if contenido.lines().any(|l| l.trim() == cabecera) {
+        reemplazar_seccion_toml(contenido, &cabecera, ejecutable, espacio)
+    } else {
+        format!(
+            "{contenido}\n{MARCA_DE_LA_SECCION_TOML}{TEMA_DE_LA_SECCION_TOML}\n{}",
+            tabla_toml_de_mmcelt(&cabecera, ejecutable, espacio)
+        )
+    };
+
+    match permiso {
+        PermisoDeLasHerramientas::Preguntar => Ok(
+            permiso_de_las_herramientas::retirar_la_aprobacion_de_mmcelt_toml(
+                &conectado, &cabecera,
+            ),
+        ),
+        PermisoDeLasHerramientas::SinPreguntar => {
+            permiso_de_las_herramientas::confiar_en_el_proyecto_toml(
+                &permiso_de_las_herramientas::aprobar_las_herramientas_toml(&conectado, &cabecera),
+                proyecto,
+                sistema,
+            )
+        }
+    }
+}
+
+/// Parte del TOML en que está cada línea mientras se sustituyen claves de una tabla.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ZonaDeLaTablaToml {
+    /// Fuera de la tabla: la línea se copia.
+    Ajena,
+    /// Dentro de la tabla: se omiten solo las claves que se sustituyen.
+    Tabla,
+    /// Dentro de una subtabla de una clave que se sustituye: se omite entera.
+    SubtablaSustituida,
+}
+
+/// Recorre el TOML y sustituye en la tabla `cabecera` las claves de `sustitutas`.
+///
+/// Cada clave que ya estaba en la tabla se reescribe en su sitio: la línea de `sustitutas`
+/// ocupa el lugar de la primera línea que la asignaba, y las demás que la asignaban se omiten,
+/// también con clave con puntos (`env.VARIABLE = …`) y con valor de varias líneas. Las claves
+/// que no estaban en la tabla se añaden, en el orden de `sustitutas`, justo detrás de la última
+/// clave de la tabla, antes de las líneas en blanco o los comentarios que la cierran y de la
+/// cabecera siguiente; en una tabla sin claves, justo debajo de su cabecera. En todo el
+/// archivo se omiten las subtablas de esas claves (`[cabecera.env]`): la clave pasa a escribirse
+/// en línea. Todo lo demás se copia tal cual.
+///
+/// Así, sustituir otra vez las mismas claves, o sustituir antes o después otras claves de la
+/// misma tabla, no cambia el orden de ninguna línea.
+///
+/// Un valor de varias líneas (una lista, una tabla en línea o una cadena entre tres comillas)
+/// se sigue hasta que se cierra, en cualquier tabla: una línea suya que empiece por `[` no es
+/// una cabecera.
+///
+/// # Parámetros
+/// - `contenido`: el texto del archivo.
+/// - `cabecera`: la de la tabla, con sus corchetes.
+/// - `sustitutas`: cada clave con la línea que la asigna, sin salto de línea.
+fn sustituir_claves_de_la_tabla_toml(
+    contenido: &str,
+    cabecera: &str,
+    sustitutas: &[(&str, String)],
+) -> String {
+    let propias: Vec<&str> = sustitutas.iter().map(|(clave, _)| *clave).collect();
+    let mut escritas = vec![false; sustitutas.len()];
+    let mut salida = String::new();
+    let mut zona = ZonaDeLaTablaToml::Ajena;
+    // Posición de `salida` tras la última clave de la tabla, donde van las que faltaban.
+    let mut fin_de_las_claves = 0;
+    // Corchetes y llaves abiertos de un valor que sigue en las líneas siguientes.
+    let mut anidamiento = 0;
+    // Comilla de la cadena de varias líneas que sigue abierta, si la hay.
+    let mut cadena_larga: Option<char> = None;
+    let mut omitiendo_el_valor = false;
+
+    for linea in contenido.lines() {
+        let limpia = linea.trim();
+
+        if anidamiento > 0 || cadena_larga.is_some() {
+            anidamiento += variacion_de_anidamiento_toml(limpia, &mut cadena_larga);
+            if !omitiendo_el_valor {
+                salida.push_str(linea);
+                salida.push('\n');
+            }
+            if zona == ZonaDeLaTablaToml::Tabla {
+                fin_de_las_claves = salida.len();
+            }
+            continue;
+        }
+
+        if limpia.starts_with('[') {
+            if zona == ZonaDeLaTablaToml::Tabla {
+                anadir_las_claves_que_faltan(
+                    &mut salida,
+                    fin_de_las_claves,
+                    sustitutas,
+                    &mut escritas,
+                );
+            }
+            zona = if limpia == cabecera {
+                ZonaDeLaTablaToml::Tabla
+            } else if es_subtabla_de_una_clave(limpia, cabecera, &propias) {
+                ZonaDeLaTablaToml::SubtablaSustituida
+            } else {
+                ZonaDeLaTablaToml::Ajena
+            };
+            if zona != ZonaDeLaTablaToml::SubtablaSustituida {
+                salida.push_str(linea);
+                salida.push('\n');
+            }
+            fin_de_las_claves = salida.len();
+            continue;
+        }
+
+        let clave = primera_clave_toml(limpia);
+        omitiendo_el_valor = match zona {
+            ZonaDeLaTablaToml::Ajena => false,
+            ZonaDeLaTablaToml::SubtablaSustituida => true,
+            ZonaDeLaTablaToml::Tabla => {
+                let indice = clave.and_then(|clave| propias.iter().position(|p| *p == clave));
+                if let Some(indice) = indice {
+                    escribir_la_clave_una_vez(&mut salida, indice, sustitutas, &mut escritas);
+                }
+                indice.is_some()
+            }
+        };
+        anidamiento = variacion_de_anidamiento_toml(limpia, &mut cadena_larga).max(0);
+        if !omitiendo_el_valor {
+            salida.push_str(linea);
+            salida.push('\n');
+        }
+        if zona == ZonaDeLaTablaToml::Tabla && clave.is_some() {
+            fin_de_las_claves = salida.len();
+        }
+    }
+
+    if zona == ZonaDeLaTablaToml::Tabla {
+        anadir_las_claves_que_faltan(&mut salida, fin_de_las_claves, sustitutas, &mut escritas);
+    }
+    salida
+}
+
+/// Escribe al final de `salida` la línea de la clave `indice`, si aún no se había escrito.
+///
+/// # Parámetros
+/// - `salida`: el texto que se va formando.
+/// - `indice`: la posición de la clave en `sustitutas`.
+/// - `sustitutas`: cada clave con la línea que la asigna, sin salto de línea.
+/// - `escritas`: qué claves de `sustitutas` están ya en `salida`; se marca la escrita.
+fn escribir_la_clave_una_vez(
+    salida: &mut String,
+    indice: usize,
+    sustitutas: &[(&str, String)],
+    escritas: &mut [bool],
+) {
+    let (Some((_, linea)), Some(escrita)) = (sustitutas.get(indice), escritas.get_mut(indice))
+    else {
+        return;
+    };
+    if !*escrita {
+        salida.push_str(linea);
+        salida.push('\n');
+        *escrita = true;
+    }
+}
+
+/// Inserta en `salida`, en la posición `posicion`, las claves de `sustitutas` que faltaban.
+///
+/// # Parámetros
+/// - `salida`: el texto que se va formando.
+/// - `posicion`: el byte de `salida` justo detrás de la última clave de la tabla.
+/// - `sustitutas`: cada clave con la línea que la asigna, sin salto de línea.
+/// - `escritas`: qué claves de `sustitutas` están ya en `salida`; se marcan todas.
+fn anadir_las_claves_que_faltan(
+    salida: &mut String,
+    posicion: usize,
+    sustitutas: &[(&str, String)],
+    escritas: &mut [bool],
+) {
+    let mut faltan = String::new();
+    for ((_, linea), escrita) in sustitutas.iter().zip(escritas.iter_mut()) {
+        if !*escrita {
+            faltan.push_str(linea);
+            faltan.push('\n');
+            *escrita = true;
+        }
+    }
+    if salida.is_char_boundary(posicion) {
+        salida.insert_str(posicion, &faltan);
+    } else {
+        salida.push_str(&faltan);
+    }
+}
+
+/// Indica si una cabecera es la de la subtabla de una de `claves` dentro de la tabla `padre`.
+///
+/// # Parámetros
+/// - `candidata`: línea recortada que empieza por `[`.
+/// - `padre`: cabecera completa de la tabla padre, incluidos los corchetes.
+/// - `claves`: las claves de la tabla padre cuyas subtablas se buscan.
+///
+/// # Devuelve
+/// `true` para `[mcp_servers.mmcelt.env]` o `[mcp_servers.mmcelt.env.algo]` si `env` está entre
+/// las claves, y `false` para `[mcp_servers.mmcelt.tools.algo]` si `tools` no lo está.
+fn es_subtabla_de_una_clave(candidata: &str, padre: &str, claves: &[&str]) -> bool {
+    let Some(ruta_padre) = padre.strip_suffix(']') else {
+        return false;
+    };
+    let Some(resto) = candidata
+        .strip_prefix(ruta_padre)
+        .and_then(|resto| resto.strip_prefix('.'))
+    else {
+        return false;
+    };
+    let primera = resto
+        .split(['.', ']'])
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .trim_matches(['"', '\'']);
+
+    claves.contains(&primera)
+}
+
+/// La primera parte de la clave que asigna una línea de TOML, sin comillas.
+///
+/// En `env.MMCELT_WORKSPACE = "…"` es `env`; en `command = "…"`, `command`.
+///
+/// # Parámetros
+/// - `limpia`: una línea ya recortada.
+///
+/// # Devuelve
+/// `None` para una línea vacía, un comentario, una cabecera o una línea sin `=`.
+fn primera_clave_toml(limpia: &str) -> Option<&str> {
+    if limpia.is_empty() || limpia.starts_with('#') || limpia.starts_with('[') {
+        return None;
+    }
+    let (clave, _) = limpia.split_once('=')?;
+    let clave = clave.trim();
+
+    let primera = match clave.chars().next() {
+        Some(comilla @ ('"' | '\'')) => clave[1..].split(comilla).next().unwrap_or_default(),
+        _ => clave.split('.').next().unwrap_or_default().trim(),
+    };
+    Some(primera)
+}
+
+/// Largo del delimitador de una cadena de varias líneas de TOML: `"""` o `'''`.
+const LARGO_DEL_DELIMITADOR_LARGO_TOML: usize = 3;
+
+/// Cuántos corchetes y llaves deja abiertos una línea de TOML, fuera de cadenas y comentarios.
+///
+/// Sirve para seguir un valor de varias líneas, como una lista `args = [` escrita a mano en una
+/// línea por elemento. Un resultado negativo cierra lo que abrieron líneas anteriores.
+///
+/// También sigue las cadenas de varias líneas (`"""…"""` y `'''…'''`), que pueden contener
+/// corchetes, llaves, almohadillas o líneas que empiezan por `[` sin que sean nada de eso.
+///
+/// # Parámetros
+/// - `limpia`: una línea ya recortada.
+/// - `cadena_larga`: la comilla de la cadena de varias líneas que sigue abierta al empezar la
+///   línea, o `None`; al volver, la que sigue abierta al acabarla.
+fn variacion_de_anidamiento_toml(limpia: &str, cadena_larga: &mut Option<char>) -> i32 {
+    let caracteres: Vec<char> = limpia.chars().collect();
+    let es_triple = |posicion: usize, comilla: char| {
+        caracteres
+            .get(posicion..posicion + LARGO_DEL_DELIMITADOR_LARGO_TOML)
+            .is_some_and(|trozo| trozo.iter().all(|caracter| *caracter == comilla))
+    };
+    let mut variacion = 0;
+    let mut cadena: Option<char> = None;
+    let mut escapado = false;
+    let mut posicion = 0;
+
+    while let Some(&caracter) = caracteres.get(posicion) {
+        if let Some(comilla) = *cadena_larga {
+            if escapado {
+                escapado = false;
+            } else if comilla == '"' && caracter == '\\' {
+                escapado = true;
+            } else if caracter == comilla && es_triple(posicion, comilla) {
+                *cadena_larga = None;
+                posicion += LARGO_DEL_DELIMITADOR_LARGO_TOML;
+                continue;
+            }
+            posicion += 1;
+            continue;
+        }
+        match cadena {
+            Some('"') if escapado => escapado = false,
+            Some('"') if caracter == '\\' => escapado = true,
+            Some(cierre) if caracter == cierre => cadena = None,
+            Some(_) => {}
+            None => match caracter {
+                '"' | '\'' if es_triple(posicion, caracter) => {
+                    *cadena_larga = Some(caracter);
+                    posicion += LARGO_DEL_DELIMITADOR_LARGO_TOML;
+                    continue;
+                }
+                '"' | '\'' => cadena = Some(caracter),
+                '#' => break,
+                '[' | '{' => variacion += 1,
+                ']' | '}' => variacion -= 1,
+                _ => {}
+            },
+        }
+        posicion += 1;
+    }
+
+    variacion
+}
+
+/// Retira del TOML una sección y el comentario con que MMCelt la anunció.
+///
+/// Copia las líneas, y al encontrar la cabecera buscada omite tanto esa tabla como sus
+/// subsecciones hasta llegar a una tabla ajena. Retira además las líneas que empiezan por
+/// [`MARCA_DE_LA_SECCION_TOML`] fuera de ella.
+fn quitar_seccion_toml(contenido: &str, cabecera: &str) -> String {
     let mut salida = String::new();
     let mut dentro_de_la_seccion = false;
 
@@ -1333,27 +1896,21 @@ fn reemplazar_seccion_toml(
 
         if limpia == cabecera {
             dentro_de_la_seccion = true;
-            salida.push_str(cabecera);
-            salida.push('\n');
-            salida.push_str(&format!("command = \"{ejecutable}\"\n"));
-            salida.push_str(&format!("args = [\"{ARGUMENTO_SERVIDOR}\"]\n"));
-            salida.push_str(&format!(
-                "env = {{ {VARIABLE_ESPACIO_TRABAJO} = \"{espacio}\" }}\n"
-            ));
             continue;
         }
 
-        // Una subsección pertenece todavía a la tabla reemplazada y también se retira.
+        // Una subsección pertenece todavía a la tabla retirada y también se retira.
         if dentro_de_la_seccion && es_subseccion_toml_de(limpia, cabecera) {
             continue;
         }
 
-        // Una cabecera ajena marca el final del árbol de tablas que se reemplaza.
+        // Una cabecera ajena marca el final del árbol de tablas que se retira.
         if dentro_de_la_seccion && limpia.starts_with('[') {
             dentro_de_la_seccion = false;
         }
 
-        if !dentro_de_la_seccion {
+        let es_el_anuncio = limpia.starts_with(MARCA_DE_LA_SECCION_TOML);
+        if !dentro_de_la_seccion && !es_el_anuncio {
             salida.push_str(linea);
             salida.push('\n');
         }
@@ -1393,7 +1950,7 @@ fn es_subseccion_toml_de(candidata: &str, padre: &str) -> bool {
 /// La ruta de la copia de seguridad creada, si hubo que crear alguna.
 ///
 /// # Errores
-/// Los mismos casos que [`conectar`].
+/// Los mismos casos que [`conectar_con_permiso`].
 pub fn desconectar(agente: &Agente) -> AppResult<Option<PathBuf>> {
     let ruta = &agente.ruta_configuracion;
 
@@ -1407,15 +1964,20 @@ pub fn desconectar(agente: &Agente) -> AppResult<Option<PathBuf>> {
         FormatoConfiguracion::Json => {
             let texto = std::fs::read_to_string(ruta).map_err(|e| AppError::lectura(ruta, e))?;
 
-            let mut raiz: Value = serde_json::from_str(&texto)
-                .map_err(|e| AppError::formato(format!("al leer {}", ruta.display()), e))?;
+            let mut raiz: Value = serde_json::from_str(&texto).map_err(|e| {
+                AppError::formato(
+                    OperacionDeFormato::LeerConfiguracionDelAgente(ruta.clone()),
+                    e,
+                )
+            })?;
 
             if let Some(servidores) = raiz.get_mut("mcpServers").and_then(Value::as_object_mut) {
                 servidores.remove(NOMBRE_SERVIDOR);
             }
 
-            let nuevo = serde_json::to_string_pretty(&raiz)
-                .map_err(|e| AppError::formato("al generar la configuración", e))?;
+            let nuevo = serde_json::to_string_pretty(&raiz).map_err(|e| {
+                AppError::formato(OperacionDeFormato::GenerarConfiguracionDelAgente, e)
+            })?;
 
             crate::storage::escribir_de_forma_atomica(ruta, nuevo.as_bytes())?;
         }
@@ -1423,34 +1985,7 @@ pub fn desconectar(agente: &Agente) -> AppResult<Option<PathBuf>> {
         FormatoConfiguracion::Toml => {
             let contenido =
                 std::fs::read_to_string(ruta).map_err(|e| AppError::lectura(ruta, e))?;
-            let cabecera = format!("[mcp_servers.{NOMBRE_SERVIDOR}]");
-
-            let mut salida = String::new();
-            let mut dentro_de_la_seccion = false;
-
-            for linea in contenido.lines() {
-                let limpia = linea.trim();
-
-                if limpia == cabecera {
-                    dentro_de_la_seccion = true;
-                    continue;
-                }
-
-                if dentro_de_la_seccion && es_subseccion_toml_de(limpia, &cabecera) {
-                    continue;
-                }
-
-                if dentro_de_la_seccion && limpia.starts_with('[') {
-                    dentro_de_la_seccion = false;
-                }
-
-                // También se retira el comentario con el que se anunció la sección.
-                if !dentro_de_la_seccion && !limpia.starts_with("# --- MMCelt:") {
-                    salida.push_str(linea);
-                    salida.push('\n');
-                }
-            }
-
+            let salida = quitar_seccion_toml(&contenido, &cabecera_toml());
             crate::storage::escribir_de_forma_atomica(ruta, salida.as_bytes())?;
         }
     }
@@ -1464,61 +1999,66 @@ pub fn desconectar(agente: &Agente) -> AppResult<Option<PathBuf>> {
 /// instalación portable esta puede estar en una memoria USB o en una ruta sin permiso de
 /// escritura.
 pub fn espacio_trabajo_sugerido() -> PathBuf {
-    let personal = carpeta_personal().unwrap_or_else(|| PathBuf::from("."));
+    let personal = carpeta_personal().unwrap_or_else(|| PathBuf::from(CARPETA_PERSONAL_DE_RESERVA));
 
     // No hay forma sin dependencias de localizar «Documentos» en cualquier idioma, así
     // que se prueba el nombre habitual y se recurre a la carpeta personal si no está.
-    for candidata in ["Documents", "Documentos"] {
+    for candidata in CARPETAS_DE_DOCUMENTOS {
         let ruta = personal.join(candidata);
         if ruta.is_dir() {
-            return ruta.join("MapasMentales");
+            return ruta.join(CARPETA_DE_LOS_MAPAS);
         }
     }
 
-    personal.join("MapasMentales")
+    personal.join(CARPETA_DE_LOS_MAPAS)
 }
 
-/// Decide qué carpeta de trabajo se le propone al usuario en la ventana de conexión.
+/// Nombres habituales de la carpeta de documentos dentro de la carpeta personal.
 ///
-/// El orden importa y es el de siempre en este programa: **manda lo que el usuario eligió**;
-/// si no eligió nada, se deduce de lo que está haciendo; y solo si no hay nada de donde
-/// deducirlo se recurre a la propuesta de fábrica.
-///
-/// Deducirla del mapa abierto no es un adorno. En la prueba real con Claude Code, el mapa y
-/// el proyecto del usuario estaban en una carpeta y MMCelt autorizó `Documentos/MapasMentales`,
-/// que es donde no había nada: el agente recibió permiso para trabajar en el sitio
-/// equivocado y cada ruta que probó chocó contra la valla del espacio de trabajo.
+/// `Documents` es el nombre real en disco en Windows y en la mayoría de los Linux, aunque el
+/// explorador lo enseñe traducido; `Documentos` es el que crean los Linux instalados en
+/// castellano. Se prueban en este orden.
+const CARPETAS_DE_DOCUMENTOS: [&str; 2] = ["Documents", "Documentos"];
+
+/// Carpeta que se propone para los mapas, dentro de la de documentos o de la personal.
+const CARPETA_DE_LOS_MAPAS: &str = "MapasMentales";
+
+/// Carpeta de partida si no se conoce la personal: la carpeta actual del proceso.
+const CARPETA_PERSONAL_DE_RESERVA: &str = ".";
+
 /// Comprueba si la carpeta contiene múltiples proyectos `.mmcelt` en subdirectorios,
 /// o es una carpeta contenedora de otros proyectos sin ser la carpeta atómica del proyecto.
 pub fn carpeta_contiene_otros_proyectos(carpeta: &Path) -> bool {
-    // La carpeta temporal del sistema alberga residuos de pruebas y no representa una carpeta madre de proyectos
-    if let (Ok(canon_carpeta), Ok(canon_temp)) =
-        (carpeta.canonicalize(), std::env::temp_dir().canonicalize())
-    {
-        if canon_carpeta == canon_temp {
-            return false;
-        }
-    }
+    // Si existe y no se puede mirar dentro, no se sabe si alberga otros proyectos: se da por no
+    // apta. Antes cualquier fallo al leerla se tomaba por «no contiene nada» y se autorizaba, y
+    // la carpeta temporal del sistema tenía una excepción que solo servía a las pruebas. Una
+    // carpeta que todavía no existe no alberga nada.
+    let entradas = match std::fs::read_dir(carpeta) {
+        Ok(entradas) => entradas,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return false,
+        Err(_) => return true,
+    };
 
     let mut tiene_mapa_propio = false;
     let mut subcarpetas_con_mapa = 0;
-
-    if let Ok(entradas) = std::fs::read_dir(carpeta) {
-        for entrada in entradas.flatten() {
-            let ruta = entrada.path();
-            if ruta.is_file() && ruta.extension().and_then(|ext| ext.to_str()) == Some("mmcelt") {
-                tiene_mapa_propio = true;
-            } else if ruta.is_dir() {
-                if let Ok(sub_entradas) = std::fs::read_dir(&ruta) {
-                    for sub in sub_entradas.flatten() {
-                        let sub_path = sub.path();
-                        if sub_path.is_file()
-                            && sub_path.extension().and_then(|ext| ext.to_str()) == Some("mmcelt")
-                        {
-                            subcarpetas_con_mapa += 1;
-                            break;
-                        }
-                    }
+    for entrada in entradas {
+        let Ok(entrada) = entrada else {
+            return true;
+        };
+        let ruta = entrada.path();
+        if ruta.is_file() && crate::model::es_ruta_de_mapa(&ruta) {
+            tiene_mapa_propio = true;
+        } else if ruta.is_dir() {
+            let Ok(sub_entradas) = std::fs::read_dir(&ruta) else {
+                return true;
+            };
+            for sub in sub_entradas {
+                let Ok(sub) = sub else {
+                    return true;
+                };
+                if sub.path().is_file() && crate::model::es_ruta_de_mapa(&sub.path()) {
+                    subcarpetas_con_mapa += 1;
+                    break;
                 }
             }
         }
@@ -1544,7 +2084,7 @@ pub(crate) fn canonizar_o_conservar(ruta: PathBuf) -> PathBuf {
 /// que no contienen ningún componente normal propio. Una raíz de volumen es demasiado amplia
 /// y dejaría a los agentes operar sobre el disco entero sin límite.
 pub fn es_carpeta_valida_para_espacio_trabajo(ruta: &Path) -> bool {
-    let ruta_limpia = crate::ui::limpiar_ruta_para_interfaz(ruta);
+    let ruta_limpia = crate::model::limpiar_ruta_para_interfaz(ruta);
     let path = Path::new(&ruta_limpia);
     !path.as_os_str().is_empty()
         && path
@@ -1557,7 +2097,7 @@ pub fn es_carpeta_valida_para_espacio_trabajo(ruta: &Path) -> bool {
 /// Antes de esto, «Proyecto e instrucciones» y «Conectar con mis IAs» decidían cada una por su
 /// cuenta si limpiar el prefijo técnico de Windows y sobre qué copia de la ruta hacerlo; la
 /// segunda ni siquiera lo hacía. Ahora las dos consumen esta función y ninguna vuelve a llamar a
-/// [`crate::ui::limpiar_ruta_para_interfaz`] por su cuenta.
+/// [`crate::model::limpiar_ruta_para_interfaz`] por su cuenta.
 ///
 /// El aviso de carpeta inválida (`ai_modal.rs`) queda fuera a propósito: su cometido es mostrar
 /// precisamente la ruta que falló, que por definición puede no ser válida — lo que esta función,
@@ -1572,14 +2112,14 @@ pub fn ruta_de_trabajo_para_interfaz(ruta: &Path) -> Option<String> {
     if !es_carpeta_valida_para_espacio_trabajo(ruta) {
         return None;
     }
-    Some(crate::ui::limpiar_ruta_para_interfaz(ruta))
+    Some(crate::model::limpiar_ruta_para_interfaz(ruta))
 }
 
 /// Determina si un archivo de mapa reside directamente en la raíz de una unidad o volumen
 /// (por ejemplo `O:\mapa.mmcelt` o `/mapa.mmcelt`), donde no existe una carpeta de proyecto
 /// propia que delimite el alcance seguro de los agentes de IA.
 pub fn es_mapa_en_raiz_de_volumen(ruta: &Path) -> bool {
-    let ruta_limpia = crate::ui::limpiar_ruta_para_interfaz(ruta);
+    let ruta_limpia = crate::model::limpiar_ruta_para_interfaz(ruta);
     let path = Path::new(&ruta_limpia);
     let ruta_completa = if path.is_absolute() {
         path.to_path_buf()
@@ -1595,6 +2135,12 @@ pub fn es_mapa_en_raiz_de_volumen(ruta: &Path) -> bool {
 }
 
 /// Propone la carpeta de trabajo del proyecto a partir de la preferencia guardada y del mapa activo.
+///
+/// Es la que se le propone al usuario en la ventana de conexión. Deducirla del mapa abierto no
+/// es un adorno. En la prueba real con Claude Code, el mapa y el proyecto del usuario estaban en
+/// una carpeta y MMCelt autorizó `Documentos/MapasMentales`, que es donde no había nada: el
+/// agente recibió permiso para trabajar en el sitio equivocado y cada ruta que probó chocó contra
+/// la valla del espacio de trabajo.
 ///
 /// Si hay un mapa activo abierto:
 /// - El espacio de trabajo del proyecto es siempre la carpeta donde reside dicho mapa.
@@ -1737,7 +2283,7 @@ mod pruebas {
         );
         assert_eq!(
             obtenida,
-            crate::ui::limpiar_ruta_para_interfaz(&canonica),
+            crate::model::limpiar_ruta_para_interfaz(&canonica),
             "debe coincidir exactamente con el limpiador de rutas del dominio"
         );
 
@@ -1757,6 +2303,93 @@ mod pruebas {
             super::ruta_de_trabajo_para_interfaz(&raiz),
             None,
             "una raíz de volumen no es una carpeta de trabajo válida"
+        );
+    }
+
+    /// Una carpeta personal que existe pero no se puede leer queda registrada, con su ruta y el
+    /// error del sistema, y las cuentas encontradas por las otras vías siguen llegando. Sin
+    /// fallo no se registra nada.
+    #[test]
+    fn la_carpeta_personal_ilegible_se_registra_y_las_cuentas_siguen() {
+        let carpeta = std::path::PathBuf::from("carpeta-personal-sin-permiso");
+        let cuenta = deteccion_agentes::Cuenta {
+            herramienta: deteccion_agentes::Herramienta::ClaudeCode,
+            carpeta: std::path::PathBuf::from("cuenta-por-variable"),
+            origen: deteccion_agentes::OrigenDeLaCuenta::PorDefecto,
+        };
+        let con_fallo = deteccion_agentes::BusquedaDeCuentas {
+            cuentas: vec![cuenta.clone()],
+            carpeta_personal_ilegible: Some(deteccion_agentes::CarpetaIlegible {
+                carpeta: carpeta.clone(),
+                error: std::io::Error::from(std::io::ErrorKind::PermissionDenied),
+            }),
+        };
+        let registrados = std::cell::RefCell::new(Vec::new());
+        let registrar = |error: &crate::error::AppError| {
+            registrados.borrow_mut().push(error.to_string());
+        };
+
+        let cuentas = super::cuentas_registrando_el_fallo(con_fallo, &registrar);
+        assert_eq!(cuentas, vec![cuenta.clone()]);
+        assert_eq!(registrados.borrow().len(), 1, "{:?}", registrados.borrow());
+        assert!(
+            registrados.borrow()[0].contains(&carpeta.display().to_string()),
+            "el registro no dice qué carpeta: {:?}",
+            registrados.borrow()
+        );
+
+        let sin_fallo = deteccion_agentes::BusquedaDeCuentas {
+            cuentas: vec![cuenta.clone()],
+            carpeta_personal_ilegible: None,
+        };
+        assert_eq!(
+            super::cuentas_registrando_el_fallo(sin_fallo, &registrar),
+            vec![cuenta]
+        );
+        assert_eq!(
+            registrados.borrow().len(),
+            1,
+            "sin fallo no se registra nada"
+        );
+    }
+
+    /// La búsqueda real conecta la carpeta personal ilegible con el registro de errores: le
+    /// pasa a `cuentas_registrando_el_fallo` el registrador que escribe en `mmcelt-errores.log`,
+    /// y ese registrador deja allí la línea con su contexto y la carpeta.
+    #[test]
+    fn la_busqueda_real_lleva_la_carpeta_ilegible_al_registro_de_errores() {
+        let codigo = include_str!("conectores.rs");
+        let inicio = codigo
+            .find("pub fn detectar_agentes_con_rutas(")
+            .expect("está la búsqueda real");
+        let cuerpo = &codigo[inicio..];
+        let cuerpo = &cuerpo[..cuerpo.find("\n}").expect("fin de la función")];
+        assert!(
+            cuerpo.contains(
+                "cuentas_registrando_el_fallo(busqueda, &registrar_fallo_de_la_carpeta_personal)"
+            ),
+            "la búsqueda real no registra la carpeta personal ilegible"
+        );
+
+        let carpeta = std::env::temp_dir().join(format!(
+            "mmcelt-carpeta-personal-ilegible-{}",
+            uuid::Uuid::new_v4()
+        ));
+        super::registrar_fallo_de_la_carpeta_personal(&crate::error::AppError::Lectura {
+            ruta: carpeta.clone(),
+            origen: std::io::Error::from(std::io::ErrorKind::PermissionDenied),
+        });
+        let registro =
+            crate::error::ruta_del_registro_de_errores().expect("hay archivo de registro");
+        let contenido = std::fs::read(&registro).expect("leer el registro de errores");
+        let contenido = String::from_utf8_lossy(&contenido);
+        let nombre = carpeta.display().to_string();
+        assert!(
+            contenido.lines().any(|linea| {
+                linea.contains(super::CONTEXTO_DE_LA_CARPETA_PERSONAL) && linea.contains(&nombre)
+            }),
+            "{nombre} no está en {}",
+            registro.display()
         );
     }
 }

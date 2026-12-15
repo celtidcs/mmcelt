@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# preparar-entorno.sh — Configuración del entorno de desarrollo de MMCelt (Linux y macOS)
+# preparar-entorno.sh — Configuración del entorno de desarrollo de MMCelt (Linux)
 #
 # Proyecto:   MMCelt — Mapas mentales para dirigir modelos de IA
 # Requisitos: bash 4.0 o superior
@@ -18,9 +18,9 @@
 #   ./preparar-entorno.sh                  Instalación completa
 #   ./preparar-entorno.sh --solo-verificar Solo comprueba, no instala ni compila
 #
-# NOTA SOBRE EL SOPORTE: la plataforma principal del proyecto es Windows. Linux y macOS
-# deberían funcionar —nada en el código los excluye— pero no están verificados. Si
-# encuentras algún problema en ellos, merece la pena documentarlo.
+# NOTA SOBRE EL SOPORTE: MMCelt se ofrece solo para Windows y Linux. Este guion es el de
+# Linux; en Windows conviene preparar-entorno.ps1. Si se ejecuta en macOS, avisa de que ese
+# sistema no está admitido y termina con error.
 
 set -o pipefail
 
@@ -127,7 +127,6 @@ detectar_gestor_paquetes() {
     if existe_comando apt-get;  then echo "apt"
     elif existe_comando dnf;    then echo "dnf"
     elif existe_comando pacman; then echo "pacman"
-    elif existe_comando brew;   then echo "brew"
     else echo "desconocido"
     fi
 }
@@ -149,8 +148,8 @@ case "$sistema" in
         escribir_detalle "Recuerda: la plataforma verificada del proyecto es Windows."
         ;;
     Darwin)
-        escribir_correcto "macOS ($(uname -r)), gestor de paquetes: $gestor"
-        escribir_detalle "Recuerda: la plataforma verificada del proyecto es Windows."
+        escribir_fallo "macOS no está admitido: MMCelt solo se ofrece para Windows y Linux."
+        exit 1
         ;;
     MINGW*|MSYS*|CYGWIN*)
         # Git Bash, MSYS2 o Cygwin sobre Windows. El script funciona, pero en Windows

@@ -13,7 +13,7 @@ Claude Code ist der offizielle Terminal-Client von Anthropic, der für das Progr
 
 1. Wählen Sie im Menü von MMCelt `🤖 Künstliche Intelligenz` → `📤 Senden an...` und dort **Claude Code** aus.
 2. Es öffnet sich ein Fenster, in dem Sie die Anweisungen und den Kontext überprüfen können, die an den Assistenten gesendet werden.
-3. Klicken Sie auf die Schaltfläche **In Konsole starten**. Sie müssen kein Terminal manuell öffnen: MMCelt öffnet automatisch eine neue Konsole im Projektordner, erstellt die Arbeitsakte und startet die Überwachung im Hintergrund.
+3. Klicken Sie auf die Schaltfläche **In Konsole starten**. Sie müssen kein Terminal manuell öffnen: MMCelt öffnet automatisch eine neue Konsole im Projektordner, legt den Ordner des Versands an und startet die Überwachung im Hintergrund.
 4. Setzen Sie die Unterhaltung mit der KI in diesem Terminalfenster fort. Wenn der Assistent Ideen auf der Map vorschlägt oder ausbaut, nutzt er das Werkzeug `mmcelt_sync_ai_progress`, und Sie sehen die neuen Knoten direkt auf Ihrem Bildschirm erscheinen.
 
 MMCelt nutzt die in Claude Code bereits eingerichtete Sitzung; es verlangt keine zusätzlichen API-Schlüssel und verwaltet nicht Ihre Anthropic-Abrechnung.

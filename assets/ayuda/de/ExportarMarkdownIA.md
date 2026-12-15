@@ -9,11 +9,12 @@ Der generierte Text ist keine ungeordnete Aufzählung, sondern folgt einer durch
 2. **Projektvision:** Beinhaltet die im Reiter „Projekt“ verfasste Beschreibung, damit die KI das übergeordnete Ziel stets im Blick behält.
 3. **Statusübersicht:** Wichtige Kennzahlen der Map (Anzahl offener, abgeschlossener oder in Recherche befindlicher Aufgaben).
 4. **Hierarchische Struktur:** Jeder Knoten, jede Teilaufgabe und jede Notiz nach Überschriftenebenen geordnet.
-5. **Menschliche Vorgaben:** Zeigt unmissverständlich, welche Bereiche Sie freigegeben haben und welche noch korrigiert werden müssen.
+5. **Menschliche Vorgaben:** Zeigt unmissverständlich, welche Bereiche Sie freigegeben haben, welche noch korrigiert werden müssen und welche Wege Sie verworfen haben. In eigenen Listen stehen die Wege, die die KI selbst verworfen hat, und die Korrekturen, die die KI bereits erledigt hat; sie warten auf Ihre Prüfung und werden nicht als Ihre Anweisungen dargestellt.
 6. **Querverbindungen und Abhängigkeiten:** Beschreibt Beziehungen zwischen Zweigen, damit die KI erkennt, was worauf aufbaut.
 7. **Fragen und Blockaden:** Hebt als unklar markierte Stellen hervor, damit das Modell diese vorrangig klärt.
 8. **Eingebettetes Mermaid-Diagramm:** Ein textbasiertes Flussdiagramm, das viele Web-KIs direkt visuell im Chatfenster darstellen können.
 9. **Sofort nutzbare Aktions-Prompts:** Vorlagen für häufige Fragestellungen zum Kopieren in Web-Chats (technisches Audit, Phasenplanung etc.).
+10. **Wie die Arbeit zurückkommt:** Die Anweisungen, mit denen ein verbundener Agent seinen Fortschritt über den MCP-Server von MMCelt in dieselbe Mindmap zurückschreibt, mit den Werkzeugen, den Regeln der Aufsicht und den Werten, die jedes Feld annimmt.
 
 ### ⚡ Schnelle Vorschau und Export:
 

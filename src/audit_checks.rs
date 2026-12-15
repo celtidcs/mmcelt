@@ -48,6 +48,52 @@ mod pruebas_cierre_con_cambios;
 #[path = "pruebas_resalte_ia.rs"]
 mod pruebas_resalte_ia;
 
+#[path = "pruebas_trabajos_de_los_agentes.rs"]
+mod pruebas_trabajos_de_los_agentes;
+
+#[path = "pruebas_segundo_envio.rs"]
+mod pruebas_segundo_envio;
+
+#[path = "pruebas_atribucion_y_sesiones.rs"]
+mod pruebas_atribucion_y_sesiones;
+
+#[path = "pruebas_revision_de_la_documentacion.rs"]
+mod pruebas_revision_de_la_documentacion;
+
+#[path = "pruebas_auditoria_de_la_version.rs"]
+mod pruebas_auditoria_de_la_version;
+
+#[path = "pruebas_carpeta_de_trabajo.rs"]
+mod pruebas_carpeta_de_trabajo;
+
+#[path = "pruebas_vision_y_envio.rs"]
+mod pruebas_vision_y_envio;
+
+#[path = "pruebas_carpeta_por_defecto.rs"]
+mod pruebas_carpeta_por_defecto;
+
+#[path = "pruebas_sincronizacion_ampliada.rs"]
+mod pruebas_sincronizacion_ampliada;
+
+#[path = "pruebas_conexion_de_agentes.rs"]
+mod pruebas_conexion_de_agentes;
+
+#[path = "pruebas_duplicados_de_la_interfaz.rs"]
+mod pruebas_duplicados_de_la_interfaz;
+#[path = "pruebas_duplicados_de_los_agentes.rs"]
+mod pruebas_duplicados_de_los_agentes;
+#[path = "pruebas_huecos_del_recibo.rs"]
+mod pruebas_huecos_del_recibo;
+#[path = "pruebas_huecos_heredados.rs"]
+mod pruebas_huecos_heredados;
+#[path = "pruebas_normas_del_codigo.rs"]
+mod pruebas_normas_del_codigo;
+#[path = "pruebas_prompt_maestro.rs"]
+mod pruebas_prompt_maestro;
+#[path = "pruebas_textos_de_la_interfaz.rs"]
+mod pruebas_textos_de_la_interfaz;
+#[path = "pruebas_textos_del_agente.rs"]
+mod pruebas_textos_del_agente;
 #[path = "pruebas_vigilancia.rs"]
 mod pruebas_vigilancia;
 
@@ -61,21 +107,48 @@ mod pruebas_guardado_del_envio;
 mod pruebas_aviso_de_version;
 #[path = "pruebas_bloqueo.rs"]
 mod pruebas_bloqueo;
+#[path = "pruebas_consola_del_agente.rs"]
+mod pruebas_consola_del_agente;
 #[path = "pruebas_cuentas.rs"]
 mod pruebas_cuentas;
 
+#[path = "pruebas_apertura_en_segundo_plano.rs"]
+mod pruebas_apertura_en_segundo_plano;
 #[path = "pruebas_arrastre.rs"]
 mod pruebas_arrastre;
 #[path = "pruebas_enlaces.rs"]
 mod pruebas_enlaces;
+#[path = "pruebas_entradas_externas.rs"]
+mod pruebas_entradas_externas;
+#[path = "pruebas_fallos_de_la_interfaz.rs"]
+mod pruebas_fallos_de_la_interfaz;
 #[path = "pruebas_geometria.rs"]
 mod pruebas_geometria;
+#[path = "pruebas_guardado_en_segundo_plano.rs"]
+mod pruebas_guardado_en_segundo_plano;
+#[path = "pruebas_idioma_del_documento.rs"]
+mod pruebas_idioma_del_documento;
+#[path = "pruebas_perdida_de_datos.rs"]
+mod pruebas_perdida_de_datos;
+#[path = "pruebas_plantillas_e_instrucciones.rs"]
+mod pruebas_plantillas_e_instrucciones;
+#[path = "pruebas_vision_paso_a_paso.rs"]
+mod pruebas_vision_paso_a_paso;
 
 #[path = "soporte_pruebas_conectores.rs"]
 mod soporte_pruebas_conectores;
 
 /// Tiempo máximo que se concede a una operación antes de considerarla colgada.
 const TIMEOUT_CUELGUE: Duration = Duration::from_secs(5);
+
+/// Espera de cuelgue de las pruebas que aguardan un trabajo en segundo plano que lee o escribe
+/// en disco real (envío al agente, carga del mapa vigilado).
+///
+/// Distingue «termina» de «no termina», no rápido de lento: lo rápido lo vigilan las pruebas de
+/// rendimiento con sus propios topes. Con la prueba sola, en la máquina de pruebas de Windows, el
+/// envío tarda de 66 ms a 1,1 s; con la batería entera en paralelo sobre el mismo disco llegó a
+/// pasar de 5 s, y una espera de 5 s daba un rojo que no era un fallo.
+pub(crate) const ESPERA_DE_UN_TRABAJO_CON_DISCO: Duration = Duration::from_secs(30);
 
 /// Construye un proyecto con un **ciclo padre-hijo** entre dos nodos.
 ///
@@ -615,7 +688,7 @@ fn el_inspector_pinta_sus_rotulos_en_el_idioma_elegido() {
             );
         }
 
-        // 2. Y los cuatro desplegables, cuyos nombres viven en el modelo y no en `textos.rs`.
+        // 2. Y los cuatro desplegables, cuyos nombres elige el modelo en el catálogo de textos.
         //    Si se quedaran sin migrar, el panel saldría con las etiquetas traducidas y los
         //    desplegables en castellano, que es peor que no traducirlo.
         for esperado in [
@@ -1312,7 +1385,8 @@ fn el_importador_de_la_ia_resiste_un_json_muy_anidado() {
     json.push('}');
 
     // Lo esencial: no debe abortar el proceso por desbordamiento de pila.
-    let resultado = crate::ai_bridge::importar_de_texto_de_ia(&json);
+    let resultado =
+        crate::ai_bridge::importar_de_texto_de_ia(&json, crate::textos::Idioma::Espanol);
 
     // Y debe informar del fallo, no fingir éxito.
     assert!(
@@ -1384,8 +1458,11 @@ fn una_rama_muy_larga_se_rechaza_al_cargar() {
 fn una_importacion_ininteligible_informa_del_error() {
     let texto_sin_estructura = "esto no es json ni un esquema, solo una frase suelta";
 
-    let error = crate::ai_bridge::importar_de_texto_de_ia(texto_sin_estructura)
-        .expect_err("REGRESIÓN (hallazgo F): un texto sin estructura se importó como correcto");
+    let error = crate::ai_bridge::importar_de_texto_de_ia(
+        texto_sin_estructura,
+        crate::textos::Idioma::Espanol,
+    )
+    .expect_err("REGRESIÓN (hallazgo F): un texto sin estructura se importó como correcto");
 
     assert!(
         matches!(error, AppError::ImportacionIa { .. }),
@@ -2113,9 +2190,11 @@ fn recuperacion_conserva_el_proyecto_y_su_procedencia() {
 
     // La descripción es lo que ve el usuario en el aviso: debe nombrar el archivo.
     assert!(
-        recuperada.descripcion().contains("mapa.mmcelt"),
+        recuperada
+            .descripcion(crate::textos::Idioma::Espanol)
+            .contains("mapa.mmcelt"),
         "la descripción debería mencionar el archivo de origen: {}",
-        recuperada.descripcion()
+        recuperada.descripcion(crate::textos::Idioma::Espanol)
     );
 
     descartar_recuperacion_en(datos.carpeta()).expect("descartar copia");
@@ -2268,6 +2347,8 @@ fn las_preferencias_sobreviven_al_reinicio() {
         },
         rutas_de_agentes: std::collections::BTreeMap::new(),
         cuentas_de_agentes: Vec::new(),
+        permitir_herramientas_sin_preguntar: false,
+        copias_de_seguridad_por_archivo: crate::preferencias::COPIAS_DE_SEGURIDAD_POR_DEFECTO,
     };
 
     preferencias
@@ -2558,7 +2639,8 @@ fn conectar_conserva_el_resto_de_la_configuracion() {
     )
     .expect("debería poder escribirse");
 
-    conectar(&agente, &std::env::temp_dir()).expect("debería poder conectarse");
+    let espacio = espacio_de_trabajo_de_prueba();
+    conectar(&agente, &espacio).expect("debería poder conectarse");
 
     let contenido = std::fs::read_to_string(&agente.ruta_configuracion).unwrap();
     let json: serde_json::Value = serde_json::from_str(&contenido).unwrap();
@@ -2589,8 +2671,9 @@ fn conectar_dos_veces_no_duplica() {
 
     let agente = agente_de_prueba("repetido.json", FormatoConfiguracion::Json);
 
-    conectar(&agente, &std::env::temp_dir()).expect("primera conexión");
-    conectar(&agente, &std::env::temp_dir()).expect("segunda conexión");
+    let espacio = espacio_de_trabajo_de_prueba();
+    conectar(&agente, &espacio).expect("primera conexión");
+    conectar(&agente, &espacio).expect("segunda conexión");
 
     let contenido = std::fs::read_to_string(&agente.ruta_configuracion).unwrap();
     let json: serde_json::Value = serde_json::from_str(&contenido).unwrap();
@@ -2620,7 +2703,8 @@ fn desconectar_retira_solo_mmcelt() {
     )
     .unwrap();
 
-    conectar(&agente, &std::env::temp_dir()).expect("debería conectarse");
+    let espacio = espacio_de_trabajo_de_prueba();
+    conectar(&agente, &espacio).expect("debería conectarse");
     desconectar(&agente).expect("debería desconectarse");
 
     let contenido = std::fs::read_to_string(&agente.ruta_configuracion).unwrap();
@@ -2653,7 +2737,8 @@ fn conectar_en_toml_conserva_los_ajustes_previos() {
     )
     .unwrap();
 
-    conectar(&agente, &std::env::temp_dir()).expect("debería conectarse");
+    let espacio = espacio_de_trabajo_de_prueba();
+    conectar(&agente, &espacio).expect("debería conectarse");
 
     let contenido = std::fs::read_to_string(&agente.ruta_configuracion).unwrap();
 
@@ -2672,7 +2757,7 @@ fn conectar_en_toml_conserva_los_ajustes_previos() {
     );
 
     // Segunda conexión: no debe duplicar la sección.
-    conectar(&agente, &std::env::temp_dir()).expect("segunda conexión");
+    conectar(&agente, &espacio).expect("segunda conexión");
     let contenido = std::fs::read_to_string(&agente.ruta_configuracion).unwrap();
     assert_eq!(
         contenido.matches("[mcp_servers.mmcelt]").count(),
@@ -2725,8 +2810,9 @@ fn reconectar_sobre_una_subseccion_env_conserva_un_toml_valido() {
     )
     .expect("escribir configuración canónica con subsección");
 
-    conectar(&agente, &std::env::temp_dir()).expect("primera reconexión");
-    conectar(&agente, &std::env::temp_dir()).expect("segunda reconexión");
+    let espacio = espacio_de_trabajo_de_prueba();
+    conectar(&agente, &espacio).expect("primera reconexión");
+    conectar(&agente, &espacio).expect("segunda reconexión");
 
     let contenido = std::fs::read_to_string(&agente.ruta_configuracion)
         .expect("leer la configuración reconectada");
@@ -2815,7 +2901,8 @@ fn un_json_corrupto_no_se_sobrescribe() {
     let original = "{ esto no es json válido";
     std::fs::write(&agente.ruta_configuracion, original).unwrap();
 
-    let resultado = conectar(&agente, &std::env::temp_dir());
+    let espacio = espacio_de_trabajo_de_prueba();
+    let resultado = conectar(&agente, &espacio);
 
     assert!(resultado.is_err(), "debería informar del problema");
 
@@ -3260,7 +3347,8 @@ fn lo_que_escribe_conectar_se_reconoce_como_conexion_en_json() {
     use crate::conectores::{conectar, esta_conectado, FormatoConfiguracion};
 
     let agente = agente_de_prueba("recien_conectado.json", FormatoConfiguracion::Json);
-    conectar(&agente, &std::env::temp_dir()).expect("la conexión debería poder escribirse");
+    let espacio = espacio_de_trabajo_de_prueba();
+    conectar(&agente, &espacio).expect("la conexión debería poder escribirse");
 
     let conectado = esta_conectado(&agente.ruta_configuracion, FormatoConfiguracion::Json);
     let _ = std::fs::remove_file(&agente.ruta_configuracion);
@@ -3277,7 +3365,8 @@ fn lo_que_escribe_conectar_se_reconoce_como_conexion_en_toml() {
     use crate::conectores::{conectar, esta_conectado, FormatoConfiguracion};
 
     let agente = agente_de_prueba("recien_conectado.toml", FormatoConfiguracion::Toml);
-    conectar(&agente, &std::env::temp_dir()).expect("la conexión debería poder escribirse");
+    let espacio = espacio_de_trabajo_de_prueba();
+    conectar(&agente, &espacio).expect("la conexión debería poder escribirse");
 
     let conectado = esta_conectado(&agente.ruta_configuracion, FormatoConfiguracion::Toml);
     let _ = std::fs::remove_file(&agente.ruta_configuracion);
@@ -3297,7 +3386,8 @@ fn despues_de_desconectar_no_queda_conexion_en_toml() {
     use crate::conectores::{conectar, desconectar, esta_conectado, FormatoConfiguracion};
 
     let agente = agente_de_prueba("ciclo_completo.toml", FormatoConfiguracion::Toml);
-    conectar(&agente, &std::env::temp_dir()).expect("la conexión debería poder escribirse");
+    let espacio = espacio_de_trabajo_de_prueba();
+    conectar(&agente, &espacio).expect("la conexión debería poder escribirse");
     desconectar(&agente).expect("la desconexión debería poder escribirse");
 
     let conectado = esta_conectado(&agente.ruta_configuracion, FormatoConfiguracion::Toml);
@@ -3312,7 +3402,10 @@ fn despues_de_desconectar_no_queda_conexion_en_toml() {
 /// La detección no falla nunca, aunque no haya ningún agente instalado.
 #[test]
 fn la_deteccion_de_agentes_no_falla() {
-    let agentes = crate::conectores::detectar_agentes();
+    let agentes = crate::conectores::detectar_agentes_con_rutas(
+        &crate::conectores::RutasDeAgentes::new(),
+        &[],
+    );
 
     // No se afirma cuántos hay: depende del equipo donde se ejecute la prueba. Lo que se
     // comprueba es que cada uno viene bien formado.
@@ -4149,7 +4242,7 @@ fn la_identificacion_de_la_compilacion_es_informativa() {
         "el resumen debe llevar la fecha de compilación"
     );
 
-    let completo = version::detalle_completo();
+    let completo = version::detalle_completo_en(crate::textos::Idioma::Espanol);
     assert!(completo.contains("MMCelt"), "debe identificar el programa");
     assert!(completo.contains(version::COMMIT), "debe incluir el commit");
     assert!(completo.contains(version::RAMA), "debe incluir la rama");
@@ -4504,7 +4597,7 @@ fn cada_idioma_de_la_ayuda_dice_algo_distinto_del_castellano() {
 ///
 /// La distinción importa: hasta ahora, en Windows el escape se frustraba porque
 /// `canonicalize` devuelve rutas con un prefijo que la ruta sin resolver no lleva, de modo
-/// que la comparación fallaba. En Linux y macOS no ocurre eso.
+/// que la comparación fallaba. En Linux no ocurre eso.
 ///
 /// **Y hasta la 0.4.7 no comprobaba esa distinción**, que era su único motivo de existir. Se
 /// podía borrar la valla de los `..` entera y esta prueba seguía en verde, junto con las otras
@@ -4625,8 +4718,10 @@ fn el_esquema_markdown_conserva_la_jerarquia() {
                    ## Frontend\n\
                    - Componentes\n";
 
-    let proyecto = crate::ai_bridge::importar_de_texto_de_ia(esquema)
-        .expect("el esquema debería interpretarse");
+    let proyecto =
+        crate::ai_bridge::importar_de_texto_de_ia(esquema, crate::textos::Idioma::Espanol)
+            .expect("el esquema debería interpretarse")
+            .proyecto;
 
     let busca = |titulo: &str| {
         proyecto
@@ -4669,8 +4764,10 @@ fn el_esquema_markdown_respeta_la_sangria_y_los_niveles_de_titulo() {
                    - Viñeta\n\
                    \x20 - Sub-viñeta\n";
 
-    let proyecto = crate::ai_bridge::importar_de_texto_de_ia(esquema)
-        .expect("el esquema debería interpretarse");
+    let proyecto =
+        crate::ai_bridge::importar_de_texto_de_ia(esquema, crate::textos::Idioma::Espanol)
+            .expect("el esquema debería interpretarse")
+            .proyecto;
 
     let busca = |titulo: &str| {
         proyecto
@@ -4708,7 +4805,7 @@ fn el_esquema_markdown_respeta_la_sangria_y_los_niveles_de_titulo() {
 /// cuelgan de carpetas distintas del mismo disco, lo único común es la raíz, y proponerla
 /// abre el diálogo de guardado en `C:\` o en `/`, que desconcierta a cualquiera.
 ///
-/// La comprobación contaba componentes, y ahí está el detalle: en Linux y macOS `/` es un
+/// La comprobación contaba componentes, y ahí está el detalle: en Linux `/` es un
 /// componente, pero en Windows `C:\` son **dos** —el prefijo del disco y la raíz—, así que
 /// pasaba el filtro. El comentario decía justo lo contrario de lo que hacía el código.
 #[test]
@@ -4735,7 +4832,7 @@ fn la_carpeta_sugerida_nunca_es_la_raiz_de_un_disco() {
         "no debe proponerse la raíz del disco como carpeta del proyecto; propuso {sugerida:?}"
     );
 
-    // Y lo mismo en la forma de Linux y macOS.
+    // Y lo mismo en la forma de Linux.
     let mut proyecto = Proyecto::nuevo_vacio("Mapa con rutas de dos sitios");
     let raiz = proyecto.root_id;
     for (titulo, ruta) in [
@@ -4794,7 +4891,11 @@ fn ningun_modo_automatico_solapa_las_tarjetas() {
                 .nodes
                 .values()
                 .map(|nodo| {
-                    let (ancho, alto) = estimar_tamano_del_nodo(&nodo.title, nodo.tags.len());
+                    let (ancho, alto) = estimar_tamano_del_nodo(
+                        &nodo.title,
+                        nodo.tags.len(),
+                        nodo.parent_id.is_none(),
+                    );
                     (
                         nodo.title.clone(),
                         nodo.pos[0] - ancho / 2.0,
@@ -5234,7 +5335,11 @@ fn perimetro_que_exigen_las_hojas(proyecto: &Proyecto) -> f32 {
         .values()
         .filter(|nodo| nodo.children.is_empty() || nodo.collapsed)
         .map(|nodo| {
-            let (ancho, _) = crate::layout::estimar_tamano_del_nodo(&nodo.title, nodo.tags.len());
+            let (ancho, _) = crate::layout::estimar_tamano_del_nodo(
+                &nodo.title,
+                nodo.tags.len(),
+                nodo.parent_id.is_none(),
+            );
             ancho + crate::layout::SEPARACION_VERTICAL
         })
         .sum()
@@ -5443,23 +5548,29 @@ fn todo_boton_de_reorganizar_avisa_cuando_no_puede_hacer_nada() {
 
             let linea = fuente[..posicion].lines().count();
             assert!(
-                bloque.contains("FreeDrag"),
-                "{nombre}, línea {linea}: este botón de reorganizar no comprueba «Posición \
-                 Libre Manual». En ese modo no hará nada y no lo dirá."
-            );
-
-            // Comprobar el modo no basta: lo que le faltaba al botón era **decirlo**. Con
-            // solo exigir que aparezca `FreeDrag`, la rama podía anunciar «Nodos
-            // reorganizados» —o no anunciar nada— y esta prueba seguía en verde con el
-            // botón otra vez mudo, que es el defecto que dice vigilar.
-            assert!(
-                bloque.contains("AvisoReorganizarNoAplica"),
-                "{nombre}, línea {linea}: este botón de reorganizar mira el modo pero no \
-                 avisa con `AvisoReorganizarNoAplica`. En «Posición Libre Manual» el usuario \
-                 pulsa, no pasa nada y nadie le dice por qué."
+                bloque.contains("reorganizar_los_nodos()"),
+                "{nombre}, línea {linea}: este botón de reorganizar no usa la acción común \
+                 `reorganizar_los_nodos`, la única que comprueba «Posición Libre Manual» y lo dice."
             );
         }
     }
+
+    // Los dos botones comparten la acción: es ella la que tiene que mirar el modo y avisar.
+    let aplicacion = sin_comentarios(include_str!("aplicacion.rs"));
+    let inicio = aplicacion
+        .find("fn reorganizar_los_nodos(")
+        .expect("la acción común de reorganizar existe");
+    let accion = &aplicacion[inicio..(inicio + LARGO_DEL_BLOQUE).min(aplicacion.len())];
+    assert!(
+        accion.contains("FreeDrag"),
+        "reorganizar_los_nodos no comprueba «Posición Libre Manual»: en ese modo no hará nada y \
+         no lo dirá."
+    );
+    // Comprobar el modo no basta: lo que le faltaba al botón era **decirlo**.
+    assert!(
+        accion.contains("AvisoReorganizarNoAplica"),
+        "reorganizar_los_nodos mira el modo pero no avisa con `AvisoReorganizarNoAplica`."
+    );
 
     assert_eq!(
         botones_encontrados, 2,
@@ -5486,19 +5597,19 @@ fn todo_boton_de_reorganizar_avisa_cuando_no_puede_hacer_nada() {
 fn recolocar_solo_hace_falta_cuando_cambia_el_tamano_de_la_tarjeta() {
     use crate::layout::{estimar_tamano_del_nodo, ALTURA_BASE_NODO};
 
-    let sin_etiquetas = estimar_tamano_del_nodo("Idea", 0);
+    let sin_etiquetas = estimar_tamano_del_nodo("Idea", 0, false);
     assert_eq!(
         sin_etiquetas.1, ALTURA_BASE_NODO,
         "la tarjeta mínima ya lleva la fila de iconos: escribir notas no la agranda"
     );
 
-    let con_etiqueta = estimar_tamano_del_nodo("Idea", 1);
+    let con_etiqueta = estimar_tamano_del_nodo("Idea", 1, false);
     assert_ne!(
         con_etiqueta, sin_etiquetas,
         "poner la primera etiqueta agranda la tarjeta"
     );
     assert_ne!(
-        estimar_tamano_del_nodo("Idea", 0),
+        estimar_tamano_del_nodo("Idea", 0, false),
         con_etiqueta,
         "y quitar la última la encoge exactamente igual: las dos tienen que recolocar"
     );
@@ -5661,15 +5772,26 @@ fn las_vistas_previas_no_recomponen_el_documento_en_cada_fotograma() {
     let arranque = std::time::Instant::now();
 
     // Primer fotograma con la ventana abierta: hay que componer.
-    let documento = tomar_documento_al_dia(&proyecto, &mut almacen, componer_contando, arranque);
+    let documento = tomar_documento_al_dia(
+        &proyecto,
+        &mut almacen,
+        componer_contando,
+        crate::textos::Idioma::Espanol,
+        arranque,
+    );
     assert_eq!(documento.texto, "Primera versión");
     assert_eq!(COMPOSICIONES_DEL_DOCUMENTO.load(Ordering::SeqCst), 1);
     almacen = Some(documento);
 
     // Los fotogramas siguientes, dentro del intervalo, no vuelven a recorrer nada.
     for _ in 0..60 {
-        let documento =
-            tomar_documento_al_dia(&proyecto, &mut almacen, componer_contando, arranque);
+        let documento = tomar_documento_al_dia(
+            &proyecto,
+            &mut almacen,
+            componer_contando,
+            crate::textos::Idioma::Espanol,
+            arranque,
+        );
         almacen = Some(documento);
     }
     assert_eq!(
@@ -5684,6 +5806,7 @@ fn las_vistas_previas_no_recomponen_el_documento_en_cada_fotograma() {
         &proyecto,
         &mut almacen,
         componer_contando,
+        crate::textos::Idioma::Espanol,
         arranque + INTERVALO_ENTRE_COMPROBACIONES / 2,
     );
     assert_eq!(documento.texto, "Primera versión");
@@ -5694,6 +5817,7 @@ fn las_vistas_previas_no_recomponen_el_documento_en_cada_fotograma() {
         &proyecto,
         &mut almacen,
         componer_contando,
+        crate::textos::Idioma::Espanol,
         arranque + INTERVALO_ENTRE_COMPROBACIONES * 2,
     );
     assert_eq!(
@@ -6315,14 +6439,7 @@ fn la_sincronizacion_no_borra_las_notas_de_la_persona() {
     }
 
     // Y como el mapa no es de la IA, la escritura tiene que haber dejado copia.
-    let copias: Vec<_> = std::fs::read_dir(&espacio.carpeta)
-        .expect("debería poder leerse la carpeta")
-        .filter_map(|e| e.ok())
-        .filter(|e| {
-            let nombre = e.file_name().to_string_lossy().to_string();
-            nombre.starts_with("humano.mmcelt.") && nombre.ends_with(".bak")
-        })
-        .collect();
+    let copias = copias_de_seguridad_de(&espacio.carpeta, "humano.mmcelt");
     assert!(
         !copias.is_empty(),
         "sincronizar sobre un mapa que no es de la IA tiene que dejar copia del mapa; \
@@ -6358,14 +6475,7 @@ fn la_sincronizacion_de_un_borrador_de_la_ia_no_deja_copias() {
         );
     }
 
-    let copias = std::fs::read_dir(&espacio.carpeta)
-        .expect("debería poder leerse la carpeta")
-        .filter_map(|e| e.ok())
-        .filter(|e| {
-            let nombre = e.file_name().to_string_lossy().to_string();
-            nombre.starts_with("borrador.mmcelt.") && nombre.ends_with(".bak")
-        })
-        .count();
+    let copias = copias_de_seguridad_de(&espacio.carpeta, "borrador.mmcelt").len();
 
     assert_eq!(
         copias, 0,
@@ -6527,14 +6637,10 @@ fn pedir_pisar_no_exime_de_dejar_copia() {
     );
 
     // Y la copia tiene que estar de verdad en el disco, no solo anunciada.
-    let copias: Vec<_> = std::fs::read_dir(&espacio.carpeta)
-        .expect("debería poder leerse la carpeta")
-        .filter_map(|e| e.ok())
-        .filter(|e| e.file_name().to_string_lossy().ends_with(".bak"))
-        .collect();
+    let copias = copias_de_seguridad_de(&espacio.carpeta, "borrador.mmcelt");
     assert!(
         !copias.is_empty(),
-        "no hay ningún .bak en la carpeta pese a haberse sobrescrito"
+        "no hay ninguna copia en la carpeta de copias pese a haberse sobrescrito"
     );
 }
 
@@ -7255,8 +7361,8 @@ fn un_mapa_de_la_ia_anotado_por_la_persona_deja_de_ser_solo_de_la_ia() {
 ///
 /// La regla anterior sirve de poco si una de las tres puertas de edición no la aplica, y esa
 /// es la forma de fallo que más veces se ha repetido en este proyecto: la corrección puesta en
-/// un sitio de los dos. Son tres —el título en su puerta común, el título en el lienzo y las
-/// notas del inspector— y las tres tienen que marcar.
+/// un sitio de los dos. Son cuatro —el título en su puerta común, el título en el lienzo, el
+/// título y las notas del inspector— y las cuatro tienen que marcar.
 #[test]
 fn toda_edicion_de_un_nodo_en_la_interfaz_deja_constancia_de_la_persona() {
     const FUENTES: [(&str, &str); 3] = [
@@ -7269,10 +7375,11 @@ fn toda_edicion_de_un_nodo_en_la_interfaz_deja_constancia_de_la_persona() {
     const CERCA: usize = 400;
 
     /// Escrituras sobre el contenido de un nodo que hace la interfaz.
-    const ESCRITURAS: [&str; 3] = [
+    const ESCRITURAS: [&str; 4] = [
         "nodo.title = titulo",
         "n.title = new_title",
         "&mut node.notes",
+        "&mut node.title",
     ];
 
     for (nombre, fuente) in FUENTES {
@@ -7448,8 +7555,10 @@ fn los_tres_arreglos_pequenos_estan_cerrados() {
 
         let proyecto = crate::ai_bridge::construir_proyecto_desde_json(
             serde_json::from_value(entrada).expect("el JSON de prueba debería deserializar"),
+            crate::textos::Idioma::Espanol,
         )
-        .expect("el mapa debería construirse");
+        .expect("el mapa debería construirse")
+        .proyecto;
 
         assert_eq!(
             proyecto.target_audience_or_context, "Equipos pequeños",
@@ -7673,8 +7782,9 @@ fn el_limite_de_profundidad_propio_detiene_el_descenso() {
         cross_connections: None,
     };
 
-    let proyecto = construir_proyecto_desde_json(entrada)
-        .expect("el árbol debería construirse, recortado por el límite");
+    let proyecto = construir_proyecto_desde_json(entrada, crate::textos::Idioma::Espanol)
+        .expect("el árbol debería construirse, recortado por el límite")
+        .proyecto;
 
     assert!(
         proyecto.nodes.len() <= PROFUNDIDAD_MAXIMA + 1,
@@ -7807,6 +7917,10 @@ fn ningun_texto_de_la_interfaz_falta_ni_esta_vacio() {
             | Texto::ModalMarkdownCopiadoAlPortapapeles
             | Texto::ModalGuardarComoArchivoMd
             | Texto::ModalGuardadoEn
+            | Texto::EstadoGuardandoElMapa
+            | Texto::EstadoAbriendoElMapa
+            | Texto::EstadoBuscandoAgentes
+            | Texto::EstadoPreparandoLaSesion
             | Texto::ModalExportarElMarkdownPara
             | Texto::ModalDirectivasDeCorreccionY
             | Texto::ModalUsaEsteDocumentoPara
@@ -7829,6 +7943,7 @@ fn ningun_texto_de_la_interfaz_falta_ni_esta_vacio() {
             | Texto::PlantillaEncargoOpcionC
             | Texto::ProyectoIaNombrePlantillaHint
             | Texto::ProyectoIaPlantillaGuardadaAviso
+            | Texto::ProyectoIaTextosPropiosSinTraducir
             | Texto::ProyectoIaRestaurarPlantilla
             | Texto::ProyectoIaPlantillaRecomendadaContenido
             | Texto::ProyectoIaIdiomaDocumento
@@ -7854,6 +7969,7 @@ fn ningun_texto_de_la_interfaz_falta_ni_esta_vacio() {
             | Texto::AvisoMapaMovidoConExito
             | Texto::ErrorDestinoYaExiste
             | Texto::ErrorNoSePudoMoverMapa
+            | Texto::MotivoNoSePudoCrearLaCarpetaPorDefecto
             | Texto::ModalSinCarpetaDeProyecto
             | Texto::ModalEstaInformacionSeColocara
             | Texto::ModalQueHasIntentadoPlasmar
@@ -7919,6 +8035,8 @@ fn ningun_texto_de_la_interfaz_falta_ni_esta_vacio() {
             | Texto::ModalConectadoCon
             | Texto::ModalConectado
             | Texto::ModalConectadoAOtraCarpeta
+            | Texto::ModalRegistradoPorOtraCopia
+            | Texto::ModalActualizarLaConexion
             | Texto::ModalApuntaALaCarpeta
             | Texto::ModalActualizarLaCarpeta
             | Texto::ModalProgramaDelAgente
@@ -7965,6 +8083,7 @@ fn ningun_texto_de_la_interfaz_falta_ni_esta_vacio() {
             | Texto::AvisoPlantillaArquitecturaCargada
             | Texto::AvisoPlantillaFullstackCargada
             | Texto::AvisoRepositorioMapeado
+            | Texto::AvisoRepositorioMapeadoConOmisiones
             | Texto::AvisoArchivoAbierto
             | Texto::BotonCancelar
             | Texto::BotonCerrar
@@ -8012,6 +8131,7 @@ fn ningun_texto_de_la_interfaz_falta_ni_esta_vacio() {
             | Texto::SueltaNoSePuedeConectar
             | Texto::SueltaNoSePuedeHacerHijo
             | Texto::SueltaNoSePuedeHacerHermano
+            | Texto::SueltaNoSePuedeMover
             | Texto::MenuContextualTitulo
             | Texto::IconoTieneNotas
             | Texto::IaConectarConMisIas
@@ -8024,7 +8144,50 @@ fn ningun_texto_de_la_interfaz_falta_ni_esta_vacio() {
             | Texto::BloqueoAgenteTrabajando
             | Texto::BloqueoRecuperarControl
             | Texto::AvisoBloqueoEdicionRechazada
+            | Texto::AvisoBloqueoCierreEnEspera
+            | Texto::AvisoIaNodosDemasiadoHondos
+            | Texto::AvisoIaConexionSinExtremo
+            | Texto::AvisoIaConexionAmbigua
+            | Texto::AvisoIaRelacionDesconocida
+            | Texto::AvisoMapaDelAgenteNoValido
+            | Texto::AvisoImportacionVariasRaices
+            | Texto::ContextoImportarOpmlVariasRaicesAlTope
+            | Texto::ContextoImportarFreemindVariasRaicesAlTope
+            | Texto::AvisoIaYMas
+            | Texto::MdAlcanceSoloElMapa
+            | Texto::MdSinCorrecciones
+            | Texto::MdSinDudas
+            | Texto::ContratoAlcance
+            | Texto::ContratoIdioma
+            | Texto::ContratoValoresCanonicos
+            | Texto::PromptCabeceraContrato
+            | Texto::PromptPrecedencia
+            | Texto::PromptCabeceraReglas
+            | Texto::PromptCabeceraContexto
+            | Texto::PromptCabeceraEncargo
+            | Texto::PromptCabeceraFuenteNativa
+            | Texto::PlantillaEncargoOpcionD
+            | Texto::MdOpcionDProgramar
+            | Texto::MdProgramarAPartirDelMapa
+            | Texto::VerVisionPasoAPaso
+            | Texto::BarraVisionPasoAPasoActiva
             | Texto::AvisoAgenteTermino
+            | Texto::HistorialEncargosTitulo
+            | Texto::HistorialEncargoEnviado
+            | Texto::HistorialEncargoTerminado
+            | Texto::HistorialEstadoPreparado
+            | Texto::HistorialEstadoIniciado
+            | Texto::HistorialEstadoFallido
+            | Texto::HistorialEstadoTerminado
+            | Texto::CarpetaTrabajoConAgentes
+            | Texto::NombreDelLeemeDeLaCarpeta
+            | Texto::NombreDelHistorialDeEncargos
+            | Texto::CarpetaDeLosEnvios
+            | Texto::CarpetaDeLasCopiasDeSeguridad
+            | Texto::NombreDelEncargoDelEnvio
+            | Texto::NombreDeLasInstruccionesDelEnvio
+            | Texto::NombreDeLosDatosDelEnvio
+            | Texto::LeemeDeLaCarpetaDeTrabajo
             | Texto::IaImportarDesdeIa
             | Texto::IaCopiarPromptMaestro
             | Texto::IaEnviarCorrecciones
@@ -8156,6 +8319,10 @@ fn ningun_texto_de_la_interfaz_falta_ni_esta_vacio() {
             | Texto::MdEstadoDeRevisionN
             | Texto::MdInstruccionDeCorreccionDel
             | Texto::MdAtencionEsteEnfoqueHa
+            | Texto::MdDescartadosPorLaIaPendientes
+            | Texto::MdDescartadoPorLaIaN
+            | Texto::MdCorreccionesAtendidasPendientes
+            | Texto::MdCorreccionAtendidaN
             | Texto::MdRamasYDecisionesAprobadas
             | Texto::MdValidadoYAutorizadoPara
             | Texto::MdNMatrizDeRelaciones
@@ -8184,7 +8351,6 @@ fn ningun_texto_de_la_interfaz_falta_ni_esta_vacio() {
             | Texto::MapaInicialTitulo
             | Texto::MapaInicialNombreProyecto
             | Texto::MapaInicialIdeaCentral
-            | Texto::MapaInicialNotaIdeaCentral
             | Texto::MapaInicialPilarArquitectura
             | Texto::MapaInicialNotaArquitectura
             | Texto::MapaInicialPilarObjetivos
@@ -8330,6 +8496,87 @@ fn ningun_texto_de_la_interfaz_falta_ni_esta_vacio() {
             | Texto::EjemploNegocioRelacionPrecioCoste
             | Texto::EjemploNegocioRelacionPlataformaMargen
             | Texto::EjemploNegocioRelacionPedidosCanal
+            | Texto::TemaOscuro
+            | Texto::TemaClaro
+            | Texto::TemaAltoContraste
+            | Texto::TituloDeLaVentana
+            | Texto::VersionCompilado
+            | Texto::VersionRama
+            | Texto::VersionArbolSucio
+            | Texto::VersionEjecutable
+            | Texto::SufijoArchivoCorrecciones
+            | Texto::TeclaTabulador
+            | Texto::TeclaIntro
+            | Texto::ProyectoSinNombreDeCarpeta
+            | Texto::FormatoAlSerializarProyecto
+            | Texto::FormatoAlInterpretarMapa
+            | Texto::FormatoAlSerializarRecuperacion
+            | Texto::FormatoAlLeerRecuperacion
+            | Texto::FormatoAlLeerConfiguracionAgentes
+            | Texto::FormatoAlGuardarConfiguracionAgentes
+            | Texto::FormatoAlSerializarPreferencias
+            | Texto::FormatoAlLeerIdentidadProyecto
+            | Texto::FormatoAlGuardarIdentidadProyecto
+            | Texto::FormatoAlInterpretarCambioExterno
+            | Texto::FormatoAlLeerConfiguracionDelAgente
+            | Texto::FormatoAlGenerarConfiguracionDelAgente
+            | Texto::FormatoAlSerializarExpedienteSesion
+            | Texto::FormatoAlSerializarEstadoSesion
+            | Texto::FormatoAlValidarExpedienteSesion
+            | Texto::FormatoAlPrepararDatosDeNodo
+            | Texto::FormatoAlPrepararDatosDeProyecto
+            | Texto::FormatoAlLeerReciboDevolucion
+            | Texto::ContextoAbrirProyectoIa
+            | Texto::RecuperacionDelArchivo
+            | Texto::RecuperacionSinArchivo
+            | Texto::AyudaAutoguardadoDesactivado
+            | Texto::EtiquetaEjemploNucleo
+            | Texto::EtiquetaEjemploDatos
+            | Texto::EtiquetaEjemploCalidad
+            | Texto::EtiquetaEjemploProducto
+            | Texto::EtiquetaEjemploFinanzas
+            | Texto::EtiquetaEjemploOperaciones
+            | Texto::NodoDesconocido
+            | Texto::NodoNinguno
+            | Texto::RevisionSinMarcar
+            | Texto::RevisionGeneradaPorIa
+            | Texto::RevisionPendiente
+            | Texto::RevisionAprobadaPorHumano
+            | Texto::RevisionRequiereCorreccion
+            | Texto::DisposicionArbolBalanceado
+            | Texto::DisposicionRadial
+            | Texto::DisposicionLibre
+            | Texto::EstadoNodoIdea
+            | Texto::EstadoNodoInvestigando
+            | Texto::EstadoNodoEnProgreso
+            | Texto::EstadoNodoDudaBloqueo
+            | Texto::EstadoNodoCompletado
+            | Texto::EstadoNodoDescartado
+            | Texto::PrioridadNodoBaja
+            | Texto::PrioridadNodoMedia
+            | Texto::PrioridadNodoAlta
+            | Texto::PrioridadNodoCritica
+            | Texto::RolNodoIdeaCentral
+            | Texto::RolNodoPilarEstrategico
+            | Texto::RolNodoSubtema
+            | Texto::RolNodoHipotesisDuda
+            | Texto::RolNodoAccionTarea
+            | Texto::RolNodoRecursoHerramienta
+            | Texto::RelacionDependencia
+            | Texto::RelacionInspiradoPor
+            | Texto::RelacionBloquea
+            | Texto::RelacionAlternativaA
+            | Texto::RelacionSinergia
+            | Texto::IaEnvioEsperaAlAgente
+            | Texto::AvisoEncargoEnLaConsolaAbierta
+            | Texto::AvisoEncargoEnLaColaDeCodex
+            | Texto::AvisoConversacionReanudada
+            | Texto::ConsolaNoSeAbrioElAgente
+            | Texto::ContratoEsperarElSiguienteEncargo
+            | Texto::ContratoAnotarElHiloDeCodex
+            | Texto::ModalPermitirHerramientasSinPreguntar
+            | Texto::ModalPermitirHerramientasSinPreguntarAyuda
+            | Texto::SesionAgenteClaudeCodePreguntaPorLaCarpeta
             | Texto::MdRevisaEspecificamenteLaSeccion
             | Texto::ModalGuardarComoOtraCarpetaTitulo
             | Texto::ModalGuardarComoOtraCarpetaExplicacion
@@ -8612,6 +8859,71 @@ fn todos_los_archivos_rs_de_src() -> Vec<(String, String)> {
     encontrados
 }
 
+/// El manifiesto declara la versión mínima de Rust y la documentación dice la misma: si se sube
+/// una dependencia que pide otra, o se cambia el número en un sitio, la prueba lo dice.
+#[test]
+fn el_manifiesto_y_los_requisitos_declaran_la_misma_version_minima_de_rust() {
+    let manifiesto = include_str!("../Cargo.toml");
+    let declarada = manifiesto
+        .lines()
+        .find_map(|linea| linea.trim().strip_prefix("rust-version = "))
+        .map(|valor| valor.trim_matches('"'))
+        .expect("Cargo.toml declara rust-version");
+    let requisitos = include_str!("../documentacion/infraestructura/requisitos.md");
+    assert!(
+        requisitos.contains(&format!("en la versión {declarada} o posterior")),
+        "requisitos.md no dice la versión mínima del manifiesto ({declarada})"
+    );
+}
+
+/// **Barrera de plataformas.** MMCelt solo se ofrece para Windows y Linux: ni el código, ni la
+/// integración continua, ni la ayuda pueden volver a nombrar el sistema de Apple.
+///
+/// Se recorren enteras `src/`, `.github/workflows/` y `assets/ayuda/`, sin distinguir
+/// mayúsculas. La palabra buscada se compone por partes para que esta misma prueba no la
+/// contenga y no haya que eximir ningún archivo.
+#[test]
+fn ni_el_codigo_ni_la_ci_ni_la_ayuda_nombran_una_plataforma_retirada() {
+    const PALABRA_RETIRADA: &str = concat!("mac", "os");
+    const CARPETAS_VIGILADAS: [&str; 3] = ["src", ".github/workflows", "assets/ayuda"];
+
+    let raiz = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut hallazgos = Vec::new();
+    for carpeta in CARPETAS_VIGILADAS {
+        let mut pendientes = vec![raiz.join(carpeta)];
+        while let Some(actual) = pendientes.pop() {
+            for entrada in std::fs::read_dir(&actual).expect("leer carpeta vigilada") {
+                let ruta = entrada.expect("leer entrada").path();
+                if ruta.is_dir() {
+                    pendientes.push(ruta);
+                    continue;
+                }
+                let bytes = std::fs::read(&ruta).expect("leer archivo vigilado");
+                let texto = String::from_utf8_lossy(&bytes).to_lowercase();
+                for (numero, linea) in texto.lines().enumerate() {
+                    if linea.contains(PALABRA_RETIRADA) {
+                        let relativa = ruta.strip_prefix(raiz).unwrap_or(&ruta);
+                        hallazgos.push(format!(
+                            "{}:{}",
+                            relativa.to_string_lossy().replace('\\', "/"),
+                            numero + 1
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    hallazgos.sort();
+
+    assert!(
+        hallazgos.is_empty(),
+        "MMCelt solo se ofrece para Windows y Linux, y estas líneas vuelven a nombrar la \
+         plataforma retirada ({PALABRA_RETIRADA}, sin distinguir mayúsculas). Quita la mención \
+         o reescríbela para Windows y Linux:\n{}",
+        hallazgos.join("\n")
+    );
+}
+
 /// **Barrera contra rótulos escritos a mano.** Ninguna pantalla o componente de la interfaz lleva texto visible hardcodeado.
 ///
 /// Regla de diseño: ningún rótulo escrito a mano, y la lista invertida (se audita todo salvo lo exento).
@@ -8640,21 +8952,11 @@ fn las_pantallas_de_interfaz_no_llevan_ningun_rotulo_escrito_a_mano() {
     /// no son texto de interfaz —identificadores de egui, contexto para el registro de errores,
     /// plantillas de formato o rutas de prueba—, así que si alguna aparece dentro de una llamada
     /// de pintado en pantalla, la prueba salta igualmente.
-    const PERMITIDAS: [(&str, bool, &str); 125] = [
+    const PERMITIDAS: [(&str, bool, &str); 121] = [
         (
             "{} / {sufijo}",
             false,
             "no es un rótulo: es la plantilla con la que `TeclaDelAtajo::rotulo` une un nombre de tecla traducido con su alternativa literal, como «Supr / Backspace». La barra es un separador visual, no texto que traducir",
-        ),
-        (
-            "{prefijo} / {}",
-            false,
-            "plantilla simétrica de la anterior: tecla que no se traduce y alternativa traducida",
-        ),
-        (
-            "Tab / {}",
-            false,
-            "atajo de añadir hijo en el menú contextual: «Tab» no se traduce y el hueco es `TeclaInsertar` ya traducida",
         ),
         (
             "top_menu_bar",
@@ -8774,16 +9076,6 @@ fn las_pantallas_de_interfaz_no_llevan_ningun_rotulo_escrito_a_mano() {
             false,
             "identificador interno de egui, no se ve",
         ),
-        (
-            "{} (Tab)",
-            false,
-            "plantilla: el rótulo entra por el hueco y `Tab` se escribe igual en los seis idiomas",
-        ),
-        (
-            "{} (Enter)",
-            false,
-            "plantilla: el rótulo entra por el hueco y `Enter` se escribe igual en los seis idiomas",
-        ),
         // --- Nombres de hueco de los modales ---
         ("{descripcion}", false, "nombre de hueco, no rótulo"),
         ("{titulo_mapa}", false, "nombre de hueco, no rótulo"),
@@ -8855,8 +9147,6 @@ fn las_pantallas_de_interfaz_no_llevan_ningun_rotulo_escrito_a_mano() {
             true,
             "plantilla: la tecla entra por el hueco ya traducida",
         ),
-        ("Tab", true, "nombre de tecla, igual en los seis idiomas"),
-        ("Enter", true, "nombre de tecla, igual en los seis idiomas"),
         ("Backspace", true, "nombre de tecla, igual en los seis idiomas"),
         ("F2", true, "nombre de tecla, igual en los seis idiomas"),
         (
@@ -8911,24 +9201,19 @@ fn las_pantallas_de_interfaz_no_llevan_ningun_rotulo_escrito_a_mano() {
         ),
         // --- Plantillas de nombre de archivo y formato visual ---
         (
-            "{}_AI.md",
-            false,
-            "plantilla de nombre de archivo, no rótulo",
-        ),
-        (
             "{}.opml",
             false,
             "plantilla de nombre de archivo propuesto al exportar a OPML, no rótulo",
         ),
         (
-            "{}_Correcciones_IA.md",
-            false,
-            "plantilla de nombre de archivo, no rótulo",
-        ),
-        (
             "{icono} {}",
             false,
             "plantilla dinámica formada solo por el estado visual y el nombre del agente",
+        ),
+        (
+            "{icono} {} · {}",
+            false,
+            "plantilla dinámica formada por el estado visual, el nombre del agente y su cuenta, que llega ya traducida de `Texto::ModalCuentaDelAgente`; el punto medio es un separador visual",
         ),
         (
             "#{primera}",
@@ -9034,6 +9319,11 @@ fn las_pantallas_de_interfaz_no_llevan_ningun_rotulo_escrito_a_mano() {
             "ruta técnica de inclusión de módulo con #[path]",
         ),
         (
+            "regla_del_bloqueo.rs",
+            false,
+            "ruta técnica de inclusión de módulo con #[path]",
+        ),
+        (
             "../assets/fuentes/NotoSansSC-subconjunto.ttf",
             false,
             "ruta de archivo de tipografía incrustada en tiempo de compilación",
@@ -9072,11 +9362,6 @@ fn las_pantallas_de_interfaz_no_llevan_ningun_rotulo_escrito_a_mano() {
             "{nombre}_AI.md",
             false,
             "plantilla técnica de nombre de archivo Markdown exportado",
-        ),
-        (
-            "{}.mmcelt",
-            false,
-            "plantilla técnica de extensión de archivo de mapa mental",
         ),
         (
             "mmcelt_espacio_del_mapa_{}",
@@ -9199,6 +9484,31 @@ fn las_pantallas_de_interfaz_no_llevan_ningun_rotulo_escrito_a_mano() {
             "contexto técnico para registro de errores; va al log, no a la interfaz",
         ),
         (
+            "guardar la carpeta de trabajo del mapa",
+            false,
+            "contexto técnico para registro de errores; va al log, no a la interfaz",
+        ),
+        (
+            "copia de recuperación antes de recargar",
+            false,
+            "contexto técnico para registro de errores; va al log, no a la interfaz",
+        ),
+        (
+            "mapa del agente que no se puede abrir",
+            false,
+            "contexto técnico para registro de errores; va al log, no a la interfaz",
+        ),
+        (
+            "copia de recuperación antes de deshacer",
+            false,
+            "contexto técnico para registro de errores; va al log, no a la interfaz",
+        ),
+        (
+            "copia de recuperación antes de rehacer",
+            false,
+            "contexto técnico para registro de errores; va al log, no a la interfaz",
+        ),
+        (
             "guardar preferencia de tema",
             false,
             "contexto técnico para registro de errores; va al log, no a la interfaz",
@@ -9207,16 +9517,6 @@ fn las_pantallas_de_interfaz_no_llevan_ningun_rotulo_escrito_a_mano() {
             "{aviso} {}",
             false,
             "plantilla dinámica para renderizar aviso junto a texto en barra de estado",
-        ),
-        (
-            "agente de IA",
-            false,
-            "denominación interna de contexto para registro de error",
-        ),
-        (
-            "no hay consola ni conexión MCP disponibles para el agente",
-            false,
-            "deuda técnica de producto: viaja dentro de AppError y puede pintarse entre paréntesis en la UI; pendiente de tipar como enum en textos.rs",
         ),
     ];
 
@@ -9254,11 +9554,60 @@ fn las_pantallas_de_interfaz_no_llevan_ningun_rotulo_escrito_a_mano() {
     /// Para no ser auditado, un archivo debe declararse aquí con su motivo obligatorio no vacío.
     /// Además, si algún archivo exento invoca primitivas de pintado en pantalla, la prueba salta
     /// igualmente para impedir que se cuelen componentes visuales bajo una exención técnica.
-    const ARCHIVOS_EXENTOS_NO_DIBUJAN: [(&str, &str); 70] = [
+    const ARCHIVOS_EXENTOS_NO_DIBUJAN: [(&str, &str); 140] = [
+        ("carpeta_de_trabajo.rs", "decide los nombres de la carpeta visible para la persona y de lo que contiene; los nombres salen del catálogo; no dibuja interfaz"),
+        ("carpeta_de_trabajo/copias_de_los_mapas.rs", "copia los mapas antes de que un agente los sobrescriba y poda las antiguas; el contexto del registro de errores va al log; no dibuja interfaz"),
+        ("carpeta_de_trabajo/leeme.rs", "compone y escribe el léame de la carpeta visible; su texto sale del catálogo; no dibuja interfaz"),
+        ("carpeta_de_trabajo/marcas_de_tiempo.rs", "compone las marcas de fecha y hora de los nombres de archivo; los formatos no son rótulos; no dibuja interfaz"),
+        ("respaldo/nombre_de_la_copia.rs", "compone el nombre libre de cada copia de configuración junto al original; no dibuja interfaz"),
+        ("bloqueo_por_agente/accion_del_fin.rs", "ejecuta una sola vez por bloqueo la acción del fin del agente; no dibuja interfaz"),
+        ("pruebas_auditoria_de_la_version.rs", "pruebas de los arreglos de la revisión de la versión: descartes, carpeta de la persona, copias, conexión, historial y fin del agente; los textos son datos de prueba, no rótulos"),
+        ("respaldo/poda.rs", "borra las copias de configuración que sobran; el contexto del registro de errores va al log; no dibuja interfaz"),
+        ("sesiones_agentes/carpeta_del_envio.rs", "decide la carpeta y los archivos de cada envío a un agente; los nombres salen del catálogo y el contexto del registro de errores va al log; no dibuja interfaz"),
+        ("pruebas_carpeta_de_trabajo.rs", "pruebas de la carpeta visible para la persona, los envíos y las copias de seguridad; los textos son datos de prueba, no rótulos"),
+        ("consola_del_agente.rs", "paso intermedio que abre la consola de un agente; su único aviso sale del catálogo y va a esa consola, no a la interfaz"),
+        ("pruebas_consola_del_agente.rs", "pruebas de cómo se abre la consola del agente y del rótulo de cada cuenta; los textos son datos de prueba, no rótulos"),
+        ("pruebas_segundo_envio.rs", "pruebas de cómo llega el segundo encargo a la conversación abierta del agente; los textos son datos de prueba, no rótulos"),
+        ("pruebas_atribucion_y_sesiones.rs", "pruebas de quién descartó o corrigió cada nodo y del registro de las sesiones de los agentes; los textos son datos de prueba, no rótulos"),
+        ("error/carpeta_invalida.rs", "constructor y consulta con nombre del error de carpeta de proyecto no válida; no lleva textos y no dibuja interfaz"),
+        ("proyecto_trabajo/carpeta_por_defecto.rs", "decide si la carpeta de mapas por omisión hay que crearla y la crea; no lleva textos y no dibuja interfaz"),
+        ("pruebas_carpeta_por_defecto.rs", "pruebas de la creación de la carpeta de mapas por omisión y de que una carpeta elegida que falta no se crea; los textos son datos de prueba, no rótulos"),
+        ("pruebas_revision_de_la_documentacion.rs", "pruebas de la casilla de las herramientas, del mapa tocado por la persona, de la hora local del historial y del léame; los textos son datos de prueba, no rótulos"),
+        ("pruebas_sincronizacion_ampliada.rs", "pruebas de cómo un agente renombra, quita etiquetas y borra nodos al sincronizar; los títulos y las etiquetas son datos de prueba, no rótulos"),
+        ("mcp_server/ediciones.rs", "decide el renombrado, la retirada de etiquetas y el borrado que pide un agente; no dibuja interfaz"),
+        ("ui/vuelta_al_envio.rs", "recuerda a qué ventana de envío se vuelve al cerrar la configuración del encargo; no dibuja interfaz"),
+        ("pruebas_vision_y_envio.rs", "pruebas de la carpeta de trabajo tras el primer guardado y de la vuelta a la ventana de envío; los textos son datos de prueba, no rótulos"),
+        ("conectores/permiso_de_las_herramientas.rs", "escribe en la configuración de cada agente la aprobación de las herramientas de MMCelt; las claves y reglas son las que leen los agentes, no rótulos; no dibuja interfaz"),
+        ("sesiones_agentes/historial_de_encargos.rs", "compone y escribe el historial de encargos de los agentes; sus textos salen del catálogo y el contexto del registro de errores va al log; no dibuja interfaz"),
+        ("model/atribucion.rs", "clasifica de quién viene lo que un nodo pide a la IA; los nombres canónicos viajan por el protocolo MCP, no son rótulos; no dibuja interfaz"),
+        ("pruebas_conexion_de_agentes.rs", "pruebas de lo que se escribe en la configuración de cada agente al conectarlo; los textos son datos de prueba, no rótulos"),
+        ("escucha_del_agente/mod.rs", "declara las piezas que hacen llegar el segundo encargo al agente; no dibuja interfaz"),
+        ("escucha_del_agente/protocolo.rs", "nombres de archivo y formatos compartidos con la espera del agente; no dibuja interfaz"),
+        ("escucha_del_agente/disco.rs", "lectura y escritura del latido, la conversación y la bandeja del agente; no dibuja interfaz"),
+        ("escucha_del_agente/decision.rs", "decisión pura del camino del encargo y argumentos de las herramientas; no dibuja interfaz"),
+        ("escucha_del_agente/entrega.rs", "recorrido que entrega el encargo en el hilo del envío; sus cadenas son contextos del registro de fallos; no dibuja interfaz"),
+        ("escucha_del_agente/cola_de_codex.rs", "lanza codex queue e interpreta su salida en inglés; no dibuja interfaz"),
+        ("escucha_del_agente/espera.rs", "orden de consola que espera el siguiente encargo; sus mensajes van a la consola del agente, no a la interfaz"),
+        ("escucha_del_agente/hilo.rs", "orden de consola con la que Codex anota su conversación; sus mensajes van a la consola del agente, no a la interfaz"),
+        ("escucha_del_agente/opciones.rs", "lee los argumentos de las órdenes de consola del agente; sus mensajes van a la consola, no a la interfaz"),
+        ("escucha_del_agente/contrato.rs", "compone la orden que el contrato pide al agente; el texto sale del catálogo; no dibuja interfaz"),
+        ("escucha_del_agente/consolas.rs", "registro de las consolas que abrió MMCelt y si siguen abiertas; su única cadena es un contexto del registro de fallos; no dibuja interfaz"),
+
+        ("pruebas_idioma_del_documento.rs", "pruebas de en qué idioma recibe el agente el documento, el contrato y el saludo; los textos son datos de prueba, no rótulos"),
+        ("mcp_server/idioma.rs", "decide y recuerda en qué idioma habla el servidor MCP; sus cadenas son contextos del registro de fallos, no rótulos; no dibuja interfaz"),
         ("pruebas_aviso_de_version.rs", "prueba del aviso de versión nueva con una consulta falsa; no contiene pantallas"),
         ("pruebas_cuentas.rs", "prueba de las cuentas de los agentes; no contiene pantallas"),
         ("bloqueo_por_agente.rs", "lógica del bloqueo del mapa mientras trabaja un agente; no dibuja interfaz"),
         ("pruebas_bloqueo.rs", "prueba del bloqueo del mapa mientras trabaja un agente; no contiene pantallas"),
+        ("pruebas_perdida_de_datos.rs", "pruebas de que ningún recorrido pierde trabajo de la persona; los títulos son datos de prueba, no rótulos"),
+        ("pruebas_entradas_externas.rs", "pruebas de topes y avisos de lo que llega de fuera; los títulos son datos de prueba, no rótulos"),
+        ("pruebas_plantillas_e_instrucciones.rs", "pruebas de lo que las plantillas y la ventana de instrucciones dicen al agente; los textos son datos de prueba, no rótulos"),
+        ("pruebas_apertura_en_segundo_plano.rs", "pruebas de abrir, escanear e importar en segundo plano; los títulos de los mapas son datos de prueba, no rótulos"),
+        ("pruebas_trabajos_de_los_agentes.rs", "pruebas de la búsqueda de agentes y de la preparación del envío en segundo plano; las rutas y los nombres son datos de prueba, no rótulos"),
+        ("pruebas_guardado_en_segundo_plano.rs", "pruebas del guardado en segundo plano; los títulos de los mapas son datos de prueba, no rótulos"),
+        ("pruebas_vision_paso_a_paso.rs", "pruebas de la visión paso a paso; los títulos de las tarjetas son datos de prueba, no rótulos"),
+        ("pruebas_fallos_de_la_interfaz.rs", "pruebas de fallos de la interfaz; los títulos y textos tecleados son datos de prueba, no rótulos"),
+        ("avisos_importacion_ia.rs", "compone los avisos con plantillas de textos.rs; solo pone separadores"),
         ("pruebas_guardado_del_envio.rs", "prueba de lo que cuenta como guardado tras un envío; no contiene pantallas"),
         ("pruebas_glifos.rs", "prueba de que las fuentes del programa dibujan cada carácter; no contiene pantallas"),
         ("pruebas_vigilancia.rs", "pruebas de que la aplicación ve lo que escribe el agente; no contiene pantallas"),
@@ -9286,6 +9635,21 @@ fn las_pantallas_de_interfaz_no_llevan_ningun_rotulo_escrito_a_mano() {
         ("configuracion_agente_proyecto.rs", "lectura y serialización de configuración específica del agente en el proyecto; no dibuja interfaz"),
         ("consola_windows.rs", "gestión de descriptores y modo de consola para Windows en modo CLI; no dibuja interfaz"),
         ("devolucion_agentes.rs", "recepción y parseo de respuestas y modificaciones generadas por agentes de IA; no dibuja interfaz"),
+        ("apertura_en_segundo_plano.rs", "hilo de trabajo que prepara los mapas que se abren, escanean o importan; no dibuja interfaz y el nombre del hilo no es un rótulo"),
+        ("busqueda_de_agentes.rs", "búsqueda de los agentes instalados en otro hilo; no dibuja interfaz y el nombre del hilo no es un rótulo"),
+        ("preparacion_del_envio.rs", "lectura en otro hilo de lo que necesita la sesión con un agente; no dibuja interfaz y el nombre del hilo no es un rótulo"),
+        ("escritura_xml.rs", "escritura sin pánico de los documentos OPML y FreeMind; no dibuja interfaz y el nombre del documento no es un rótulo"),
+        ("pruebas_prompt_maestro.rs", "pruebas de que el prompt maestro y la orden de la consola salen en cada idioma con las mismas claves y valores canónicos; las claves y los valores son contrato, no rótulos"),
+        ("model/ruta_visible.rs", "quita el prefijo extendido de Windows de una ruta; compone rutas, no rótulos"),
+        ("pruebas_huecos_del_recibo.rs", "pruebas del registro del recibo dañado y del envío que falla tras guardar; los textos son datos de prueba, no rótulos"),
+        ("pruebas_huecos_heredados.rs", "pruebas del renombrado con reintento, de los nombres del modelo y de los marcadores; los textos son datos de prueba, no rótulos"),
+        ("pruebas_duplicados_de_los_agentes.rs", "pruebas de que el documento para la IA, la canonización, la sección TOML, la limpieza de rutas y la validación de referencias tienen una sola implementación; las rutas y los títulos son datos de prueba, no rótulos"),
+        ("pruebas_duplicados_de_la_interfaz.rs", "pruebas de que reorganizar, confirmar el título, guardar como y conectar tienen una sola implementación; los textos son datos de prueba, no rótulos"),
+        ("pruebas_textos_de_la_interfaz.rs", "pruebas de que los nombres de archivo, los errores, la copia de recuperación, la ayuda y los nombres de tema y tecla salen en el idioma de la persona; los títulos y las rutas son datos de prueba, no rótulos"),
+        ("pruebas_textos_del_agente.rs", "pruebas de que los textos para el agente están en los seis idiomas con los mismos marcadores; los nombres de herramienta y los valores canónicos son contrato, no rótulos"),
+        ("pruebas_normas_del_codigo.rs", "pruebas de que la exportación, los conectores y la versión no entran en pánico; las rutas y los títulos son datos de prueba, no rótulos"),
+        ("trabajador_unico.rs", "trabajador que hace un encargo cada vez fuera del hilo de la interfaz; no dibuja interfaz y el nombre del hilo no es un rótulo"),
+        ("guardado_en_segundo_plano.rs", "hilo de trabajo que escribe el mapa en el disco; no dibuja interfaz y el nombre del hilo no es un rótulo"),
         ("envio_agente.rs", "construcción del prompt y lanzamiento de procesos de agentes en consola; no dibuja interfaz"),
         ("envio_agente_comando.rs", "orquestación de diálogos, preparación y despacho de sesiones de agentes de IA; no dibuja interfaz"),
         ("error.rs", "definición tipada de errores de la aplicación (AppError); ningún texto suyo llega al usuario, el registro técnico va a log y los mensajes al usuario se resuelven mediante ClaveError en textos.rs"),
@@ -9306,6 +9670,7 @@ fn las_pantallas_de_interfaz_no_llevan_ningun_rotulo_escrito_a_mano() {
         ("mcp_server/operaciones.rs", "ejecución de operaciones sobre el grafo para herramientas MCP; no dibuja interfaz"),
         ("mcp_server/protocolo.rs", "estructuras de datos de mensajes JSON-RPC 2.0; no dibuja interfaz"),
         ("mcp_server/seguridad.rs", "control de rutas seguras y sandbox para peticiones MCP; no dibuja interfaz"),
+        ("model/nombre_de_archivo.rs", "compone nombres de archivo; «AI», «md» y «mmcelt» son el sufijo y las extensiones que buscan el servidor MCP y el envío, no rótulos; no dibuja interfaz"),
         ("model/metadatos_externos.rs", "esquema JSON embebido en formatos externos no propietarios (OPML, .mm) para no perder campos sin equivalente nativo; no dibuja interfaz"),
         ("model/mod.rs", "estructuras del grafo de mapa mental (Proyecto, Nodo, Conexión); no dibuja interfaz"),
         ("model/tipos.rs", "enumeraciones del dominio (RolNodo, EstadoNodo, PrioridadNodo, TipoRelacion); no dibuja interfaz"),
@@ -9325,6 +9690,12 @@ fn las_pantallas_de_interfaz_no_llevan_ningun_rotulo_escrito_a_mano() {
         ("ui/ayuda_textos.rs", "catálogo multilingüe de textos de ayuda y manuales del sistema; no dibuja controles de interfaz"),
         ("version.rs", "constantes de versión y compilación del binario; no dibuja interfaz"),
         ("vigilante.rs", "monitor de sistema de archivos para detección de cambios externos; no dibuja interfaz"),
+        ("inspeccion/mod.rs", "arranque del modo de inspección por línea de órdenes; sus cadenas son mensajes técnicos por la salida de errores, no interfaz"),
+        ("inspeccion/pruebas.rs", "pruebas del modo de inspección; sus cadenas son peticiones JSON y rótulos de una aplicación de prueba que nunca ve una persona"),
+        ("inspeccion/mmcelt/acciones.rs", "acciones del protocolo de inspección; sus cadenas son nombres de campos JSON y detalles técnicos estables, no interfaz"),
+        ("inspeccion/mmcelt/argumentos.rs", "lectura de argumentos del modo de inspección; sus cadenas son opciones de línea de órdenes y detalles técnicos"),
+        ("inspeccion/mmcelt/estado.rs", "composición del estado JSON de la inspección; sus cadenas son nombres de campos del protocolo, no interfaz"),
+        ("inspeccion/mmcelt/mod.rs", "adaptador de MMCelt para la inspección; sus cadenas son rutas y detalles técnicos del protocolo, no interfaz"),
     ];
 
     // Un archivo exento sin motivo -> ROJO
@@ -9584,7 +9955,7 @@ fn error_rs_no_contiene_prosa_para_el_usuario() {
         }
 
         // Catálogo exhaustivo y cerrado de cadenas técnicas permitidas en `error.rs` (Display y logging)
-        const PERMITIDAS_EN_ERROR_RS: [(&str, &str); 36] = [
+        const PERMITIDAS_EN_ERROR_RS: [(&str, &str); 40] = [
             // Archivo de registro técnico y depuración (no visible en interfaz)
             ("mmcelt-errores.log", "nombre del archivo de registro técnico de errores en disco"),
             (".mmcelt-prueba-escritura", "archivo temporal para verificar permisos de escritura"),
@@ -9613,7 +9984,8 @@ fn error_rs_no_contiene_prosa_para_el_usuario() {
             // Formatos técnicos de Display for AppError (para log/CLI)
             ("error de lectura en {}: {origen}", "descripción técnica de AppError::Lectura en Display"),
             ("error de escritura en {}: {origen}", "descripción técnica de AppError::Escritura en Display"),
-            ("error de formato ({contexto}): {origen}", "descripción técnica de AppError::Formato en Display"),
+            ("error de formato ({operacion:?}): {origen}", "descripción técnica de AppError::Formato en Display"),
+            ("{nodo:?}", "nombre de la variante de NodoSenalado cuando no hay identificador; solo va al registro técnico"),
             ("estructura inválida: {fallo}", "descripción técnica de AppError::EstructuraInvalida en Display"),
             ("importación desde IA fallida (json: {error_json:?}; esquema: {error_esquema:?})", "descripción técnica de AppError::ImportacionIa en Display"),
             ("carpeta de proyecto inválida «{}»: {motivo:?}", "descripción técnica de AppError::CarpetaProyectoInvalida en Display"),
@@ -9622,8 +9994,11 @@ fn error_rs_no_contiene_prosa_para_el_usuario() {
             ("entrada demasiado grande en {origen}: supera {limite} bytes", "descripción técnica de AppError::EntradaDemasiadoGrande en Display"),
             ("entrada inválida en {campo:?}: {motivo:?}", "descripción técnica de AppError::EntradaInvalida en Display"),
             ("confirmación de sesión caducada", "descripción técnica de AppError::ConfirmacionCaducada en Display"),
+            ("agente no disponible: {motivo:?}", "descripción técnica de AppError::AgenteNoDisponible en Display"),
+            ("sesión inválida en {}: {motivo:?}", "descripción técnica de AppError::SesionInvalida en Display"),
             ("error de vigilancia en {}: {origen}", "descripción técnica de AppError::Vigilancia en Display"),
             ("comprobación de versión nueva: {detalle}", "descripción técnica de AppError::ComprobacionDeVersion en Display; solo va al registro"),
+            ("confianza de Codex escrita a mano para {carpeta}", "descripción técnica de AppError::ConfianzaDeCodexEscritaAMano en Display"),
         ];
 
         for (texto, motivo) in PERMITIDAS_EN_ERROR_RS {
@@ -9826,8 +10201,9 @@ fn el_json_de_entrada_conserva_las_claves_que_publica_la_documentacion() {
         ]
     }"#;
 
-    let proyecto = importar_de_texto_de_ia(entrada)
-        .expect("el formato publicado en la habilidad tiene que poder importarse");
+    let proyecto = importar_de_texto_de_ia(entrada, crate::textos::Idioma::Espanol)
+        .expect("el formato publicado en la habilidad tiene que poder importarse")
+        .proyecto;
 
     assert_eq!(proyecto.title, "Contrato");
     assert_eq!(proyecto.creator_vision, "Que las claves no cambien");
@@ -10009,7 +10385,9 @@ fn la_importacion_no_admite_una_aprobacion_escrita_por_el_modelo() {
         }
     }"#;
 
-    let proyecto = importar_de_texto_de_ia(entrada).expect("debería importarse");
+    let proyecto = importar_de_texto_de_ia(entrada, crate::textos::Idioma::Espanol)
+        .expect("debería importarse")
+        .proyecto;
 
     for nodo in proyecto.nodes.values() {
         assert_ne!(
@@ -10295,7 +10673,9 @@ fn la_importacion_no_olvida_el_nodo_raiz() {
         }
     }"#;
 
-    let proyecto = importar_de_texto_de_ia(entrada).expect("debería importarse");
+    let proyecto = importar_de_texto_de_ia(entrada, crate::textos::Idioma::Espanol)
+        .expect("debería importarse")
+        .proyecto;
     let raiz = proyecto
         .nodes
         .get(&proyecto.root_id)
@@ -10347,7 +10727,9 @@ fn la_importacion_conserva_las_rutas_de_codigo_y_las_correcciones() {
         }
     }"#;
 
-    let proyecto = importar_de_texto_de_ia(entrada).expect("el JSON de ejemplo debería importarse");
+    let proyecto = importar_de_texto_de_ia(entrada, crate::textos::Idioma::Espanol)
+        .expect("el JSON de ejemplo debería importarse")
+        .proyecto;
 
     let nodo = proyecto
         .nodes
@@ -10603,8 +10985,9 @@ fn ningun_campo_opcional_de_la_interfaz_se_queda_sin_asignar() {
     // única asignación de `origen_de_la_conexion` dejaba esta prueba en verde, y con ella el
     // control muerto que narra su propia documentación —el modal de conexión cruzada
     // cerrándose en el fotograma en que se abre—.
-    let fuentes: [String; 11] = [
+    let fuentes: [String; 12] = [
         fuente_normalizado(include_str!("aplicacion.rs")),
+        fuente_normalizado(include_str!("ui/paso_a_paso.rs")),
         fuente_normalizado(include_str!("ui/suelta_de_nodo.rs")),
         fuente_normalizado(include_str!("ui/menu_contextual_nodo.rs")),
         fuente_normalizado(include_str!("ui/mod.rs")),
@@ -11476,7 +11859,7 @@ fn la_ayuda_cubre_las_funcionalidades_de_la_aplicacion() {
     let imprescindibles = [
         ("ctrl + s", "guardar"),
         ("ctrl + e", "exportar a Markdown"),
-        ("`tab`", "crear nodos con el tabulador"),
+        ("`tabulador`", "crear nodos con el tabulador"),
         ("guardado automático", "guardado automático"),
         ("recuperar", "recuperación tras un cierre inesperado"),
         (
@@ -11508,11 +11891,6 @@ fn la_ayuda_cubre_las_funcionalidades_de_la_aplicacion() {
             "qué manda cuando dos instrucciones se contradicen",
         ),
         (
-            ".mmcelt/sesiones",
-            "dónde queda el expediente de cada envío",
-        ),
-        ("inicio.md", "el archivo con el que se repite una sesión"),
-        (
             "antigravity cli",
             "la consola de Antigravity CLI como destino propio",
         ),
@@ -11523,6 +11901,31 @@ fn la_ayuda_cubre_las_funcionalidades_de_la_aplicacion() {
             todas_las_guias.contains(buscado),
             "la ayuda de la aplicación no menciona «{buscado}»: falta cubrir {funcionalidad}. \
              Si lo has añadido a documentacion/, añádelo también aquí."
+        );
+    }
+
+    // Dónde queda el expediente de cada envío y con qué archivo se repite. Los nombres se
+    // toman de `textos.rs`, que es lo que la aplicación escribe en el disco: si cambian
+    // allí y la ayuda no, la ayuda mandaría al usuario a buscar una carpeta que no existe.
+    let piezas_del_expediente = [
+        (
+            crate::textos::Texto::CarpetaTrabajoConAgentes,
+            "la carpeta visible del trabajo con agentes",
+        ),
+        (
+            crate::textos::Texto::NombreDeLasInstruccionesDelEnvio,
+            "el archivo con el que se repite un envío",
+        ),
+        (
+            crate::textos::Texto::NombreDeLosDatosDelEnvio,
+            "los datos que se guardan de cada envío",
+        ),
+    ];
+    for (texto, funcionalidad) in piezas_del_expediente {
+        let buscado = texto.en(crate::textos::Idioma::Espanol).to_lowercase();
+        assert!(
+            todas_las_guias.contains(&buscado),
+            "la ayuda de la aplicación no menciona «{buscado}»: falta cubrir {funcionalidad}."
         );
     }
 }
@@ -11731,10 +12134,9 @@ fn el_menu_de_ayuda_cambia_de_idioma_entero() {
 /// número, y su documentación dice que sin eso «la copia de esas dos escrituras seguiría
 /// pisándose, que es justo lo que este módulo existe para evitar».
 ///
-/// Nada lo comprobaba. Lo destapó `cargo-mutants`: **borrar la negación de las dos
-/// comprobaciones `!candidata.exists()` no rompía ninguna de las 154 pruebas**, y con esa
-/// mutación la función devuelve un nombre que ya está ocupado, de modo que la segunda copia
-/// machaca la primera. Quien guarde dos veces en el mismo segundo —dos `Ctrl+S`, o un agente
+/// Nada lo comprobaba: **sin la negación de las dos comprobaciones `!candidata.exists()`
+/// no fallaba ninguna de las 154 pruebas**, y así la función devuelve un nombre que ya está
+/// ocupado, de modo que la segunda copia machaca la primera. Quien guarde dos veces en el mismo segundo —dos `Ctrl+S`, o un agente
 /// escribiendo dos veces— se queda con una sola copia de las dos versiones anteriores.
 #[test]
 fn dos_copias_en_el_mismo_segundo_no_se_pisan() {
@@ -13231,8 +13633,8 @@ fn ninguna_accion_de_la_ci_se_queda_en_un_entorno_retirado() {
     // Y que haya mirado los dos flujos enteros, no uno solo ni ninguno. La igualdad de arriba
     // se cumple sola cuando las dos medidas caen a cero a la vez —renombrar todos los `uses:`,
     // o apuntar a otros archivos—, y entonces la prueba pasaría sin vigilar nada. Este número
-    // está medido sobre los flujos reales: 12 en `ci.yml` y 10 en `publicacion.yml`.
-    const ACCIONES_QUE_HAY_EN_LOS_DOS_FLUJOS: usize = 22;
+    // está medido sobre los flujos reales: 8 en `ci.yml` y 10 en `publicacion.yml`.
+    const ACCIONES_QUE_HAY_EN_LOS_DOS_FLUJOS: usize = 18;
     assert!(
         revisadas >= ACCIONES_QUE_HAY_EN_LOS_DOS_FLUJOS,
         "la comprobación solo ha encontrado {revisadas} acciones entre los dos flujos, y hay \
@@ -13356,7 +13758,7 @@ fn la_lectura_de_permisos_de_flujo_reconoce_los_casos_conocidos() {
 /// Sin un bloque `permissions:`, el token de cada trabajo hereda lo que diga la configuración del
 /// repositorio, que puede incluir escritura: una acción de terceros comprometida podría entonces
 /// empujar código o tocar las Releases. CodeQL lo marcó (`actions/missing-workflow-permissions`)
-/// en los cuatro trabajos de `ci.yml`.
+/// en todos los trabajos de `ci.yml`.
 ///
 /// Los dos flujos dan solo `contents: read` a nivel de flujo. El único trabajo que amplía ese
 /// permiso es `publicar`, de `publicacion.yml`, porque `gh release` escribe en las publicaciones;
@@ -14007,7 +14409,7 @@ fn atender_vigilancia_hasta(
     app: &mut crate::aplicacion::AplicacionMapaMental,
     condicion: impl Fn(&crate::aplicacion::AplicacionMapaMental) -> bool,
 ) {
-    let limite = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    let limite = std::time::Instant::now() + ESPERA_DE_UN_TRABAJO_CON_DISCO;
     while !condicion(app) {
         app.procesar_eventos_de_vigilancia();
         assert!(
@@ -14174,7 +14576,11 @@ fn el_guardado_propio_no_dispara_recarga_por_vigilancia() {
         .expect("iniciar vigilancia del mapa");
 
     // Guardado realizado por MMCelt
-    app.solicitar_guardado(false);
+    app.solicitar_guardar();
+    assert!(
+        crate::ui::guardado_del_mapa::esperar_los_guardados(&mut app),
+        "el guardado propio termina bien"
+    );
 
     std::thread::sleep(std::time::Duration::from_millis(80));
 
@@ -16921,6 +17327,51 @@ fn una_version_mcp_desconocida_no_se_anuncia_como_soportada() {
 // ============================================================================
 
 /// Crea una carpeta única para las pruebas del contexto y la deja lista para canonizar.
+/// Carpeta de trabajo vacía y propia de cada prueba que conecta un agente.
+///
+/// La carpeta temporal del sistema no sirve: guarda restos de otras pruebas con mapas dentro, y
+/// MMCelt no autoriza una carpeta que alberga otros proyectos.
+fn espacio_de_trabajo_de_prueba() -> EspacioDeTrabajoDePrueba {
+    let carpeta = std::env::temp_dir().join(format!(
+        "mmcelt-espacio-de-trabajo-de-prueba-{}",
+        uuid::Uuid::new_v4()
+    ));
+    std::fs::create_dir_all(&carpeta).expect("crear la carpeta de trabajo de prueba");
+    EspacioDeTrabajoDePrueba(carpeta)
+}
+
+/// Carpeta de trabajo propia de una prueba, que se retira al terminar para no dejar restos en la
+/// carpeta temporal del sistema.
+struct EspacioDeTrabajoDePrueba(std::path::PathBuf);
+
+impl std::ops::Deref for EspacioDeTrabajoDePrueba {
+    type Target = std::path::Path;
+
+    fn deref(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl Drop for EspacioDeTrabajoDePrueba {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Crea en `ruta` un archivo disperso de un byte más que el tope de un mapa.
+///
+/// Sirve para probar las lecturas con el tope de verdad: no se escribe nada y el disco no lo
+/// guarda entero, pero su tamaño es el que el sistema declara.
+fn archivo_mayor_que_un_mapa(ruta: &std::path::Path) {
+    if let Some(carpeta) = ruta.parent() {
+        std::fs::create_dir_all(carpeta).expect("crear su carpeta");
+    }
+    let archivo = std::fs::File::create(ruta).expect("crear el archivo disperso");
+    archivo
+        .set_len(crate::storage::BYTES_MAXIMOS_MAPA + 1)
+        .expect("darle tamaño");
+}
+
 fn carpeta_temporal_contexto(nombre: &str) -> std::path::PathBuf {
     let ruta =
         std::env::temp_dir().join(format!("mmcelt-contexto-{nombre}-{}", uuid::Uuid::new_v4()));
@@ -17250,6 +17701,7 @@ fn borrador_de_sesion(
         contexto_mapa: contexto_mapa.to_string(),
         encargo: encargo.to_string(),
         fuentes_nativas: Vec::new(),
+        cabeceras: crate::textos::cabeceras_del_encargo(Idioma::Espanol),
     }
 }
 
@@ -17401,7 +17853,7 @@ fn el_prompt_comun_conserva_orden_y_precedencia() {
         posicion_anterior = posicion + marcador.len();
     }
     assert!(
-        prompt.contains("Correcciones humanas > contrato MMCelt > reglas del proyecto > encargo")
+        prompt.contains("Correcciones humanas > contrato MMCelt > encargo > reglas del proyecto")
     );
 }
 
@@ -17725,9 +18177,9 @@ fn el_expediente_conserva_exactamente_el_prompt_aprobado() {
 #[test]
 fn los_tres_cli_nombran_su_expediente_con_la_identidad_correcta() {
     for (agente, identidad) in [
-        (crate::conectores::IdAgente::ClaudeCode, "claude-code"),
-        (crate::conectores::IdAgente::CodexCli, "codex-cli"),
-        (crate::conectores::IdAgente::Agy, "agy"),
+        (crate::conectores::IdAgente::ClaudeCode, "Claude Code"),
+        (crate::conectores::IdAgente::CodexCli, "Codex CLI"),
+        (crate::conectores::IdAgente::Agy, "Antigravity CLI (agy)"),
     ] {
         let (raiz, contexto, mut borrador) = datos_de_expediente("nombre-expediente-cli");
         borrador.agente = agente;
@@ -17744,9 +18196,11 @@ fn los_tres_cli_nombran_su_expediente_con_la_identidad_correcta() {
             .and_then(|valor| valor.to_str())
             .expect("el nombre del expediente debe ser portable");
         let esperado = format!(
-            "{}-{identidad}-{}",
-            preparada.metadatos.fecha_utc.strftime("%Y%m%dT%H%M%S%.3fZ"),
-            preparada.metadatos.id_sesion
+            "{} {identidad} - mapa",
+            crate::carpeta_de_trabajo::marcas_de_tiempo::marca_del_envio(
+                preparada.metadatos.fecha_utc,
+                &jiff::tz::TimeZone::system()
+            )
         );
 
         assert_eq!(
@@ -17895,7 +18349,7 @@ fn el_expediente_rechaza_un_mapa_fuera_del_proyecto() {
     )
     .is_err());
     assert!(
-        !raiz.join(".mmcelt/sesiones").exists(),
+        sin_expedientes(&raiz),
         "un mapa inválido no debe dejar un expediente parcial"
     );
     std::fs::remove_dir_all(raiz).expect("limpiar expediente");
@@ -17913,7 +18367,7 @@ fn el_expediente_rechaza_un_mapa_interior_que_no_existe() {
     )
     .is_err());
     assert!(
-        !raiz.join(".mmcelt/sesiones").exists(),
+        sin_expedientes(&raiz),
         "un mapa inexistente no debe dejar un expediente parcial"
     );
     std::fs::remove_dir_all(raiz).expect("limpiar expediente");
@@ -18035,8 +18489,14 @@ fn orden_cli_de_prueba(
     let ejecutable =
         crate::lanzador_agentes::confirmar_ejecutable(&agente_detectado, contexto.raiz())
             .expect("confirmar ejecutable de pruebas");
-    let orden = crate::lanzador_agentes::orden_para(agente, ejecutable, &contexto, &sesion)
-        .expect("componer orden");
+    let orden = crate::lanzador_agentes::orden_para(
+        agente,
+        ejecutable,
+        &contexto,
+        &sesion,
+        crate::textos::Idioma::Espanol,
+    )
+    .expect("componer orden");
     (raiz, orden)
 }
 
@@ -18052,7 +18512,10 @@ fn ninguna_orden_cli_contiene_el_prompt_completo() {
         let argumentos = orden.argumentos.join(" ").replace('\\', "/");
         assert!(!argumentos.contains("SECRETO-MUY-LARGO"));
         assert!(!argumentos.contains("whoami"));
-        assert!(argumentos.contains(".mmcelt/sesiones/"));
+        assert!(
+            nombra_la_carpeta_de_envios(&argumentos),
+            "la orden debe apuntar a un envío de la carpeta visible: {argumentos}"
+        );
         std::fs::remove_dir_all(raiz).expect("limpiar orden");
     }
 }
@@ -18065,13 +18528,20 @@ fn agy_recibe_un_prompt_inicial_y_sigue_interactivo() {
     assert_eq!(orden.argumentos.len(), 5);
     assert_eq!(orden.argumentos[0], "--new-project");
     assert_eq!(orden.argumentos[1], "--add-dir");
-    // La orden lleva la raíz canónica: en macOS la carpeta temporal /var es /private/var.
+    // La orden lleva la raíz canónica: la carpeta temporal puede llegar por un enlace simbólico.
     assert_eq!(
         orden.argumentos[2],
         crate::lanzador_agentes::ruta_portable(&raiz.canonicalize().expect("raíz canónica"))
     );
     assert_eq!(orden.argumentos[3], "-i");
-    assert!(orden.argumentos[4].contains("inicio.md"));
+    assert!(
+        crate::textos::Idioma::TODOS
+            .iter()
+            .any(|idioma| orden.argumentos[4]
+                .contains(crate::textos::Texto::NombreDeLasInstruccionesDelEnvio.en(*idioma))),
+        "{}",
+        orden.argumentos[4]
+    );
     assert_eq!(
         orden.directorio,
         raiz.canonicalize().expect("raíz canónica")
@@ -18291,13 +18761,22 @@ fn orden_para_es_exhaustiva_para_los_tres_cli_y_rechaza_conectores_retirados() {
         crate::conectores::IdAgente::Cursor,
         crate::conectores::IdAgente::Windsurf,
     ] {
-        let error =
-            crate::lanzador_agentes::orden_para(no_cli, confirmado.clone(), &contexto, &sesion)
-                .expect_err("los conectores no-CLI deben ser rechazados sin consola compatible");
-        let mensaje_error = format!("{error}");
+        let error = crate::lanzador_agentes::orden_para(
+            no_cli,
+            confirmado.clone(),
+            &contexto,
+            &sesion,
+            crate::textos::Idioma::Espanol,
+        )
+        .expect_err("los conectores no-CLI deben ser rechazados sin consola compatible");
         assert!(
-            mensaje_error.contains("no ofrece una consola compatible"),
-            "{no_cli:?} debe rechazar con consola incompatible, se obtuvo: {mensaje_error}"
+            matches!(
+                error,
+                crate::error::AppError::AgenteNoDisponible {
+                    motivo: crate::error::MotivoAgenteNoDisponible::ConsolaNoCompatible
+                }
+            ),
+            "{no_cli:?} debe rechazar con consola incompatible, se obtuvo: {error}"
         );
     }
     std::fs::remove_dir_all(raiz).expect("limpiar no-cli");
@@ -18564,7 +19043,9 @@ fn preparar_envio_para_prueba(
     {
         app.abrir_aviso_mapa_en_raiz();
     } else if let Err(crate::error::AppError::CarpetaProyectoInvalida {
-        motivo: crate::error::MotivoCarpetaInvalida::AgenteRegistradoParaOtraCarpeta,
+        motivo:
+            crate::error::MotivoCarpetaInvalida::AgenteRegistradoParaOtraCarpeta
+            | crate::error::MotivoCarpetaInvalida::AgenteRegistradoPorOtraCopia,
         ..
     }) = &res
     {
@@ -18603,12 +19084,13 @@ fn iniciar_envio_confirmado_con_para_prueba<E: crate::lanzador_agentes::Ejecutor
     let idioma = app.idioma();
     let proyecto = app.mapa.proyecto.clone();
     let servicios = app.servicios().clone();
+    let escritor = servicios.escritor_de_mapas();
     let servicios_exp = servicios.clone();
     let proyecto_exp = proyecto.clone();
     let mut persistencia_envio = crate::envio_agente_comando::PersistenciaEnvioAplicacion::nuevo(
         move || {
             let ruta = ruta_actual.as_ref()?.clone();
-            servicios.guardar(&proyecto, &ruta).ok()?;
+            escritor(&proyecto, &ruta).ok()?;
             Some(ruta)
         },
         move |ruta_markdown| servicios_exp.exportar(&proyecto_exp, ruta_markdown, idioma),
@@ -18687,6 +19169,7 @@ fn sustituir_el_ejecutable_tras_confirmarlo_cancela_el_lanzamiento() {
         confirmado,
         &contexto,
         &sesion,
+        crate::textos::Idioma::Espanol,
     );
 
     assert!(resultado.is_err(), "un archivo sustituido no debe lanzarse");
@@ -18713,7 +19196,7 @@ fn elegir_enviar_abre_la_vista_previa_sin_guardar_ni_vigilar() {
     assert!(app.agentes.editor_sesion.is_some());
     assert!(app.persistencia.vigilante.is_none());
     assert!(app.persistencia.ruta_actual.is_none());
-    assert!(!raiz.join(".mmcelt/sesiones").exists());
+    assert!(sin_expedientes(&raiz));
     std::fs::remove_dir_all(raiz).expect("limpiar vista previa");
 }
 
@@ -18733,7 +19216,7 @@ fn cancelar_la_vista_previa_no_crea_expediente() {
     crate::envio_agente_comando::cancelar_envio(&mut app.agentes);
 
     assert!(app.agentes.editor_sesion.is_none());
-    assert!(!raiz.join(".mmcelt/sesiones").exists());
+    assert!(sin_expedientes(&raiz));
     std::fs::remove_dir_all(raiz).expect("limpiar vista previa");
 }
 
@@ -18904,11 +19387,12 @@ fn el_encargo_y_las_reglas_persisten_en_disco_al_cerrar_proyecto_e_instrucciones
         "instrucciones-agente.md debe contener las reglas persistidas"
     );
 
+    // Cerrar la ventana no guarda el mapa: la visión cambiada queda como cambio sin guardar.
     let mapa_en_disco =
         crate::storage::cargar_proyecto_de_archivo(&ruta_mapa).expect("recargar mapa");
-    assert_eq!(
+    assert_ne!(
         mapa_en_disco.creator_vision, "Visión modificada para persistencia",
-        "el mapa debe haberse guardado en disco al cerrar"
+        "cerrar la ventana no debe guardar el mapa en disco"
     );
 
     // 2. Comprobación tras REINICIO COMPLETO de la aplicación
@@ -19407,8 +19891,8 @@ fn instrucciones_sin_fuentes_muestran_estado_vacio_y_raiz_exacta() {
         .expect("identificar proyecto");
     // Se canoniza antes de asignar, igual que hace el único punto de verdad del dominio
     // (`sincronizar_espacio_de_trabajo_con_el_mapa`): en entornos donde la ruta cruda no
-    // coincide con la canónica —nombres cortos 8.3 de Windows, `/var` symlink de macOS—, asignar
-    // la ruta cruda rompería la invariante que toda pantalla da por hecha.
+    // coincide con la canónica —nombres cortos 8.3 de Windows, carpetas temporales tras un
+    // enlace simbólico—, asignar la ruta cruda rompería la invariante que toda pantalla da por hecha.
     let raiz_canonica = std::fs::canonicalize(&raiz).expect("canonizar raíz esperada");
     app.agentes.espacio_de_trabajo = raiz_canonica.clone();
     let mut editor = crate::ui::proyecto_ia_modal::cargar_editor_para_prueba(&app)
@@ -19830,10 +20314,10 @@ fn modal_proyecto_ia_sincroniza_editor_si_cambia_el_espacio_de_trabajo() {
     std::fs::remove_dir_all(raiz_b).expect("limpiar carpeta B");
 }
 
-/// Los controles generales (idioma del documento y guardar como reglas comunes)
-/// residen en el pie común de la ventana y son visibles desde las cuatro pestañas.
+/// Los controles generales (idioma del documento y cerrar) residen en el pie común de la
+/// ventana y son visibles desde las cuatro pestañas.
 #[test]
-fn controles_generales_de_idioma_y_reglas_visibles_en_las_cuatro_pestanas() {
+fn controles_generales_de_idioma_y_cierre_visibles_en_las_cuatro_pestanas() {
     use crate::ui::proyecto_ia_modal::{EstadoEditorProyectoIa, PestanaProyectoIa};
 
     let (mut app, _ctx) = crate::arnes_interfaz::aplicacion_de_prueba();
@@ -19849,11 +20333,9 @@ fn controles_generales_de_idioma_y_reglas_visibles_en_las_cuatro_pestanas() {
         nombre_nueva_plantilla: String::new(),
     };
 
-    let controles_generales_exigidos = [
-        Texto::ProyectoIaIdiomaDocumento,
-        Texto::SesionAgenteGuardarReglas,
-        Texto::BotonCerrar,
-    ];
+    // «Guardar como reglas comunes» ya no es general: solo sale en la pestaña Instrucciones, y
+    // lo vigila `guardar_las_reglas_solo_sale_en_la_pestana_instrucciones`.
+    let controles_generales_exigidos = [Texto::ProyectoIaIdiomaDocumento, Texto::BotonCerrar];
 
     for idioma in [Idioma::Espanol, Idioma::Ingles] {
         for pestana in PestanaProyectoIa::TODAS {
@@ -20117,7 +20599,7 @@ fn preparar_envio_admite_un_proyecto_anterior_sin_escribir_identidad() {
         !raiz.join(".mmcelt/configuracion.json").exists(),
         "elegir el agente no confirma ni escribe la identidad"
     );
-    assert!(!raiz.join(".mmcelt/sesiones").exists());
+    assert!(sin_expedientes(&raiz));
     std::fs::remove_dir_all(raiz).expect("limpiar proyecto anterior");
 }
 
@@ -20191,7 +20673,7 @@ fn un_cli_solo_mcp_prepara_la_sesion_sin_inventar_una_consola() {
         "un segundo clic no puede poner otro envío en cola"
     );
 
-    let limite = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    let limite = std::time::Instant::now() + ESPERA_DE_UN_TRABAJO_CON_DISCO;
     while app.agentes.envio == EstadoEnvio::Preparando {
         app.procesar_eventos_de_envio(&ctx);
         assert!(
@@ -20238,7 +20720,7 @@ fn un_fallo_de_preparacion_asincrona_conserva_el_borrador() {
     preparar_envio_para_prueba(&mut app, &agente).expect("preparar vista previa");
 
     assert!(iniciar_envio_confirmado_para_prueba(&mut app, &ctx).expect("poner el trabajo en cola"));
-    let limite = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    let limite = std::time::Instant::now() + ESPERA_DE_UN_TRABAJO_CON_DISCO;
     while app.agentes.envio == EstadoEnvio::Preparando {
         app.procesar_eventos_de_envio(&ctx);
         assert!(std::time::Instant::now() < limite, "el fallo no regresó");
@@ -20262,74 +20744,59 @@ fn un_fallo_de_preparacion_asincrona_conserva_el_borrador() {
     std::fs::remove_dir_all(raiz).expect("limpiar fallo asíncrono");
 }
 
-/// Mide el coste total de una selección visible sobre 10.000 posiciones frente a consultar
-/// un índice por celdas. La medición incluye los dos recorridos completos que el lienzo aún
-/// necesita para jerarquía y ramas; así no se atribuye al índice un ahorro que el fotograma
-/// real no puede obtener.
+/// Cuenta lo que recorre una selección visible sobre 10.000 posiciones con un índice por celdas
+/// y sin él. Las dos incluyen los dos recorridos completos que el lienzo aún necesita para
+/// jerarquía y ramas; así no se atribuye al índice un ahorro que el fotograma real no puede
+/// obtener. Se cuentan las posiciones visitadas en lugar de medir tiempo, para que el resultado no
+/// dependa de la carga de la máquina.
 #[test]
 fn un_indice_espacial_solo_se_anade_si_mejora_un_veinticinco_por_ciento() {
     use std::collections::HashMap;
-    use std::hint::black_box;
-    use std::time::{Duration, Instant};
 
     const LADO: i32 = 100;
-    const REPETICIONES: usize = 80;
+    /// Separación entre posiciones vecinas, en x y en y.
+    const PASO: (i32, i32) = (40, 30);
+    /// Tamaño de cada celda del índice.
+    const CELDA: (i32, i32) = (400, 300);
+    /// La región visible, desde el origen.
+    const VISTA: (i32, i32) = (800, 600);
+    /// Recorridos completos que el fotograma hace siempre: jerarquía y rama.
+    const RECORRIDOS_COMPLETOS: usize = 2;
     let posiciones: Vec<(i32, i32)> = (0..LADO)
-        .flat_map(|x| (0..LADO).map(move |y| (x * 40, y * 30)))
+        .flat_map(|x| (0..LADO).map(move |y| (x * PASO.0, y * PASO.1)))
         .collect();
     let mut indice: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
     for (id, &(x, y)) in posiciones.iter().enumerate() {
-        indice.entry((x / 400, y / 300)).or_default().push(id);
+        let celda = (x / CELDA.0, y / CELDA.1);
+        indice.entry(celda).or_default().push(id);
     }
+    let es_visible = |&(x, y): &(i32, i32)| x <= VISTA.0 && y <= VISTA.1;
 
-    let medir = |con_indice: bool| -> Duration {
-        let inicio = Instant::now();
-        for _ in 0..REPETICIONES {
-            // Jerarquía y cálculo de rama siguen necesitando ver todos los nodos.
-            black_box(
-                posiciones
-                    .iter()
-                    .fold(0_i64, |suma, &(x, y)| suma.wrapping_add((x ^ y) as i64)),
-            );
-            black_box(
-                posiciones
-                    .iter()
-                    .fold(0_i64, |suma, &(x, y)| suma.wrapping_add((x + y) as i64)),
-            );
-            if con_indice {
-                let mut visibles = 0;
-                for x in 0..=2 {
-                    for y in 0..=2 {
-                        visibles += indice.get(&(x, y)).map_or(0, Vec::len);
-                    }
-                }
-                black_box(visibles);
-            } else {
-                let visibles = posiciones
-                    .iter()
-                    .filter(|&&(x, y)| x <= 800 && y <= 600)
-                    .count();
-                black_box(visibles);
-            }
-        }
-        inicio.elapsed()
-    };
-    // Las muestras se intercalan y se compara el mínimo de cada lado: con la batería entera en
-    // paralelo, un pico de carga alarga alguna muestra, pero no acorta ninguna, así que el
-    // mínimo es la medida que menos depende de lo que hagan las demás pruebas.
-    const PARES_DE_MUESTRAS: usize = 9;
-    let mut recorrido = Duration::MAX;
-    let mut indexado = Duration::MAX;
-    for _ in 0..PARES_DE_MUESTRAS {
-        recorrido = recorrido.min(medir(false));
-        indexado = indexado.min(medir(true));
-    }
-    let base = recorrido.as_secs_f64();
-    let mejora = (base - indexado.as_secs_f64()) / base;
+    let visibles_sin_indice = posiciones
+        .iter()
+        .filter(|&posicion| es_visible(posicion))
+        .count();
+    let candidatos: Vec<usize> = (0..=VISTA.0 / CELDA.0)
+        .flat_map(|x| (0..=VISTA.1 / CELDA.1).map(move |y| (x, y)))
+        .filter_map(|celda| indice.get(&celda))
+        .flatten()
+        .copied()
+        .collect();
+    let visibles_con_indice = candidatos
+        .iter()
+        .filter(|&&id| es_visible(&posiciones[id]))
+        .count();
+    assert_eq!(
+        visibles_con_indice, visibles_sin_indice,
+        "el índice no da las mismas posiciones visibles que el recorrido"
+    );
 
+    let recorrido = (RECORRIDOS_COMPLETOS + 1) * posiciones.len();
+    let indexado = RECORRIDOS_COMPLETOS * posiciones.len() + candidatos.len();
+    let mejora = (recorrido - indexado) as f64 / recorrido as f64;
     assert!(
         mejora >= 0.25,
-        "el índice espacial está implementado, pero la mejor muestra solo mejora un {:.1}%; por debajo del umbral que justifica mantenerlo",
+        "el índice espacial está implementado, pero solo ahorra un {:.1}% de lo recorrido; por debajo del umbral que justifica mantenerlo",
         mejora * 100.0
     );
 }
@@ -20364,7 +20831,7 @@ fn confirmar_envio_respeta_guardar_exportar_expediente_lanzar_y_vigilar() {
                 "el expediente debe existir antes de lanzar"
             );
             let metadatos: MetadatosSesion = serde_json::from_slice(
-                &std::fs::read(inicio.with_file_name("sesion.json")).expect("leer expediente"),
+                &std::fs::read(datos_junto_a(&inicio)).expect("leer expediente"),
             )
             .expect("deserializar expediente");
             assert_eq!(metadatos.estado, EstadoLanzamiento::Preparado);
@@ -20515,6 +20982,7 @@ fn el_envio_es_un_caso_de_uso_independiente_de_la_interfaz() {
                 EstadoLanzamiento::Preparado => "estado:Preparado",
                 EstadoLanzamiento::Iniciado => "estado:Iniciado",
                 EstadoLanzamiento::Fallido => "estado:Fallido",
+                EstadoLanzamiento::Terminado => "estado:Terminado",
             });
             sesion.metadatos.estado = estado;
             Ok(())
@@ -20564,6 +21032,8 @@ fn el_envio_es_un_caso_de_uso_independiente_de_la_interfaz() {
                 fuentes_nativas_detectadas: Vec::new(),
                 prompt_bytes: 0,
                 estado: EstadoLanzamiento::Preparado,
+                encargo: String::new(),
+                terminado_utc: None,
             },
         }
     }
@@ -20680,17 +21150,16 @@ fn el_envio_es_un_caso_de_uso_independiente_de_la_interfaz() {
 ///
 /// - Los **comunes** son nombres propios, siglas y rutas de disco. Se escriben igual en los seis
 ///   idiomas y se buscan respetando mayúsculas: `API` en mayúsculas no lo satisface el «api» que
-///   esconden «rapid» o «capital», y `macOS` no lo satisface un «macos» escrito de cualquier
-///   manera.
+///   esconden «rapid» o «capital», y `MCP` no lo satisface un «mcp» escrito en minúsculas.
 /// - Los **propios de cada idioma** son las seis ideas que sí hay que traducir. Se buscan en
 ///   minúsculas porque una de ellas puede abrir frase.
 #[test]
 fn la_ayuda_del_envio_neutral_cubre_el_recorrido_en_los_seis_idiomas() {
-    use crate::textos::Idioma;
+    use crate::textos::{Idioma, Texto};
     use crate::ui::help_system::TemaDeAyuda;
 
     // (qué buscar tal cual, qué obliga a explicar)
-    const COMUNES: [(&str, &str); 11] = [
+    const COMUNES: [(&str, &str); 7] = [
         (
             "Claude Code",
             "la consola oficial de Anthropic como destino",
@@ -20705,24 +21174,31 @@ fn la_ayuda_del_envio_neutral_cubre_el_recorrido_en_los_seis_idiomas() {
             "la vía por la que el agente devuelve trabajo al mapa",
         ),
         (
-            ".mmcelt/sesiones",
-            "dónde queda el expediente de cada envío",
-        ),
-        (
-            "inicio.md",
-            "el prompt exacto con el que se repite la sesión",
-        ),
-        (
-            "sesion.json",
-            "los datos no secretos que acompañan al prompt",
-        ),
-        (
             "API",
             "que MMCelt no usa ninguna API de pago y se apoya en la sesión ya autenticada del CLI",
         ),
         ("Windows", "una de las dos plataformas comprobadas"),
         ("Linux", "la otra plataforma comprobada"),
-        ("macOS", "la plataforma que todavía no se afirma"),
+    ];
+
+    // (nombre localizado que buscar tal cual, qué obliga a explicar)
+    const EXPEDIENTE: [(Texto, &str); 4] = [
+        (
+            Texto::CarpetaTrabajoConAgentes,
+            "la carpeta visible donde queda el expediente de cada envío",
+        ),
+        (
+            Texto::CarpetaDeLosEnvios,
+            "la carpeta con un expediente por envío",
+        ),
+        (
+            Texto::NombreDeLasInstruccionesDelEnvio,
+            "el prompt exacto con el que se repite el envío",
+        ),
+        (
+            Texto::NombreDeLosDatosDelEnvio,
+            "los datos no secretos que acompañan al prompt",
+        ),
     ];
 
     // (qué buscar en minúsculas, qué obliga a explicar)
@@ -20800,6 +21276,16 @@ fn la_ayuda_del_envio_neutral_cubre_el_recorrido_en_los_seis_idiomas() {
                  falta explicar {explicado}"
             );
         }
+        // El expediente de cada envío se nombra en el idioma de la interfaz: se busca con el
+        // nombre que la aplicación escribe de verdad en el disco para ese idioma.
+        for (texto, explicado) in EXPEDIENTE {
+            let buscado = texto.en(idioma);
+            assert!(
+                guia.contains(buscado),
+                "la guía de «Enviar a...» en {idioma:?} no menciona «{buscado}»: \
+                 falta explicar {explicado}"
+            );
+        }
         let guia_en_minusculas = guia.to_lowercase();
         for (buscado, explicado) in propios_de(idioma) {
             assert!(
@@ -20815,13 +21301,90 @@ fn la_ayuda_del_envio_neutral_cubre_el_recorrido_en_los_seis_idiomas() {
 fn metadatos_del_unico_expediente(
     raiz: &std::path::Path,
 ) -> crate::sesiones_agentes::MetadatosSesion {
-    let carpetas: Vec<_> = std::fs::read_dir(raiz.join(".mmcelt/sesiones"))
-        .expect("listar expedientes")
-        .map(|entrada| entrada.expect("entrada de expediente").path())
-        .collect();
-    assert_eq!(carpetas.len(), 1, "debe existir un único expediente");
-    serde_json::from_slice(&std::fs::read(carpetas[0].join("sesion.json")).expect("leer metadatos"))
+    let archivos = crate::sesiones_agentes::carpeta_del_envio::archivos_de_datos_existentes(raiz)
+        .expect("listar expedientes");
+    assert_eq!(archivos.len(), 1, "debe existir un único expediente");
+    serde_json::from_slice(&std::fs::read(&archivos[0]).expect("leer metadatos"))
         .expect("deserializar metadatos")
+}
+
+/// Las copias de seguridad de un archivo de la carpeta de trabajo `raiz` que hay en la carpeta
+/// de copias de su carpeta visible, con los nombres en cualquier idioma.
+///
+/// # Parámetros
+/// - `original`: la ruta del archivo copiado, relativa a `raiz`, como `plan.mmcelt`.
+fn copias_de_seguridad_de(raiz: &std::path::Path, original: &str) -> Vec<std::path::PathBuf> {
+    use crate::carpeta_de_trabajo::copias_de_los_mapas::{
+        destino_de_la_copia, orden_si_es_copia_de,
+    };
+    use crate::textos::Texto;
+    let destino =
+        destino_de_la_copia(std::path::Path::new(original)).expect("el original tiene nombre");
+    let mut copias = Vec::new();
+    for visible in
+        crate::carpeta_de_trabajo::rutas_existentes(raiz, Texto::CarpetaTrabajoConAgentes)
+    {
+        for carpeta in crate::carpeta_de_trabajo::rutas_existentes(
+            &visible,
+            Texto::CarpetaDeLasCopiasDeSeguridad,
+        ) {
+            let Ok(entradas) = std::fs::read_dir(carpeta.join(&destino.subcarpeta)) else {
+                continue;
+            };
+            copias.extend(
+                entradas
+                    .flatten()
+                    .map(|entrada| entrada.path())
+                    .filter(|ruta| {
+                        ruta.file_name()
+                            .and_then(|nombre| nombre.to_str())
+                            .and_then(|nombre| {
+                                orden_si_es_copia_de(nombre, &destino.prefijo, &destino.extension)
+                            })
+                            .is_some()
+                    }),
+            );
+        }
+    }
+    copias
+}
+
+/// Dice si un proyecto de prueba no tiene ningún expediente de envío: ni carpeta visible para
+/// la persona, en ningún idioma, ni la carpeta de expedientes de las versiones anteriores.
+fn sin_expedientes(raiz: &std::path::Path) -> bool {
+    !raiz.join(".mmcelt/sesiones").exists()
+        && crate::carpeta_de_trabajo::rutas_existentes(
+            raiz,
+            crate::textos::Texto::CarpetaTrabajoConAgentes,
+        )
+        .is_empty()
+}
+
+/// Dice si un texto nombra la carpeta de envíos de la carpeta visible, en algún idioma, con
+/// barras normales.
+fn nombra_la_carpeta_de_envios(texto: &str) -> bool {
+    use crate::textos::{Idioma, Texto};
+    Idioma::TODOS.iter().any(|idioma| {
+        texto.contains(&format!(
+            "{}/{}/",
+            Texto::CarpetaTrabajoConAgentes.en(*idioma),
+            Texto::CarpetaDeLosEnvios.en(*idioma)
+        ))
+    })
+}
+
+/// El archivo de datos que acompaña a las instrucciones de un envío, en la misma carpeta.
+fn datos_junto_a(instrucciones: &std::path::Path) -> std::path::PathBuf {
+    let carpeta = instrucciones.parent().expect("carpeta del envío");
+    std::fs::read_dir(carpeta)
+        .expect("listar el envío")
+        .map(|entrada| entrada.expect("entrada del envío").path())
+        .find(|ruta| {
+            ruta.file_name()
+                .and_then(|nombre| nombre.to_str())
+                .is_some_and(crate::sesiones_agentes::carpeta_del_envio::es_archivo_de_datos)
+        })
+        .expect("el envío debe tener sus datos")
 }
 
 /// La conexión cruzada se llamaba de dos maneras distintas dentro de la misma interfaz.
@@ -20892,14 +21455,14 @@ fn la_conexion_cruzada_se_llama_igual_en_toda_la_interfaz() {
 
 /// El programa no miraba en qué idioma está el sistema: abría siempre en castellano.
 ///
-/// Se vio el 2026-08-30 en una captura de macOS: un Mac configurado en inglés abrió MMCelt
-/// en español. No es un defecto de macOS —`Idioma` llevaba `#[default] Espanol` y no había
-/// detección en ninguna parte—, así que afectaba a los tres sistemas y a la primera
+/// Se vio el 2026-08-30 en una captura: un equipo configurado en inglés abrió MMCelt en
+/// español. No era un defecto de ese equipo —`Idioma` llevaba `#[default] Espanol` y no había
+/// detección en ninguna parte—, así que afectaba a todos los sistemas y a la primera
 /// impresión de cualquiera que no hable castellano.
 ///
 /// Esta prueba fija cómo se interpreta la etiqueta que declara el sistema. Hay que aceptar
 /// las dos notaciones que llegan en la práctica: la de Windows, `es-ES`, y la POSIX de
-/// Linux y macOS, `es_ES.UTF-8`, que además arrastra codificación y a veces modificador.
+/// Linux, `es_ES.UTF-8`, que además arrastra codificación y a veces modificador.
 #[test]
 fn el_idioma_del_sistema_se_reconoce_en_las_dos_notaciones() {
     use crate::textos::Idioma;
@@ -22448,8 +23011,9 @@ fn el_temporizador_respeta_el_intervalo_elegido_y_no_el_de_fabrica() {
 /// # Qué cubre esta prueba, y qué cubre su hermana
 ///
 /// Esta vigila el **tope**: que ningún panel supere su `max_size` declarado, en tres
-/// resoluciones y con la ayuda abierta y cerrada. Verificada por mutación —subiendo el máximo
-/// del inspector, cae—, así que mide lo que dice medir.
+/// resoluciones y con la ayuda abierta y cerrada. La ruta larguísima del nodo empuja el
+/// inspector hasta su tope, así que si alguien sube el máximo del inspector por encima de
+/// `MAXIMO_DECLARADO`, el panel lo sigue y la prueba cae: mide lo que dice medir.
 ///
 /// La reproducción del defecto de la 0.8.1 la hace
 /// [`ninguna_fila_del_inspector_ensancha_el_panel_fotograma_tras_fotograma`], y hace falta
@@ -22648,9 +23212,9 @@ fn solo_los_modulos_autorizados_preguntan_donde_viven_los_datos_del_usuario() {
 /// lo largo de varios fotogramas seguidos sobre el mismo contexto. Un panel sano mide
 /// siempre lo mismo; uno que desborda, crece en cada pase.
 ///
-/// # Verificación por mutación
+/// # Qué la hace fallar
 ///
-/// Se la ha visto fallar. Reponiendo la causa en `ui::sidebar::dibujar_la_ruta_del_archivo`
+/// El defecto que vigila. Reponiendo la causa en `ui::sidebar::dibujar_la_ruta_del_archivo`
 /// —quitar el `with_layout(right_to_left)` y dejar el `TextEdit` antes del botón dentro del
 /// `ui.horizontal`—, cae en el fotograma 2 con «pasó de [360.0] a [381.25, 369.0]».
 /// Restaurado el orden correcto, vuelve a verde.
@@ -22764,7 +23328,14 @@ fn las_operaciones_del_hilo_de_la_interfaz_siguen_costando_milisegundos() {
 
     /// Tope para el escaneo de una carpeta de código. Medido: 21-53 ms.
     const TOPE_ESCANEO: std::time::Duration = std::time::Duration::from_millis(2_000);
-    /// Tope para guardar el mapa en disco. Medido: 2,5-2,7 ms.
+    /// Tope para el trabajo del código al guardar el mapa: serializarlo y entregarlo al sistema
+    /// de archivos. Medido: 2,5-2,7 ms con el disco incluido.
+    ///
+    /// Se mide sobre un sistema de archivos en memoria. La latencia del disco no es del código y
+    /// varía de un equipo a otro: en la máquina de pruebas de Windows, sincronizar el archivo
+    /// con el disco llegó a tardar 7,3 s con esta prueba sola. Esa latencia importa, y no la
+    /// vigila un tope de tiempo sino la prueba de que el guardado no la hace esperar al
+    /// fotograma (guardado en segundo plano).
     const TOPE_GUARDADO: std::time::Duration = std::time::Duration::from_millis(500);
     /// Tope para componer el documento que se le entrega a la IA. Medido: 1,5 ms.
     const TOPE_EXPORTACION: std::time::Duration = std::time::Duration::from_millis(500);
@@ -22799,9 +23370,17 @@ fn las_operaciones_del_hilo_de_la_interfaz_siguen_costando_milisegundos() {
     let escaneo = inicio.elapsed();
 
     let destino = raiz.join("medicion.mmcelt");
+    let en_memoria = ArchivosEnMemoria::nuevo();
     let inicio = Instant::now();
-    crate::storage::guardar_proyecto_en_archivo(&proyecto, &destino).expect("no se pudo guardar");
+    crate::storage::guardar_proyecto_con(&en_memoria, &proyecto, &destino)
+        .expect("no se pudo guardar");
     let guardado = inicio.elapsed();
+    // Si el guardado no escribiera nada, sería instantáneo y la prueba no mediría nada.
+    assert!(
+        crate::storage::SistemaDeArchivos::leer(&en_memoria, &destino)
+            .is_ok_and(|bytes| bytes.len() > proyecto.nodes.len()),
+        "el guardado no entregó el mapa al sistema de archivos: no se está midiendo nada"
+    );
 
     let inicio = Instant::now();
     let markdown = crate::ai_export::exportar_markdown_para_ia(&proyecto, Idioma::Espanol);
@@ -22827,7 +23406,7 @@ fn las_operaciones_del_hilo_de_la_interfaz_siguen_costando_milisegundos() {
     );
     assert!(
         guardado < TOPE_GUARDADO,
-        "guardar el mapa costó {guardado:?}, por encima del tope de {TOPE_GUARDADO:?}. El          autoguardado lo hace solo cada pocos minutos y sin avisar: si tarda, la aplicación se          queda quieta sin que el usuario haya pedido nada"
+        "el código del guardado costó {guardado:?} sin contar el disco, por encima del tope          de {TOPE_GUARDADO:?}. El autoguardado lo hace solo cada pocos minutos y sin avisar: si          tarda, la aplicación se queda quieta sin que el usuario haya pedido nada"
     );
     assert!(
         exportacion < TOPE_EXPORTACION,
@@ -23528,8 +24107,8 @@ fn consentir_una_fuente_acepta_la_que_se_pulso_y_no_otra() {
             .unwrap_or(false)
     };
 
-    // Se pulsa AGENTS.md **a propósito**: una mutación que fijara "CLAUDE.md" pasaría
-    // desapercibida si la prueba pulsara justo esa.
+    // Se pulsa AGENTS.md **a propósito**: un fallo que dejara fijo "CLAUDE.md" pasaría
+    // desapercibido si la prueba pulsara justo esa.
     for (pulsada, la_otra) in [("AGENTS.md", "CLAUDE.md"), ("CLAUDE.md", "AGENTS.md")] {
         let mut editor = cargar_editor_para_prueba(&app).expect("cargar editor");
         editor.pestana = PestanaProyectoIa::Instrucciones;
@@ -23581,7 +24160,7 @@ fn consentir_una_fuente_acepta_la_que_se_pulso_y_no_otra() {
 
 /// Comprueba que las plantillas personalizadas de usuario residen en Preferencias y
 /// quedan estrictamente excluidas del Markdown exportado (_AI.md), donde solo deben figurar
-/// las tres plantillas de serie (P3-B).
+/// las plantillas de serie (P3-B).
 #[test]
 fn las_plantillas_de_usuario_no_se_cuelan_en_el_markdown_exportado() {
     let (mut app, _ctx) = crate::arnes_interfaz::aplicacion_de_prueba();
@@ -23626,7 +24205,7 @@ fn las_plantillas_de_usuario_no_se_cuelan_en_el_markdown_exportado() {
             !md.contains(contenido_secreto),
             "el markdown exportado en {idioma:?} contiene el contenido de la plantilla de usuario"
         );
-        // Debe contener exclusivamente las 3 de serie
+        // Debe contener exclusivamente las de serie
         for de_serie in crate::ai_export::PlantillaEncargo::TODAS {
             assert!(
                 md.contains(de_serie.encabezado_markdown(idioma)),
@@ -23711,7 +24290,8 @@ fn guardar_y_aplicar_plantillas_de_usuario_en_pestana_plantillas() {
     editor.encargo = "Texto borrador temporal".to_owned();
 
     // 4. Cambiar el índice seleccionado NO debe alterar el encargo hasta que se pulse «Aplicar»
-    editor.indice_plantilla_seleccionada = 3; // Corresponde a la primera plantilla de usuario (después de las 3 de serie)
+    // La primera plantilla de usuario va justo después de las de serie.
+    editor.indice_plantilla_seleccionada = crate::ai_export::PlantillaEncargo::TODAS.len();
     assert_eq!(
         editor.encargo, "Texto borrador temporal",
         "cambiar el desplegable sin aplicar no debe modificar el encargo"
@@ -24523,7 +25103,7 @@ fn declinar_el_traslado_conserva_el_mapa_en_solo_lectura_sin_datos_ajenos() {
 
     // Guardar directamente en la raíz está bloqueado y reabre la guía
     assert!(
-        !app.solicitar_guardado(false),
+        !app.solicitar_guardar(),
         "guardar normal en la raíz debe rechazarse"
     );
     assert!(
@@ -24622,7 +25202,7 @@ fn en_solo_lectura_no_se_escribe_nada_en_disco() {
 
     // 1. Guardar normal está bloqueado y devuelve false
     assert!(
-        !app.solicitar_guardado(false),
+        !app.solicitar_guardar(),
         "guardar normal debe devolver false en solo lectura"
     );
 
@@ -24718,8 +25298,20 @@ fn trasladar_a_una_carpeta_recupera_la_edicion_y_el_guardado() {
 
     // Y el guardado normal sí funciona
     assert!(
-        app.solicitar_guardado(false),
+        app.solicitar_guardar(),
         "trasladado a proyecto, el guardado normal debe funcionar"
+    );
+    // El mapa se escribe en segundo plano: se espera a que llegue antes de mirarlo y de
+    // borrar la carpeta, en la que el trabajador todavía puede estar escribiendo.
+    assert!(
+        crate::ui::guardado_del_mapa::esperar_los_guardados(&mut app),
+        "el guardado tras el traslado sale bien"
+    );
+    let en_disco = cargar_proyecto_de_archivo(&ruta_resultado).expect("leer el mapa trasladado");
+    assert_eq!(
+        en_disco.nodes.len(),
+        nodos_antes + 1,
+        "el archivo trasladado lleva el nodo añadido"
     );
 
     std::fs::remove_dir_all(temp_dir).expect("limpiar temp");
@@ -25026,12 +25618,18 @@ fn guardar_como_en_otra_carpeta_ofrece_dos_salidas() {
     app1.sustituir_el_mapa_abierto(proyecto1, Some(ruta_origen.clone()), "Abierto");
     app1.agentes_mut().espacio_de_trabajo = carpeta_origen.clone();
 
-    crate::guardado_como::ejecutar_guardado_como(
-        &mut app1,
-        &ruta_destino,
-        crate::guardado_como::AccionGuardarComo::GuardarCopiaEnDestino,
-    )
-    .expect("guardar copia exitoso");
+    assert!(
+        crate::guardado_como::ejecutar_guardado_como(
+            &mut app1,
+            &ruta_destino,
+            crate::guardado_como::AccionGuardarComo::GuardarCopiaEnDestino,
+        ),
+        "guardar copia exitoso"
+    );
+    assert!(
+        crate::ui::guardado_del_mapa::esperar_los_guardados(&mut app1),
+        "guardar copia exitoso"
+    );
 
     assert_eq!(
         app1.persistencia().ruta_actual,
@@ -25057,12 +25655,18 @@ fn guardar_como_en_otra_carpeta_ofrece_dos_salidas() {
     app2.agentes_mut().espacio_de_trabajo = carpeta_origen.clone();
 
     let ruta_nueva_trabajo = carpeta_destino.join("mapa_nuevo_trabajo.mmcelt");
-    crate::guardado_como::ejecutar_guardado_como(
-        &mut app2,
-        &ruta_nueva_trabajo,
-        crate::guardado_como::AccionGuardarComo::GuardarYTrabajarEnCarpetaNueva,
-    )
-    .expect("guardar y trabajar en carpeta nueva exitoso");
+    assert!(
+        crate::guardado_como::ejecutar_guardado_como(
+            &mut app2,
+            &ruta_nueva_trabajo,
+            crate::guardado_como::AccionGuardarComo::GuardarYTrabajarEnCarpetaNueva,
+        ),
+        "guardar y trabajar en carpeta nueva exitoso"
+    );
+    assert!(
+        crate::ui::guardado_del_mapa::esperar_los_guardados(&mut app2),
+        "guardar y trabajar en carpeta nueva exitoso"
+    );
 
     assert_eq!(
         app2.persistencia().ruta_actual,
@@ -25136,12 +25740,18 @@ fn trabajar_en_una_carpeta_nueva_resuelve_los_cambios_pendientes_antes_de_cerrar
     assert_eq!(app.mapa().proyecto.nodes.len(), 2);
 
     // Ejecutamos Guardar y trabajar en la carpeta nueva
-    crate::guardado_como::ejecutar_guardado_como(
-        &mut app,
-        &ruta_nueva,
-        crate::guardado_como::AccionGuardarComo::GuardarYTrabajarEnCarpetaNueva,
-    )
-    .expect("guardado como nueva carpeta exitoso");
+    assert!(
+        crate::guardado_como::ejecutar_guardado_como(
+            &mut app,
+            &ruta_nueva,
+            crate::guardado_como::AccionGuardarComo::GuardarYTrabajarEnCarpetaNueva,
+        ),
+        "guardado como nueva carpeta exitoso"
+    );
+    assert!(
+        crate::ui::guardado_del_mapa::esperar_los_guardados(&mut app),
+        "guardado como nueva carpeta exitoso"
+    );
 
     // Verificamos que el archivo origen en disco se guardó y contiene los cambios pendientes (2 nodos)
     let proyecto_en_disco_origen =
@@ -26808,7 +27418,11 @@ fn recolocado_por_la_disposicion(proyecto: &crate::model::Proyecto) -> crate::mo
 /// La caja de un nodo, con el mismo estimador que usa el dibujado.
 fn caja_de(proyecto: &crate::model::Proyecto, id: uuid::Uuid) -> egui::Rect {
     let nodo = &proyecto.nodes[&id];
-    let (ancho, alto) = crate::layout::estimar_tamano_del_nodo(&nodo.title, nodo.tags.len());
+    let (ancho, alto) = crate::layout::estimar_tamano_del_nodo(
+        &nodo.title,
+        nodo.tags.len(),
+        nodo.parent_id.is_none(),
+    );
     egui::Rect::from_center_size(
         egui::pos2(nodo.pos[0], nodo.pos[1]),
         egui::vec2(ancho, alto),
@@ -27751,7 +28365,8 @@ fn ningun_icono_pisa_a_otro_en_ninguna_tarjeta() {
     for titulo in titulos {
         for con_notas in [false, true] {
             for etiquetas in [0, 1] {
-                let (ancho, alto) = crate::layout::estimar_tamano_del_nodo(titulo, etiquetas);
+                let (ancho, alto) =
+                    crate::layout::estimar_tamano_del_nodo(titulo, etiquetas, false);
                 for zoom in [0.5, 1.0, 2.0] {
                     let caja = egui::Rect::from_min_size(
                         egui::pos2(100.0, 100.0),
@@ -27868,7 +28483,11 @@ fn zona_en_pantalla(
     use crate::ui::canvas::{calcular_indicadores_del_nodo, zonas_de_los_iconos};
     let nodo = &app.mapa.proyecto.nodes[&id];
     let zoom = app.lienzo.vista.zoom;
-    let (ancho, alto) = crate::layout::estimar_tamano_del_nodo(&nodo.title, nodo.tags.len());
+    let (ancho, alto) = crate::layout::estimar_tamano_del_nodo(
+        &nodo.title,
+        nodo.tags.len(),
+        nodo.parent_id.is_none(),
+    );
     let caja =
         egui::Rect::from_center_size(centro_en_pantalla(app, id), egui::vec2(ancho, alto) * zoom);
     let indicadores = calcular_indicadores_del_nodo(nodo.priority, nodo.review_status);
@@ -28784,8 +29403,8 @@ fn nombre_del_programa(orden: &str) -> String {
 }
 
 /// El orden de búsqueda sigue las fuentes oficiales de cada instalador: en Windows, primero la
-/// carpeta del instalador bajo `%LOCALAPPDATA%` (Codex y agy) y después `~/.local/bin`; en macOS
-/// y Linux, `~/.local/bin`. Se comprueban los dos sistemas desde cualquiera, porque el sistema es
+/// carpeta del instalador bajo `%LOCALAPPDATA%` (Codex y agy) y después `~/.local/bin`; en Linux,
+/// `~/.local/bin`. Se comprueban los dos sistemas desde cualquiera, porque el sistema es
 /// un dato y no un `cfg!`.
 #[test]
 fn las_rutas_candidatas_siguen_las_carpetas_de_los_instaladores_oficiales() {
@@ -28854,7 +29473,7 @@ fn las_rutas_candidatas_siguen_las_carpetas_de_los_instaladores_oficiales() {
         assert_eq!(
             rutas_candidatas(id, &unix),
             vec![unir(personal, &[".local", "bin", orden])],
-            "en macOS y Linux {orden} solo se busca en ~/.local/bin antes del PATH"
+            "en Linux {orden} solo se busca en ~/.local/bin antes del PATH"
         );
     }
     assert!(rutas_candidatas(IdAgente::ClaudeDesktop, &windows).is_empty());

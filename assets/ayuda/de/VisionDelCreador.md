@@ -95,8 +95,8 @@ die Ihr Profil dauerhaft in `.mmcelt/instrucciones-agente.md` festhält. Die Vor
 Schaltflächen: `Abbrechen`, das den Vorgang rückstandsfrei schließt, und die, die den Agenten startet.
 
 **Lesen Sie die Vorschau mindestens einmal.** Ändern sich Map, Regeln oder eine Quelldatei nach dem Öffnen der
-Bestätigung, stuft MMCelt diese als abgelaufen ein und verlangt eine erneute Prüfung. Dadurch erhalten `inicio.md`
-und der Agent exakt dieselben Daten, die Sie auf dem Bildschirm geprüft haben.
+Bestätigung, stuft MMCelt diese als abgelaufen ein und verlangt eine erneute Prüfung. Dadurch erhalten die Datei mit den
+vollständigen Anweisungen des Versands und der Agent exakt dieselben Daten, die Sie auf dem Bildschirm geprüft haben.
 
 ### 🤔 Wenn Sie bisher noch nicht so gearbeitet haben
 

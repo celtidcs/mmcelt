@@ -52,11 +52,11 @@
 //!
 //!    Tiene **una** excepción, `mmcelt_sync_ai_progress`, que actualiza el mapa una y otra
 //!    vez conforme avanza el trabajo; dejar una copia por cada informe de progreso llenaría
-//!    la carpeta del usuario de archivos que no ha pedido. Esa herramienta no borra nodos
-//!    —solo actualiza los que encuentra y añade los que faltan—, no puede retirar un
-//!    descarte ni firmar una aprobación, así que lo que puede estropear está acotado. La
-//!    excepción está escrita en el código, en [`PoliticaDeCopia`], y no se puede pedir desde
-//!    fuera.
+//!    la carpeta del usuario de archivos que no ha pedido. Esa herramienta solo borra hojas
+//!    que escribió la IA y que nadie ha tocado —el resto lo actualiza o lo añade—, no puede
+//!    retirar un descarte ni firmar una aprobación, así que lo que puede estropear está
+//!    acotado. La excepción está escrita en el código, en [`PoliticaDeCopia`], y no se puede
+//!    pedir desde fuera.
 //!
 //!    Hubo una segunda: el argumento `overwrite`, que el esquema definía como «pisa el
 //!    archivo existente sin conservar copia» y se justificaba como «una decisión explícita
@@ -78,58 +78,68 @@ use super::actualizaciones::{
 };
 use super::argumentos::{
     ArgumentosCrearMapa, ArgumentosExportar, ArgumentosLeerMapa, ArgumentosSinContenido,
-    ArgumentosSincronizar, ReferenciaNodoPrestada,
+    ArgumentosSincronizar, ReferenciaIncompleta, ReferenciaNodoPrestada,
 };
+use super::ediciones::{self, BorradoRechazado, CambioNoValido};
 use super::error::ErrorHerramienta;
 use super::protocolo::{self, ErrorJsonRpc, ParametrosMcp, PeticionJsonRpc};
 use super::seguridad::{
-    escribir_con_respaldo, espacio_de_trabajo, preparar_devolucion, publicar_devolucion,
-    validar_ruta, PoliticaDeCopia, UsoDeLaRuta,
+    es_carpeta_para_personas, escribir_con_respaldo, espacio_de_trabajo, preparar_devolucion,
+    publicar_devolucion, validar_ruta, PoliticaDeCopia, UsoDeLaRuta,
 };
 use super::EspacioMcp;
 use crate::ai_export::exportar_markdown_para_ia;
 use crate::devolucion_agentes::OperacionDevolucion;
 use crate::model::{EstadoNodo, PrioridadNodo, Proyecto, TipoRelacion};
-use crate::textos::{Idioma, Texto};
+use crate::textos::{componer_para_el_agente, Idioma, Texto, TextoAgente};
 use serde_json::{json, Value};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 
-/// El idioma en que este servidor escribe los documentos Markdown que deja en el disco.
+/// El idioma en que este servidor habla al agente: sus respuestas, la descripción de las
+/// herramientas, el saludo y los documentos Markdown que deja en el disco.
 ///
 /// # De dónde sale
 ///
-/// De la inyección de entorno `MMCELT_IDIOMA` si está presente (para pruebas del sistema),
-/// o de las preferencias del usuario guardadas en disco. El servidor corre sin ventana
-/// —lo lanza el agente de IA por su cuenta—, así que en producción lo lee del archivo
-/// de preferencias, igual que haría la aplicación al arrancar.
+/// Por este orden:
 ///
-/// # Por qué se lee una sola vez en producción
+/// 1. De la inyección de entorno `MMCELT_IDIOMA`, si trae un idioma que el programa habla (la
+///    usan las pruebas del sistema).
+/// 2. Del idioma del documento para la IA del proyecto de `MMCELT_WORKSPACE`, guardado en su
+///    `.mmcelt/configuracion-agente.json`. Es el mismo que usa la aplicación al enviar el mapa a
+///    un agente, así que el agente recibe todo en una sola lengua.
+/// 3. Si el proyecto no eligió ninguno, o no hay proyecto, o su configuración no se puede leer,
+///    del idioma de la interfaz guardado en las preferencias, igual que haría la aplicación al
+///    arrancar. El fallo de lectura se registra una vez.
 ///
-/// Porque el idioma no cambia mientras el proceso vive, y este servidor reescribe el `_AI.md`
-/// en cada informe de progreso de un agente. Leer el archivo de preferencias en cada llamada
-/// sería una lectura de disco por herramienta invocada, sin ganar nada. La inyección por
-/// variable de entorno se comprueba antes para que las pruebas puedan fijar el idioma sin
-/// contaminar la caché estática de preferencias.
+/// # Por qué no se lee una sola vez
+///
+/// El servidor vive tanto como la sesión del agente, y la persona puede cambiar el idioma en
+/// MMCelt mientras tanto: antes se fijaba al arrancar y el cambio no se notaba hasta reiniciar
+/// la sesión. Tampoco se leen los dos archivos en cada llamada, porque este servidor reescribe
+/// el `_AI.md` en cada informe de progreso: se recuerda lo leído y se vuelve a leer solo cuando
+/// cambian la fecha o el tamaño de alguno de ellos (ver [`super::idioma::idioma_guardado`]).
 ///
 /// # Devuelve
-/// El idioma elegido por el usuario o inyectado por entorno. Si las preferencias no se
-/// pueden leer, el que trae de fábrica el programa.
+/// El idioma inyectado, el del documento del proyecto o el de las preferencias. Si las
+/// preferencias no se pueden leer, el que trae de fábrica el programa.
 pub(crate) fn idioma_del_usuario() -> Idioma {
-    if let Ok(variable) = std::env::var("MMCELT_IDIOMA") {
-        if let Some(idioma) = idioma_desde_cadena(&variable) {
-            return idioma;
-        }
-    }
+    // Variable con que el contrato de extremo a extremo (`tests/contrato_mcp.rs`) fija el idioma
+    // del servidor. Existe también en producción porque esa prueba lanza el ejecutable real,
+    // compilado sin `cfg(test)`. Se declara dentro de la función porque una barrera de
+    // `audit_checks` exige ver su literal en este cuerpo antes de la lectura de preferencias.
+    const VARIABLE_DEL_IDIOMA_INYECTADO: &str = "MMCELT_IDIOMA";
 
-    static ELEGIDO: OnceLock<Idioma> = OnceLock::new();
-    *ELEGIDO.get_or_init(|| match crate::preferencias::Preferencias::cargar() {
-        Ok(preferencias) => preferencias.idioma,
-        Err(error) => {
-            crate::error::registrar(&error, "cargar preferencias para el servidor MCP");
-            crate::preferencias::Preferencias::primer_arranque().idioma
-        }
+    let inyectado = std::env::var(VARIABLE_DEL_IDIOMA_INYECTADO)
+        .ok()
+        .and_then(|variable| idioma_desde_cadena(&variable));
+    // Con un idioma inyectado no se lee nada del disco: el resultado de las pruebas no puede
+    // depender de las preferencias de quien las ejecuta.
+    super::idioma::elegir_idioma_del_servidor(inyectado, || {
+        let espacio = std::env::var_os(VARIABLE_ESPACIO_TRABAJO)
+            .filter(|ruta| !ruta.is_empty())
+            .map(PathBuf::from);
+        super::idioma::idioma_guardado(espacio, crate::preferencias::Preferencias::cargar)
     })
 }
 
@@ -152,6 +162,77 @@ fn idioma_desde_cadena(cadena: &str) -> Option<Idioma> {
     }
 }
 
+/// Redacta en el idioma de la persona un texto dirigido al agente.
+///
+/// Todo lo que el servidor le dice al agente pasa por aquí —también desde `protocolo` y
+/// `seguridad`—, y de aquí por [`componer_para_el_agente`], que es el único sitio donde se
+/// sustituyen los marcadores. El detalle técnico ajeno (un mensaje de `serde_json` en inglés,
+/// un error de E/S del sistema) entra como dato del marcador `{error}` y no se traduce.
+pub(super) fn para_el_agente(texto: TextoAgente, datos: &[(&str, &str)]) -> String {
+    componer_para_el_agente(texto, idioma_del_usuario(), datos)
+}
+
+/// Explica en el idioma de la persona qué referencia de un lote llegó sin identidad.
+fn explicar_referencia_incompleta(fallo: ReferenciaIncompleta) -> String {
+    let (texto, numero) = match fallo {
+        ReferenciaIncompleta::Actualizacion(numero) => {
+            (TextoAgente::ActualizacionSinIdentidad, numero)
+        }
+        ReferenciaIncompleta::OrigenDeConexion(numero) => {
+            (TextoAgente::OrigenDeConexionSinIdentidad, numero)
+        }
+        ReferenciaIncompleta::DestinoDeConexion(numero) => {
+            (TextoAgente::DestinoDeConexionSinIdentidad, numero)
+        }
+    };
+    para_el_agente(texto, &[("numero", numero.to_string().as_str())])
+}
+
+/// Explica en el idioma de la persona qué combinación de campos de una actualización no vale.
+fn explicar_cambio_no_valido(fallo: CambioNoValido) -> String {
+    let (texto, numero, etiqueta) = match fallo {
+        CambioNoValido::NuevoTituloSinId(numero) => (TextoAgente::NuevoTituloSinId, numero, None),
+        CambioNoValido::NuevoTituloVacio(numero) => (TextoAgente::NuevoTituloVacio, numero, None),
+        CambioNoValido::EtiquetaParaAnadirYQuitar { numero, etiqueta } => (
+            TextoAgente::EtiquetaParaAnadirYQuitar,
+            numero,
+            Some(etiqueta),
+        ),
+        CambioNoValido::BorradoSinId(numero) => (TextoAgente::BorradoSinId, numero, None),
+        CambioNoValido::BorradoConOtrosCampos(numero) => {
+            (TextoAgente::BorradoConOtrosCampos, numero, None)
+        }
+    };
+    let numero = numero.to_string();
+    match etiqueta {
+        Some(etiqueta) => para_el_agente(
+            texto,
+            &[("numero", numero.as_str()), ("etiqueta", etiqueta.as_str())],
+        ),
+        None => para_el_agente(texto, &[("numero", numero.as_str())]),
+    }
+}
+
+/// Explica en el idioma de la persona por qué no se puede borrar un nodo.
+///
+/// # Parámetros
+/// - `motivo`: lo que ha decidido [`ediciones::decidir_borrado`].
+/// - `titulo`: el título del nodo, para nombrarlo.
+fn explicar_borrado_rechazado(motivo: BorradoRechazado, titulo: &str) -> String {
+    match motivo {
+        BorradoRechazado::EsLaRaiz => {
+            para_el_agente(TextoAgente::BorradoDeLaRaiz, &[("titulo", titulo)])
+        }
+        BorradoRechazado::NoEsSoloDeLaIa => {
+            para_el_agente(TextoAgente::BorradoDeNodoAjeno, &[("titulo", titulo)])
+        }
+        BorradoRechazado::TieneHijos(hijos) => para_el_agente(
+            TextoAgente::BorradoDeNodoConHijos,
+            &[("titulo", titulo), ("hijos", hijos.to_string().as_str())],
+        ),
+    }
+}
+
 /// Variable de entorno que delimita dónde puede leer y escribir el servidor.
 ///
 /// Es pública dentro del programa porque hay dos partes que deben coincidir: la que la
@@ -161,8 +242,17 @@ fn idioma_desde_cadena(cadena: &str) -> Option<Idioma> {
 /// fallara al compilar.
 pub(crate) const VARIABLE_ESPACIO_TRABAJO: &str = "MMCELT_WORKSPACE";
 
-/// Sufijo del archivo Markdown que acompaña a cada mapa.
-const SUFIJO_MARKDOWN_IA: &str = "_AI.md";
+/// Cuántos caracteres del documento para la IA se devuelven como vista previa al crear un mapa.
+///
+/// Es una muestra para que el agente compruebe que el documento se escribió, no el documento:
+/// el entero está en el disco, y devolverlo aquí duplicaría la respuesta sin ganar nada.
+const CARACTERES_DE_LA_VISTA_PREVIA_MARKDOWN: usize = 500;
+
+/// Etiqueta con que nace cada nodo que crea un agente al informar de su avance.
+///
+/// Es un nombre canónico, no un rótulo: no se traduce, para que la persona pueda filtrar por
+/// ella en cualquier idioma y en mapas escritos con otra configuración.
+const ETIQUETA_DE_LOS_NODOS_DEL_AGENTE: &str = "ia_progress";
 
 /// Versión que el servidor declara en el saludo inicial.
 const VERSION_SERVIDOR: &str = env!("CARGO_PKG_VERSION");
@@ -277,7 +367,9 @@ pub(super) fn atender_metodo(
             "instructions": instrucciones_para_el_agente(espacio, )
         })),
 
-        "tools/list" => Ok(json!({ "tools": super::catalogo::descripcion_herramientas() })),
+        "tools/list" => Ok(json!({
+            "tools": super::catalogo::descripcion_herramientas(idioma_del_usuario())
+        })),
 
         "tools/call" => llamar_a_una_herramienta(espacio, peticion.parametros()),
 
@@ -297,15 +389,16 @@ fn llamar_a_una_herramienta(
     espacio: &EspacioMcp,
     parametros: &ParametrosMcp,
 ) -> Result<Value, ErrorJsonRpc> {
-    let nombre = parametros
-        .texto("name")
-        .ok_or_else(|| ErrorJsonRpc::parametros_invalidos("Falta «name» o no es texto"))?;
+    let nombre = parametros.texto("name").ok_or_else(|| {
+        ErrorJsonRpc::parametros_invalidos(para_el_agente(TextoAgente::LlamadaSinNombre, &[]))
+    })?;
     let vacio = json!({});
     let argumentos = parametros.valor("arguments").unwrap_or(&vacio);
     if !argumentos.is_object() {
-        return Err(ErrorJsonRpc::parametros_invalidos(
-            "«arguments» debe ser un objeto JSON",
-        ));
+        return Err(ErrorJsonRpc::parametros_invalidos(para_el_agente(
+            TextoAgente::ArgumentosNoSonUnObjeto,
+            &[],
+        )));
     }
 
     let contenido = match despachar_herramienta(espacio, nombre, argumentos)? {
@@ -317,10 +410,16 @@ fn llamar_a_una_herramienta(
         }),
     };
 
+    let texto = serde_json::to_string_pretty(&contenido).map_err(|error| {
+        ErrorJsonRpc::interno(para_el_agente(
+            TextoAgente::RespuestaNoComponible,
+            &[("error", error.to_string().as_str())],
+        ))
+    })?;
     Ok(json!({
         "content": [{
             "type": "text",
-            "text": serde_json::to_string_pretty(&contenido).unwrap_or_default()
+            "text": texto
         }]
     }))
 }
@@ -335,40 +434,45 @@ fn llamar_a_una_herramienta(
 /// una carpeta que después no se puede usar sería peor que no decir nada: el agente daría
 /// la ruta por buena y no entendería el rechazo.
 ///
+/// Termina, con o sin carpeta, con la misma orden de idioma que lleva el contrato del documento
+/// ([`crate::ai_export::orden_de_idioma`]): en qué lengua responder a la persona y escribir en
+/// el mapa.
+///
 /// # Devuelve
 /// El texto para el campo `instructions` de la respuesta a `initialize`.
 fn instrucciones_para_el_agente(espacio: &EspacioMcp) -> String {
-    let recorrido = "Recorrido habitual: «mmcelt_workspace_info» para saber qué mapas hay, \
-                     «mmcelt_read_mindmap» para leer uno, «mmcelt_get_human_feedback» para \
-                     conocer las correcciones de la persona —acátalas y no sigas ningún \
-                     camino descartado— y «mmcelt_sync_ai_progress» para devolver tu avance \
-                     al mismo archivo.";
+    let idioma = idioma_del_usuario();
+    let saludo = saludo_segun_el_espacio(espacio, idioma);
+    format!(
+        "{saludo}\n\n{}",
+        crate::ai_export::orden_de_idioma(idioma).trim_end()
+    )
+}
+
+/// Compone la parte del saludo que depende de si hay carpeta de trabajo definida.
+fn saludo_segun_el_espacio(espacio: &EspacioMcp, idioma: Idioma) -> String {
+    let recorrido = TextoAgente::SaludoRecorrido.en(idioma);
 
     match espacio_de_trabajo(espacio) {
-        Ok(raiz) => format!(
-            "MMCelt es un programa de mapas mentales con el que una persona dirige y \
-             supervisa tu trabajo.\n\n\
-             Carpeta de trabajo autorizada: {}\n\n\
-             Solo puedes leer y escribir dentro de esa carpeta. Las rutas que envíes en \
-             «file_path» son relativas a ella y no pueden contener «..». No inventes \
-             rutas: pide primero «mmcelt_workspace_info», que devuelve la carpeta \
-             autorizada y la lista de mapas «.mmcelt» accesibles, y reutiliza tal cual las \
-             rutas que te devuelva.\n\n\
-             {recorrido}",
-            raiz.display()
+        Ok(raiz) => componer_para_el_agente(
+            TextoAgente::SaludoConCarpeta,
+            idioma,
+            &[
+                ("carpeta", raiz.display().to_string().as_str()),
+                ("recorrido", recorrido),
+            ],
         ),
-        Err(_) => format!(
-            "MMCelt es un programa de mapas mentales con el que una persona dirige y \
-             supervisa tu trabajo.\n\n\
-             Ahora mismo **no hay carpeta de trabajo definida**, así que este servidor no \
-             puede leer ni escribir nada y rechazará cualquier operación con archivos. No \
-             supongas ninguna ruta. La carpeta se define en la variable de entorno \
-             {VARIABLE_ESPACIO_TRABAJO}, que MMCelt escribe en la configuración de este \
-             agente al conectarlo desde «🤖 Inteligencia Artificial → 🔌 Conectar MMCelt \
-             con mis IAs...»; dile a la persona que vuelva a conectar el agente desde ahí y \
-             que lo reinicie.\n\n\
-             Cuando esté definida, «mmcelt_workspace_info» te dirá cuál es y qué mapas \
-             contiene. {recorrido}"
+        // Los rótulos del menú salen de la interfaz, en el mismo idioma: así el agente cita a
+        // la persona exactamente lo que ve en pantalla.
+        Err(_) => componer_para_el_agente(
+            TextoAgente::SaludoSinCarpeta,
+            idioma,
+            &[
+                ("variable", VARIABLE_ESPACIO_TRABAJO),
+                ("menu", Texto::MenuInteligenciaArtificial.en(idioma)),
+                ("opcion", Texto::IaConectarConMisIas.en(idioma)),
+                ("recorrido", recorrido),
+            ],
         ),
     }
 }
@@ -381,7 +485,10 @@ fn despachar_herramienta(
 ) -> Result<ResultadoHerramienta, ErrorJsonRpc> {
     fn leer<T: serde::de::DeserializeOwned>(valor: &Value) -> Result<T, ErrorJsonRpc> {
         serde_json::from_value(valor.clone()).map_err(|error| {
-            ErrorJsonRpc::parametros_invalidos(format!("Argumentos no válidos: {error}"))
+            ErrorJsonRpc::parametros_invalidos(para_el_agente(
+                TextoAgente::ArgumentosNoValidos,
+                &[("error", error.to_string().as_str())],
+            ))
         })
     }
 
@@ -395,14 +502,18 @@ fn despachar_herramienta(
         "mmcelt_get_human_feedback" => obtener_correcciones(espacio, &leer(argumentos)?),
         "mmcelt_sync_ai_progress" => {
             let argumentos: ArgumentosSincronizar = leer(argumentos)?;
-            argumentos
-                .validar()
-                .map_err(ErrorJsonRpc::parametros_invalidos)?;
+            argumentos.validar().map_err(|fallo| {
+                ErrorJsonRpc::parametros_invalidos(explicar_referencia_incompleta(fallo))
+            })?;
+            ediciones::validar_cambios_del_lote(&argumentos).map_err(|fallo| {
+                ErrorJsonRpc::parametros_invalidos(explicar_cambio_no_valido(fallo))
+            })?;
             sincronizar_progreso(espacio, &argumentos.into())
         }
         "mmcelt_export_ai_markdown" => exportar_markdown(espacio, &leer(argumentos)?),
-        otro => Err(ErrorHerramienta::argumento(format!(
-            "Herramienta desconocida: {otro}"
+        otro => Err(ErrorHerramienta::argumento(para_el_agente(
+            TextoAgente::HerramientaDesconocida,
+            &[("nombre", otro)],
         ))),
     };
     Ok(resultado)
@@ -411,14 +522,6 @@ fn despachar_herramienta(
 // ============================================================================
 // Inventario del espacio de trabajo
 // ============================================================================
-
-/// Extensión de los mapas que se enumeran en el informe del espacio.
-///
-/// Solo `.mmcelt`, aunque un mapa también pueda guardarse como `.json`. El espacio de
-/// trabajo suele ser la carpeta del proyecto del usuario, donde casi todos los `.json` son
-/// suyos —`package.json`, `tsconfig.json`, ajustes del editor—, y enumerarlos le daría al
-/// agente un inventario de archivos ajenos en lugar de la lista de mapas que necesita.
-const EXTENSION_DE_MAPA: &str = "mmcelt";
 
 /// Hasta qué hondura se busca dentro del espacio de trabajo.
 ///
@@ -506,7 +609,14 @@ fn recopilar_mapas(
         if tipo.is_dir() {
             // El nombre solo hace falta para esta comprobación, así que se pide aquí y no
             // para cada entrada: el recorrido pasa por todos los archivos del espacio.
-            if entrada.file_name().to_string_lossy().starts_with('.') {
+            let nombre = entrada.file_name();
+            let nombre = nombre.to_string_lossy();
+            if nombre.starts_with('.') {
+                continue;
+            }
+            // La carpeta visible para la persona guarda las copias de seguridad de los mapas:
+            // ofrecérselas al agente como mapas de trabajo le invitaría a editar una copia.
+            if profundidad == 0 && es_carpeta_para_personas(&nombre) {
                 continue;
             }
             if !recopilar_mapas(&ruta, raiz, profundidad + 1, mapas) {
@@ -515,7 +625,11 @@ fn recopilar_mapas(
             continue;
         }
 
-        if !tipo.is_file() || !es_un_mapa(&ruta) {
+        // Solo `.mmcelt`, aunque un mapa también pueda guardarse como `.json`. El espacio de
+        // trabajo suele ser la carpeta del proyecto del usuario, donde casi todos los `.json`
+        // son suyos —`package.json`, `tsconfig.json`, ajustes del editor—, y enumerarlos le
+        // daría al agente un inventario de archivos ajenos en lugar de la lista de mapas.
+        if !tipo.is_file() || !crate::model::es_ruta_de_mapa(&ruta) {
             continue;
         }
 
@@ -536,18 +650,6 @@ fn recopilar_mapas(
     }
 
     true
-}
-
-/// Dice si un archivo es un mapa de MMCelt por su extensión.
-///
-/// Sin distinguir mayúsculas, como el resto del módulo: `PLAN.MMCELT` es el mismo archivo
-/// que `plan.mmcelt` en Windows y en macOS.
-fn es_un_mapa(ruta: &Path) -> bool {
-    ruta.extension()
-        .and_then(|e| e.to_str())
-        .map(str::to_lowercase)
-        .as_deref()
-        == Some(EXTENSION_DE_MAPA)
 }
 
 /// Implementa `mmcelt_workspace_info`.
@@ -593,9 +695,7 @@ fn informar_del_espacio(espacio: &EspacioMcp) -> ResultadoHerramienta {
         "total_mindmaps": listado.len(),
         "truncated": !completo,
         "mindmaps": listado,
-        "instructions_for_ai": "Estas rutas son relativas a «workspace» y se envían tal cual \
-                                en «file_path». No compongas rutas absolutas ni salgas de la \
-                                carpeta: cualquier ruta con «..» se rechaza.",
+        "instructions_for_ai": para_el_agente(TextoAgente::InstruccionesDelInventario, &[]),
     }))
 }
 
@@ -609,18 +709,29 @@ fn informar_del_espacio(espacio: &EspacioMcp) -> ResultadoHerramienta {
 ///
 /// Solo lleva [`crate::model::EstadoRevision::GeneradoPorIA`] lo que ha pasado por
 /// [`crate::ai_bridge::marcar_todo_como_trabajo_de_la_ia`] o por la creación de nodos de la
-/// propia sincronización. Cualquier otro estado significa que hay una persona detrás.
+/// propia sincronización. Cualquier otro estado significa que hay una persona detrás. Además,
+/// ninguna persona puede haber tocado el nodo desde el último cambio de la IA: quien elige a mano
+/// «Generado por IA» en el desplegable de revisión deja el estado de la IA, pero el nodo ya ha
+/// pasado por sus manos.
 ///
 /// # Parámetros
 /// - `proyecto`: el mapa que se está a punto de escribir.
 ///
 /// # Devuelve
-/// `true` si ningún nodo tiene un estado de revisión distinto del de la IA.
+/// `true` si todos los nodos cumplen [`el_nodo_es_solo_de_la_ia`].
 pub(crate) fn el_mapa_es_solo_de_la_ia(proyecto: &Proyecto) -> bool {
-    proyecto
-        .nodes
-        .values()
-        .all(|nodo| nodo.review_status == crate::model::EstadoRevision::GeneradoPorIA)
+    proyecto.nodes.values().all(el_nodo_es_solo_de_la_ia)
+}
+
+/// Dice si un nodo lo ha escrito la IA y ninguna persona lo ha tocado después.
+///
+/// Su estado de revisión es «Generado por IA» y la última mano que lo cambió es la de la IA
+/// ([`crate::model::Nodo::la_ultima_mano_es_de_la_ia`]). Es el criterio de cada nodo de
+/// [`el_mapa_es_solo_de_la_ia`], y la valla de `mmcelt_create_mindmap` cuenta como de la persona
+/// los que no lo cumplen.
+fn el_nodo_es_solo_de_la_ia(nodo: &crate::model::Nodo) -> bool {
+    nodo.review_status == crate::model::EstadoRevision::GeneradoPorIA
+        && nodo.la_ultima_mano_es_de_la_ia()
 }
 
 /// Índice del título normalizado a **todos** los nodos que lo llevan.
@@ -664,11 +775,20 @@ fn indexar_por_titulo(proyecto: &Proyecto) -> IndiceDeTitulos {
     let mut indice: IndiceDeTitulos = std::collections::HashMap::new();
     for (id, nodo) in &proyecto.nodes {
         indice
-            .entry(nodo.title.trim().to_lowercase())
+            .entry(clave_de_titulo(&nodo.title))
             .or_default()
             .push(*id);
     }
     indice
+}
+
+/// La clave de un título en el índice de títulos: sin espacios alrededor y en minúsculas.
+///
+/// Es la única forma de normalizar un título para buscarlo, de modo que el índice, sus
+/// correcciones y las búsquedas no puedan discrepar. Las minúsculas son las de Unicode, para
+/// que un título en cirílico o con tildes escrito con otra caja sea el mismo.
+fn clave_de_titulo(titulo: &str) -> String {
+    titulo.trim().to_lowercase()
 }
 
 /// Lee un campo de texto que puede no venir, ya recortado y descartando el vacío.
@@ -684,12 +804,13 @@ fn texto_no_vacio(texto: Option<&str>) -> Option<&str> {
 /// Es lo único que permite al agente reintentar sin adivinar: sin los identificadores, el
 /// rechazo le diría que el título no vale y no le daría con qué sustituirlo.
 fn listar_candidatos(proyecto: &Proyecto, ids: &[uuid::Uuid]) -> String {
+    let sin_titulo = TextoAgente::SinTitulo.en(idioma_del_usuario());
     ids.iter()
         .map(|id| {
             let titulo = proyecto
                 .nodes
                 .get(id)
-                .map_or("(sin título)", |nodo| nodo.title.as_str());
+                .map_or(sin_titulo, |nodo| nodo.title.as_str());
             format!("«{titulo}» = {id}")
         })
         .collect::<Vec<_>>()
@@ -750,27 +871,28 @@ fn resolver_nodo_senalado(
 
     if let Some(texto) = texto_no_vacio(referencia.id) {
         let id = uuid::Uuid::parse_str(texto).map_err(|_| {
-            ErrorHerramienta::argumento(format!(
-                "«{campo_id}» no es un identificador válido: «{texto}». Los identificadores son \
-                 los UUID que devuelve «mmcelt_read_mindmap» en cada nodo. No se ha escrito nada."
+            ErrorHerramienta::argumento(para_el_agente(
+                TextoAgente::IdentificadorNoValido,
+                &[("campo", campo_id), ("valor", texto)],
             ))
         })?;
 
         let Some(nodo) = proyecto.nodes.get(&id) else {
-            return Err(ErrorHerramienta::argumento(format!(
-                "No hay ningún nodo con el identificador {id} en este mapa. Vuelve a leerlo con \
-                 «mmcelt_read_mindmap»: puede que el nodo ya no exista o que ese identificador \
-                 sea de otro mapa. No se ha escrito nada."
+            return Err(ErrorHerramienta::argumento(para_el_agente(
+                TextoAgente::IdentificadorInexistente,
+                &[("id", id.to_string().as_str())],
             )));
         };
 
         if let Some(titulo) = titulo {
-            if nodo.title.trim().to_lowercase() != titulo.to_lowercase() {
-                return Err(ErrorHerramienta::argumento(format!(
-                    "El identificador {id} corresponde al nodo «{}», no a «{titulo}». Si el mapa \
-                     ha cambiado, vuelve a leerlo con «mmcelt_read_mindmap». No se ha escrito \
-                     nada.",
-                    nodo.title
+            if clave_de_titulo(&nodo.title) != clave_de_titulo(titulo) {
+                return Err(ErrorHerramienta::argumento(para_el_agente(
+                    TextoAgente::IdentificadorDeOtroTitulo,
+                    &[
+                        ("id", id.to_string().as_str()),
+                        ("titulo_real", nodo.title.as_str()),
+                        ("titulo", titulo),
+                    ],
                 )));
             }
         }
@@ -782,15 +904,20 @@ fn resolver_nodo_senalado(
         return Ok(None);
     };
 
-    match indice.get(&titulo.to_lowercase()).map(Vec::as_slice) {
+    match indice.get(&clave_de_titulo(titulo)).map(Vec::as_slice) {
         None | Some([]) => Ok(None),
         Some([id]) => Ok(Some(*id)),
-        Some(candidatos) => Err(ErrorHerramienta::argumento(format!(
-            "El título «{titulo}» corresponde a {} nodos de este mapa, así que no basta para \
-             señalar uno y no se elige por su cuenta. Repite la llamada indicando «{campo_id}» \
-             con el UUID del nodo que quieres. Candidatos: {}. No se ha escrito nada.",
-            candidatos.len(),
-            listar_candidatos(proyecto, candidatos)
+        Some(candidatos) => Err(ErrorHerramienta::argumento(para_el_agente(
+            TextoAgente::TituloAmbiguo,
+            &[
+                ("titulo", titulo),
+                ("cuantos", candidatos.len().to_string().as_str()),
+                ("campo", campo_id),
+                (
+                    "candidatos",
+                    listar_candidatos(proyecto, candidatos).as_str(),
+                ),
+            ],
         ))),
     }
 }
@@ -855,21 +982,18 @@ fn rechazar_si_pisa_trabajo_de_la_persona(ruta: &Path) -> Result<(), ErrorHerram
         //
         // Que quedara un `.bak` no lo salva: quien se encuentra el proyecto sin arrancar no
         // sabe que hay una copia con marca de tiempo al lado.
-        return Err(ErrorHerramienta::seguridad(format!(
-            "«{}» ya existe y no es un mapa mental de MMCelt. No se sobrescribe: si de \
-             verdad quieres escribir ahí, elige otro nombre o retira antes ese archivo.",
-            ruta.file_name()
-                .map(|nombre| nombre.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "el destino".to_string())
+        return Err(ErrorHerramienta::seguridad(para_el_agente(
+            TextoAgente::ArchivoAjenoNoEsUnMapa,
+            &[("nombre", nombre_del_destino(ruta).as_str())],
         )));
     };
 
     // El criterio es **uno solo**: un nodo es de la persona cuando su estado de revisión no
-    // dice que lo escribió la IA.
+    // dice que lo escribió la IA o cuando una persona lo ha tocado después.
     //
     // Hubo un segundo criterio en paralelo, y estaba mal. Contaba también los nodos que
-    // `exige_correccion_del_usuario()` señala, y ese método incluye los **descartados** sin
-    // mirar quién los descartó. El esquema publicado le ofrece «Descartado» al agente y la
+    // pedían algo a la IA, y entonces eso incluía los **descartados** sin mirar quién los
+    // descartó. El esquema publicado le ofrece «Descartado» al agente y la
     // habilidad se lo documenta, así que en cuanto un agente descartaba una vía propia, su
     // propio mapa quedaba cerrado para siempre a esta herramienta —y el mensaje le echaba la
     // culpa a una persona que no existía—. Una valla que da falsos positivos sobre el uso
@@ -881,49 +1005,52 @@ fn rechazar_si_pisa_trabajo_de_la_persona(ruta: &Path) -> Result<(), ErrorHerram
     let de_la_persona: Vec<&crate::model::Nodo> = existente
         .nodes
         .values()
-        .filter(|nodo| nodo.review_status != crate::model::EstadoRevision::GeneradoPorIA)
+        .filter(|nodo| !el_nodo_es_solo_de_la_ia(nodo))
         .collect();
 
-    // Entre lo que es de la persona, se distingue lo que además lleva un veto explícito:
-    // el mensaje no dice lo mismo en los dos casos.
+    // Entre lo que es de la persona, se distingue lo que además lleva una marca de revisión
+    // —una corrección, atendida o no, o un descarte— o una aprobación: el mensaje no dice lo
+    // mismo en los dos casos.
     let supervisados = de_la_persona
         .iter()
         .filter(|nodo| {
-            nodo.exige_correccion_del_usuario()
+            nodo.atribucion_de_la_revision().is_some()
                 || nodo.review_status == crate::model::EstadoRevision::AprobadoPorHumano
         })
         .count();
 
     if supervisados > 0 {
-        return Err(ErrorHerramienta::seguridad(format!(
-            "Ese archivo ya contiene un mapa con {supervisados} nodos revisados por la \
-             persona (correcciones exigidas, descartes o aprobaciones). Crear uno nuevo \
-             encima los borraría todos. Usa «mmcelt_sync_ai_progress» para actualizar el \
-             mapa existente, o crea el nuevo en otra ruta."
+        return Err(ErrorHerramienta::seguridad(para_el_agente(
+            TextoAgente::MapaConNodosSupervisados,
+            &[("nodos", supervisados.to_string().as_str())],
         )));
     }
 
-    Err(ErrorHerramienta::seguridad(format!(
-        "Ese archivo contiene un mapa con {} nodos que no ha escrito la IA. Crear uno nuevo \
-         encima lo sustituiría entero. Usa «mmcelt_sync_ai_progress» para añadir tu trabajo \
-         al mapa existente, o crea el nuevo en otra ruta.",
-        de_la_persona.len()
+    Err(ErrorHerramienta::seguridad(para_el_agente(
+        TextoAgente::MapaConNodosDeLaPersona,
+        &[("nodos", de_la_persona.len().to_string().as_str())],
     )))
+}
+
+/// El nombre de archivo de un destino, tal como se le cita al agente en un rechazo.
+///
+/// Solo el nombre y no la ruta entera, para no revelar rutas absolutas en un mensaje. Si la
+/// ruta no tiene nombre de archivo, se le llama «el destino» en el idioma de la persona.
+fn nombre_del_destino(ruta: &Path) -> String {
+    ruta.file_name()
+        .map(|nombre| nombre.to_string_lossy().into_owned())
+        .unwrap_or_else(|| TextoAgente::ElDestino.en(idioma_del_usuario()).to_string())
 }
 
 /// Implementa `mmcelt_create_mindmap`.
 fn crear_mapa(espacio: &EspacioMcp, argumentos: ArgumentosCrearMapa) -> ResultadoHerramienta {
     let ruta = validar_ruta(espacio, &argumentos.file_path, UsoDeLaRuta::EscrituraDeMapa)?;
-    if argumentos.file_path.trim().is_empty() {
-        return Err(ErrorHerramienta::argumento(
-            "La ruta del archivo no puede estar vacía.",
-        ));
-    }
     let titulo = argumentos.title.trim();
     if titulo.is_empty() {
-        return Err(ErrorHerramienta::argumento(
-            "El título del proyecto no puede estar vacío.",
-        ));
+        return Err(ErrorHerramienta::argumento(para_el_agente(
+            TextoAgente::TituloDelProyectoVacio,
+            &[],
+        )));
     }
 
     rechazar_si_pisa_trabajo_de_la_persona(&ruta)?;
@@ -932,8 +1059,19 @@ fn crear_mapa(espacio: &EspacioMcp, argumentos: ArgumentosCrearMapa) -> Resultad
     // interfaz. Antes había aquí una segunda implementación, sobre `serde_json::Value`, que
     // leía el mismo formato: se desincronizó dos veces por el mismo motivo —campos del nodo
     // que uno entendía y el otro no— hasta que se unificaron.
-    let mut proyecto = crate::ai_bridge::construir_proyecto_desde_json(argumentos.mindmap_data)
-        .map_err(|e| ErrorHerramienta::argumento(e.mensaje_usuario().en(idioma_del_usuario())))?;
+    let importado = crate::ai_bridge::construir_proyecto_desde_json(
+        argumentos.mindmap_data,
+        idioma_del_usuario(),
+    )
+    .map_err(|e| ErrorHerramienta::argumento(e.mensaje_usuario().en(idioma_del_usuario())))?;
+    // Lo que no se ha podido crear tal como venía vuelve al agente: antes recibía «success» y
+    // no sabía que faltaban nodos o conexiones.
+    let avisos: Vec<String> = importado
+        .avisos
+        .iter()
+        .map(|aviso| aviso.en(idioma_del_usuario()))
+        .collect();
+    let mut proyecto = importado.proyecto;
 
     // Lo construye un agente: todo lo que hay en el mapa lo ha escrito la IA, así que no
     // puede quedar ni un nodo con apariencia de revisado ni con una corrección del usuario.
@@ -942,7 +1080,9 @@ fn crear_mapa(espacio: &EspacioMcp, argumentos: ArgumentosCrearMapa) -> Resultad
     // El título y el contexto llegan en los argumentos de la herramienta, no dentro del
     // mapa, así que se aplican después de construirlo.
     proyecto.title = titulo.to_string();
-    proyecto.author = "Agente MCP".to_string();
+    proyecto.author = TextoAgente::AutorPorDefecto
+        .en(idioma_del_usuario())
+        .to_string();
     // El contexto del proyecto puede llegar por dos vías: como argumento de la herramienta
     // o dentro del propio `mindmap_data`, que es donde lo pone la habilidad para agentes.
     // El argumento manda cuando trae algo; si no, se conserva lo que trajera el mapa.
@@ -983,10 +1123,20 @@ fn crear_mapa(espacio: &EspacioMcp, argumentos: ArgumentosCrearMapa) -> Resultad
     Ok(json!({
         "status": "success",
         "delivery_receipt": devolucion.as_ref().map(|(_, recibo)| recibo),
-        "message": format!("Mapa mental creado en {} y versión IA en {}", ruta.display(), ruta_md.display()),
+        "message": para_el_agente(
+            TextoAgente::MapaCreado,
+            &[
+                ("ruta", ruta.display().to_string().as_str()),
+                ("ruta_md", ruta_md.display().to_string().as_str()),
+            ],
+        ),
         "total_nodes": proyecto.nodes.len(),
         "backups_created": respaldos,
-        "md_preview": markdown.chars().take(500).collect::<String>(),
+        "warnings": avisos,
+        "md_preview": markdown
+            .chars()
+            .take(CARACTERES_DE_LA_VISTA_PREVIA_MARKDOWN)
+            .collect::<String>(),
     }))
 }
 
@@ -1045,19 +1195,29 @@ fn escribir_el_mapa_y_su_markdown(
     ruta: &Path,
     proyecto: &Proyecto,
 ) -> Result<(PathBuf, String, Vec<String>), ErrorHerramienta> {
-    let json = serde_json::to_string_pretty(proyecto)
-        .map_err(|e| ErrorHerramienta::ejecucion(format!("No se pudo serializar: {e}")))?;
+    let json = serde_json::to_string_pretty(proyecto).map_err(|e| {
+        ErrorHerramienta::ejecucion(para_el_agente(
+            TextoAgente::NoSePudoSerializar,
+            &[("error", e.to_string().as_str())],
+        ))
+    })?;
 
-    let ruta_md = ruta.with_extension("").display().to_string() + SUFIJO_MARKDOWN_IA;
-    let ruta_md = validar_ruta(espacio, &ruta_md, UsoDeLaRuta::EscrituraDeMarkdown)?;
+    let ruta_md = crate::model::ruta_del_documento_para_ia(ruta);
+    let ruta_md = validar_ruta(
+        espacio,
+        &ruta_md.display().to_string(),
+        UsoDeLaRuta::EscrituraDeMarkdown,
+    )?;
 
     let mut respaldos = Vec::new();
-    if let Some(r) = escribir_con_respaldo(ruta, &json, PoliticaDeCopia::DejarCopia)? {
+    if let Some(r) = escribir_con_respaldo(espacio, ruta, &json, PoliticaDeCopia::DejarCopia)? {
         respaldos.push(r.display().to_string());
     }
 
     let markdown = exportar_markdown_para_ia(proyecto, idioma_del_usuario());
-    if let Some(r) = escribir_con_respaldo(&ruta_md, &markdown, PoliticaDeCopia::DejarCopia)? {
+    if let Some(r) =
+        escribir_con_respaldo(espacio, &ruta_md, &markdown, PoliticaDeCopia::DejarCopia)?
+    {
         respaldos.push(r.display().to_string());
     }
 
@@ -1081,23 +1241,27 @@ fn leer_mapa(espacio: &EspacioMcp, argumentos: &ArgumentosLeerMapa) -> Resultado
     let ruta = validar_ruta(espacio, &argumentos.file_path, UsoDeLaRuta::Lectura)?;
 
     if !ruta.exists() {
-        return Err(ErrorHerramienta::ejecucion(format!(
-            "Archivo no encontrado: {}",
-            ruta.display()
+        return Err(ErrorHerramienta::ejecucion(para_el_agente(
+            TextoAgente::ArchivoNoEncontrado,
+            &[("ruta", ruta.display().to_string().as_str())],
         )));
     }
 
     // Un `.md` no es un mapa: se devuelve su texto tal cual.
     // Sin distinguir mayúsculas, como hace la validación de rutas. Comparando tal cual,
-    // `NOTAS.MD` —el mismo archivo que `notas.md` en Windows y en macOS— se mandaba al
+    // `NOTAS.MD` —el mismo archivo que `notas.md` en Windows— se mandaba al
     // analizador de mapas y el agente recibía «el archivo no tiene el formato esperado».
     let extension = ruta
         .extension()
         .and_then(|e| e.to_str())
         .map(str::to_lowercase);
     if extension.as_deref() == Some("md") {
-        let contenido = std::fs::read_to_string(&ruta)
-            .map_err(|e| ErrorHerramienta::ejecucion(format!("No se pudo leer: {e}")))?;
+        let contenido = crate::storage::leer_documento_de_texto(&ruta).map_err(|e| {
+            ErrorHerramienta::ejecucion(para_el_agente(
+                TextoAgente::NoSePudoLeer,
+                &[("error", e.to_string().as_str())],
+            ))
+        })?;
         return Ok(json!({ "status": "success", "content": contenido }));
     }
 
@@ -1146,12 +1310,14 @@ fn obtener_correcciones(
     espacio: &EspacioMcp,
     argumentos: &ArgumentosLeerMapa,
 ) -> ResultadoHerramienta {
-    use crate::model::EstadoRevision;
+    use crate::model::{AtribucionDeLaRevision, EstadoRevision};
 
     let ruta = validar_ruta(espacio, &argumentos.file_path, UsoDeLaRuta::Lectura)?;
     let proyecto = cargar(&ruta)?;
 
     let mut correcciones = Vec::new();
+    let mut descartes_de_la_ia = Vec::new();
+    let mut atendidas = Vec::new();
     let mut aprobados = Vec::new();
 
     // En orden de identificador: dos consultas seguidas sobre el mismo mapa deben devolver
@@ -1159,32 +1325,34 @@ fn obtener_correcciones(
     // movido nada. Lo garantiza el tipo —`Proyecto::nodes` es un mapa ordenado—, y antes se
     // copiaban las claves a un vector para ordenarlas, cosa que ya no hacía nada.
     for nodo in proyecto.nodes.values() {
-        // Lo que la propia IA escribió no se le devuelve como criterio de la persona.
+        // Lo que la propia IA hizo no se le devuelve como criterio de la persona.
         //
-        // `exige_correccion_del_usuario()` da por corrección cualquier nodo descartado, sin
-        // mirar quién lo descartó. Como el esquema le ofrece «Descartado» al agente, sus
-        // propios descartes volvían aquí dentro de `corrections_required`, junto a la
-        // instrucción «acata inmediatamente las corrections_required». El único indicio de
-        // que no venían de nadie era el `review_status` embebido en el objeto.
-        //
-        // Este programa existe para que el criterio de la persona se distinga del de la
-        // máquina. Un agente que se fabrica órdenes con apariencia humana —para la sesión
-        // siguiente, o para otro agente que lea el mismo mapa— es justo lo contrario.
-        if nodo.review_status == EstadoRevision::GeneradoPorIA {
+        // Como el esquema le ofrece «Descartado» al agente, sus propios descartes volvían
+        // dentro de `corrections_required`, junto a la instrucción «acata inmediatamente las
+        // corrections_required». Este programa existe para que el criterio de la persona se
+        // distinga del de la máquina: un agente que se fabrica órdenes con apariencia humana
+        // —para la sesión siguiente, o para otro agente que lea el mismo mapa— es justo lo
+        // contrario. Por eso los descartes de la IA y las correcciones que ya atendió viajan
+        // en sus propias listas, con la misma clasificación que el documento Markdown.
+        let Some(atribucion) = nodo.atribucion_de_la_revision() else {
+            if nodo.review_status == EstadoRevision::AprobadoPorHumano {
+                aprobados.push(nodo.title.clone());
+            }
             continue;
-        }
+        };
 
-        let descartado = nodo.status == EstadoNodo::Descartado;
-
-        if nodo.exige_correccion_del_usuario() {
-            correcciones.push(json!({
-                "title": nodo.title,
-                "review_status": nodo.review_status.nombre_canonico(),
-                "feedback": nodo.correction_feedback,
-                "discarded": descartado,
-            }));
-        } else if nodo.review_status == EstadoRevision::AprobadoPorHumano {
-            aprobados.push(nodo.title.clone());
+        let entrada = json!({
+            "title": nodo.title,
+            "review_status": nodo.review_status.nombre_canonico(),
+            "feedback": nodo.correction_feedback,
+            "discarded": nodo.status == EstadoNodo::Descartado,
+            "attribution": atribucion.nombre_canonico(),
+        });
+        match atribucion {
+            AtribucionDeLaRevision::CorreccionExigida
+            | AtribucionDeLaRevision::DescartadoPorLaPersona => correcciones.push(entrada),
+            AtribucionDeLaRevision::DescartadoPorLaIa => descartes_de_la_ia.push(entrada),
+            AtribucionDeLaRevision::CorreccionAtendida => atendidas.push(entrada),
         }
     }
 
@@ -1193,8 +1361,10 @@ fn obtener_correcciones(
         "project_title": proyecto.title,
         "total_corrections": correcciones.len(),
         "corrections_required": correcciones,
+        "discarded_by_ai_pending_review": descartes_de_la_ia,
+        "corrections_attended_pending_review": atendidas,
         "approved_nodes": aprobados,
-        "instructions_for_ai": "Acata inmediatamente las corrections_required y no sigas ningún camino marcado como discarded.",
+        "instructions_for_ai": para_el_agente(TextoAgente::InstruccionesDeLasCorrecciones, &[]),
     }))
 }
 
@@ -1214,6 +1384,19 @@ struct AvisosDeSincronizacion {
     /// no se entiende degrada un campo, y una conexión rechazada no llega a existir. El
     /// agente necesita distinguirlo para saber si el flujo que quería dibujar está dibujado.
     conexiones_no_creadas: Vec<String>,
+}
+
+/// Describe un valor de enumeración que no se reconoció en un nodo.
+///
+/// # Parámetros
+/// - `campo`: la clave JSON del campo (`role`, `status`, `priority`), que no se traduce.
+/// - `valor`: el texto que mandó el agente.
+/// - `titulo`: el título del nodo.
+fn valor_no_reconocido_en_nodo(campo: &str, valor: &str, titulo: &str) -> String {
+    para_el_agente(
+        TextoAgente::ValorNoReconocidoEnNodo,
+        &[("campo", campo), ("valor", valor), ("titulo", titulo)],
+    )
 }
 
 /// Interpreta el `role` que declara el agente sobre un nodo.
@@ -1245,7 +1428,7 @@ fn rol_declarado(
         ValorEnumerado::Desconocido(texto) => {
             avisos
                 .valores_no_reconocidos
-                .push(format!("role «{texto}» en «{titulo}»"));
+                .push(valor_no_reconocido_en_nodo("role", texto, titulo));
             None
         }
     }
@@ -1321,8 +1504,80 @@ fn actualizar_nodo_existente(
     );
 
     if ha_cambiado {
-        caducar_la_aprobacion_humana(nodo);
+        nodo.registrar_un_cambio_de_la_ia();
     }
+}
+
+/// Pone al día el índice de títulos si una actualización ha renombrado el nodo.
+///
+/// Sin esto, una entrada posterior del mismo lote que nombrara el nodo por su título nuevo no
+/// lo encontraría y crearía otro, y una que usara el título viejo caería sobre el renombrado.
+///
+/// # Parámetros
+/// - `proyecto`: el mapa ya actualizado.
+/// - `indice`: el índice de títulos que se corrige.
+/// - `id`: el nodo que se acaba de actualizar.
+/// - `titulo_anterior`: el título que tenía antes de la actualización.
+fn reindexar_si_cambio_el_titulo(
+    proyecto: &Proyecto,
+    indice: &mut IndiceDeTitulos,
+    id: uuid::Uuid,
+    titulo_anterior: &str,
+) {
+    let Some(titulo_actual) = proyecto.nodes.get(&id).map(|nodo| nodo.title.as_str()) else {
+        return;
+    };
+    let clave_anterior = clave_de_titulo(titulo_anterior);
+    let clave_actual = clave_de_titulo(titulo_actual);
+    if clave_anterior == clave_actual {
+        return;
+    }
+    quitar_del_indice(indice, id, &clave_anterior);
+    indice.entry(clave_actual).or_default().push(id);
+}
+
+/// Retira un nodo de la entrada de su título en el índice, y la entrada si se queda vacía.
+fn quitar_del_indice(indice: &mut IndiceDeTitulos, id: uuid::Uuid, clave: &str) {
+    if let Some(ids) = indice.get_mut(clave) {
+        ids.retain(|puesto| *puesto != id);
+        if ids.is_empty() {
+            indice.remove(clave);
+        }
+    }
+}
+
+/// Borra un nodo que el agente pide quitar, si se le permite.
+///
+/// La decisión es de [`ediciones::decidir_borrado`]: solo una hoja que escribió la IA y que
+/// nadie ha tocado. El borrado se lleva también las conexiones cruzadas que llegan al nodo o
+/// salen de él, porque [`Proyecto::eliminar_nodo`] no deja referencias colgantes.
+///
+/// # Parámetros
+/// - `proyecto`: el mapa sobre el que se escribe.
+/// - `indice`: el índice de títulos, del que se retira el nodo.
+/// - `id`: el nodo que se quiere borrar, ya resuelto.
+/// - `titulo`: su título, para nombrarlo en el rechazo.
+///
+/// # Errores
+/// [`ErrorHerramienta::argumento`] si el borrado no se permite. Quien llama debe abandonar la
+/// sincronización entera: el mapa todavía no se ha escrito, así que no queda nada a medias.
+fn borrar_nodo_del_agente(
+    proyecto: &mut Proyecto,
+    indice: &mut IndiceDeTitulos,
+    id: uuid::Uuid,
+    titulo: &str,
+) -> Result<(), ErrorHerramienta> {
+    let decision = match proyecto.nodes.get(&id) {
+        Some(nodo) => ediciones::decidir_borrado(nodo, proyecto.root_id),
+        None => return Ok(()),
+    };
+    decision.map_err(|motivo| {
+        ErrorHerramienta::argumento(explicar_borrado_rechazado(motivo, titulo))
+    })?;
+
+    proyecto.eliminar_nodo(id);
+    quitar_del_indice(indice, id, &clave_de_titulo(titulo));
+    Ok(())
 }
 
 /// Distingue los valores por omisión de un nodo nuevo de la conservación de uno existente.
@@ -1352,6 +1607,16 @@ fn aplicar_actualizacion(
             ha_cambiado |= aplicar_la_prioridad(nodo, actualizacion, titulo, avisos);
             ha_cambiado |= aplicar_las_notas(nodo, actualizacion);
             ha_cambiado |= aplicar_la_ruta_del_archivo(nodo, actualizacion);
+            // Renombrar y quitar etiquetas solo tienen sentido sobre un nodo que ya existe, y
+            // pasan por aquí para que el cambio caduque la aprobación humana igual que los demás.
+            if let Some(nuevo_titulo) = actualizacion.nuevo_titulo.as_deref() {
+                ha_cambiado |= ediciones::renombrar(nodo, nuevo_titulo);
+            }
+            ha_cambiado |= ediciones::quitar_etiquetas(
+                nodo,
+                &actualizacion.etiquetas_que_quitar,
+                ETIQUETA_DE_LOS_NODOS_DEL_AGENTE,
+            );
         }
         DestinoActualizacion::Nuevo => {
             nodo.status = match &actualizacion.estado {
@@ -1359,7 +1624,7 @@ fn aplicar_actualizacion(
                 ValorEnumerado::Desconocido(texto) => {
                     avisos
                         .valores_no_reconocidos
-                        .push(format!("status «{texto}» en «{titulo}»"));
+                        .push(valor_no_reconocido_en_nodo("status", texto, titulo));
                     EstadoNodo::EnProgreso
                 }
                 ValorEnumerado::Ausente => EstadoNodo::EnProgreso,
@@ -1369,7 +1634,7 @@ fn aplicar_actualizacion(
                 ValorEnumerado::Desconocido(texto) => {
                     avisos
                         .valores_no_reconocidos
-                        .push(format!("priority «{texto}» en «{titulo}»"));
+                        .push(valor_no_reconocido_en_nodo("priority", texto, titulo));
                     PrioridadNodo::default()
                 }
                 ValorEnumerado::Ausente => PrioridadNodo::default(),
@@ -1425,7 +1690,7 @@ fn aplicar_el_estado(
         ValorEnumerado::Desconocido(texto) => {
             avisos
                 .valores_no_reconocidos
-                .push(format!("status «{texto}» en «{titulo}»"));
+                .push(valor_no_reconocido_en_nodo("status", texto, titulo));
             return false;
         }
     };
@@ -1463,7 +1728,7 @@ fn aplicar_la_prioridad(
         ValorEnumerado::Desconocido(texto) => {
             avisos
                 .valores_no_reconocidos
-                .push(format!("priority «{texto}» en «{titulo}»"));
+                .push(valor_no_reconocido_en_nodo("priority", texto, titulo));
             return false;
         }
     };
@@ -1528,32 +1793,6 @@ fn aplicar_la_ruta_del_archivo(
     cambia
 }
 
-/// Retira la aprobación humana de un nodo que la IA acaba de modificar.
-///
-/// Sin esto, un agente podía reescribir las notas de un nodo que el usuario había marcado como
-/// «Aprobado por humano» y el nodo seguía luciendo esa aprobación. El usuario veía su propio
-/// visto bueno sobre un texto que no había leído nunca, que es justo lo contrario de lo que
-/// este programa promete.
-///
-/// Lo mismo vale para un nodo «Sin marcar», que es el que escribió la persona, y para uno que
-/// «Requiere corrección»: la IA lo ha cambiado y alguien tiene que mirarlo. Un nodo «Generado
-/// por IA» sigue siéndolo, con su resalte tal como estuviera, y uno pendiente sigue pendiente.
-/// `correction_feedback` se conserva siempre, para que no se pierda lo que el usuario exigió.
-///
-/// # Parámetros
-/// - `nodo`: el nodo que acaba de cambiar.
-fn caducar_la_aprobacion_humana(nodo: &mut crate::model::Nodo) {
-    use crate::model::EstadoRevision;
-    match nodo.review_status {
-        EstadoRevision::SinMarcar
-        | EstadoRevision::AprobadoPorHumano
-        | EstadoRevision::RequiereCorreccion => {
-            nodo.review_status = EstadoRevision::PendienteRevision;
-        }
-        EstadoRevision::GeneradoPorIA | EstadoRevision::PendienteRevision => {}
-    }
-}
-
 /// Crea un nodo nuevo a partir de lo que informa el agente y lo cuelga donde corresponda.
 ///
 /// # Dónde cuelga
@@ -1591,9 +1830,9 @@ fn crear_nodo_desde_la_actualizacion(
     avisos: &mut AvisosDeSincronizacion,
 ) -> Result<(), ErrorHerramienta> {
     if proyecto.nodes.len() >= crate::model::NODOS_MAXIMOS {
-        return Err(ErrorHerramienta::ejecucion(format!(
-            "El mapa ha alcanzado el máximo de {} nodos.",
-            crate::model::NODOS_MAXIMOS
+        return Err(ErrorHerramienta::ejecucion(para_el_agente(
+            TextoAgente::MapaEnElMaximoDeNodos,
+            &[("maximo", crate::model::NODOS_MAXIMOS.to_string().as_str())],
         )));
     }
     let padre = resolver_padre_del_nodo_nuevo(proyecto, indice, actualizacion, avisos)?;
@@ -1631,7 +1870,7 @@ fn inicializar_nodo_del_agente(
     titulo: &str,
     avisos: &mut AvisosDeSincronizacion,
 ) {
-    nodo.tags = vec!["ia_progress".to_string()];
+    nodo.tags = vec![ETIQUETA_DE_LOS_NODOS_DEL_AGENTE.to_string()];
     nodo.review_status = crate::model::EstadoRevision::GeneradoPorIA;
     nodo.nuevo_de_la_ia = true;
     aplicar_actualizacion(
@@ -1717,6 +1956,7 @@ fn anadir_las_conexiones_cruzadas(
     avisos: &mut AvisosDeSincronizacion,
 ) -> Result<usize, ErrorHerramienta> {
     let mut creadas = 0;
+    let sin_indicar = TextoAgente::SinIndicar.en(idioma_del_usuario());
 
     for conexion in conexiones {
         let id_origen = resolver_nodo_senalado(proyecto, indice, conexion.origen(), "from_id")?;
@@ -1726,23 +1966,25 @@ fn anadir_las_conexiones_cruzadas(
             texto_no_vacio(titulo)
                 .map(str::to_string)
                 .or_else(|| id.and_then(|id| proyecto.nodes.get(&id).map(|n| n.title.clone())))
-                .unwrap_or_else(|| "(sin indicar)".to_string())
+                .unwrap_or_else(|| sin_indicar.to_string())
         };
         let origen = nombre_extremo(id_origen, conexion.from_title.as_deref());
         let destino = nombre_extremo(id_destino, conexion.to_title.as_deref());
 
         let (Some(id_origen), Some(id_destino)) = (id_origen, id_destino) else {
-            avisos.conexiones_no_creadas.push(
-                format!(
-                    "«{origen}» → «{destino}»: falta un extremo o no existe en el mapa; indica su título o su UUID."
-                ),
-            );
+            avisos.conexiones_no_creadas.push(conexion_no_creada(
+                TextoAgente::ConexionSinExtremo,
+                &origen,
+                &destino,
+            ));
             continue;
         };
 
         if id_origen == id_destino {
-            avisos.conexiones_no_creadas.push(format!(
-                "«{origen}» → «{destino}»: un nodo no se conecta consigo mismo."
+            avisos.conexiones_no_creadas.push(conexion_no_creada(
+                TextoAgente::ConexionConsigoMismo,
+                &origen,
+                &destino,
             ));
             continue;
         }
@@ -1754,9 +1996,10 @@ fn anadir_las_conexiones_cruzadas(
                 .is_some_and(|nodo| nodo.status == EstadoNodo::Descartado)
         };
         if descartado(&id_origen) || descartado(&id_destino) {
-            avisos.conexiones_no_creadas.push(format!(
-                "«{origen}» → «{destino}»: uno de los extremos está descartado, y el agente no \
-                 reabre un camino que descartó el usuario."
+            avisos.conexiones_no_creadas.push(conexion_no_creada(
+                TextoAgente::ConexionConExtremoDescartado,
+                &origen,
+                &destino,
             ));
             continue;
         }
@@ -1764,8 +2007,14 @@ fn anadir_las_conexiones_cruzadas(
         let relacion = match &conexion.relacion {
             ValorEnumerado::Reconocido(relacion) => *relacion,
             ValorEnumerado::Desconocido(texto) => {
-                avisos.valores_no_reconocidos.push(format!(
-                    "relation_type «{texto}» en «{origen}» → «{destino}»"
+                avisos.valores_no_reconocidos.push(para_el_agente(
+                    TextoAgente::ValorNoReconocidoEnConexion,
+                    &[
+                        ("campo", "relation_type"),
+                        ("valor", texto.as_str()),
+                        ("origen", origen.as_str()),
+                        ("destino", destino.as_str()),
+                    ],
                 ));
                 TipoRelacion::default()
             }
@@ -1776,8 +2025,10 @@ fn anadir_las_conexiones_cruzadas(
             puesta.from == id_origen && puesta.to == id_destino && puesta.relation_type == relacion
         });
         if ya_esta {
-            avisos.conexiones_no_creadas.push(format!(
-                "«{origen}» → «{destino}»: esa relación ya estaba en el mapa, no se duplica."
+            avisos.conexiones_no_creadas.push(conexion_no_creada(
+                TextoAgente::ConexionDuplicada,
+                &origen,
+                &destino,
             ));
             continue;
         }
@@ -1790,13 +2041,24 @@ fn anadir_las_conexiones_cruzadas(
         {
             creadas += 1;
         } else {
-            avisos.conexiones_no_creadas.push(format!(
-                "«{origen}» → «{destino}»: el mapa la ha rechazado."
+            avisos.conexiones_no_creadas.push(conexion_no_creada(
+                TextoAgente::ConexionRechazadaPorElMapa,
+                &origen,
+                &destino,
             ));
         }
     }
 
     Ok(creadas)
+}
+
+/// Describe una conexión cruzada que no se creó, con el motivo que nombra `texto`.
+///
+/// # Parámetros
+/// - `texto`: el motivo; sus marcadores son `{origen}` y `{destino}`.
+/// - `origen`, `destino`: cómo se nombran los dos extremos.
+fn conexion_no_creada(texto: TextoAgente, origen: &str, destino: &str) -> String {
+    para_el_agente(texto, &[("origen", origen), ("destino", destino)])
 }
 
 /// Valida el mapa sincronizado y lo escribe, junto a su documento para la IA.
@@ -1829,14 +2091,19 @@ fn guardar_el_mapa_sincronizado(
         .validar_longitudes_de_texto()
         .map_err(|e| ErrorHerramienta::ejecucion(e.mensaje_usuario().en(idioma)))?;
 
-    let json = serde_json::to_string_pretty(&proyecto)
-        .map_err(|e| ErrorHerramienta::ejecucion(format!("No se pudo serializar: {e}")))?;
+    let json = serde_json::to_string_pretty(&proyecto).map_err(|e| {
+        ErrorHerramienta::ejecucion(para_el_agente(
+            TextoAgente::NoSePudoSerializar,
+            &[("error", e.to_string().as_str())],
+        ))
+    })?;
 
     // La excepción de copia vale **solo para los borradores de la propia IA**.
     //
     // Se justificaba diciendo que esta herramienta «no borra nodos, así que lo que puede
-    // estropear está acotado». No borra nodos, pero cambia el estado, la prioridad y las
-    // notas de los que hay, y sobre un mapa escrito a mano eso es destruir el trabajo de la
+    // estropear está acotado». Solo borra hojas que escribió la IA, pero cambia el estado, la
+    // prioridad, las notas y el título de los que hay, y sobre un mapa escrito a mano eso es
+    // destruir el trabajo de la
     // persona sin dejar ni un `.bak`. La valla de al lado impide rehacer ese mapa con
     // `mmcelt_create_mindmap`; esta herramienta llegaba al mismo sitio por la puerta
     // contigua, que es el patrón que más veces ha fallado en este servidor.
@@ -1850,13 +2117,18 @@ fn guardar_el_mapa_sincronizado(
         PoliticaDeCopia::DejarCopia
     };
 
-    escribir_con_respaldo(ruta, &json, politica)?;
+    escribir_con_respaldo(espacio, ruta, &json, politica)?;
 
-    let ruta_md = ruta.with_extension("").display().to_string() + SUFIJO_MARKDOWN_IA;
-    let ruta_md = validar_ruta(espacio, &ruta_md, UsoDeLaRuta::EscrituraDeMarkdown)?;
+    let ruta_md = crate::model::ruta_del_documento_para_ia(ruta);
+    let ruta_md = validar_ruta(
+        espacio,
+        &ruta_md.display().to_string(),
+        UsoDeLaRuta::EscrituraDeMarkdown,
+    )?;
     // El documento acompañante sigue la misma política: si la persona tenía ahí un
     // `nombre_AI.md` escrito a mano, tampoco puede desaparecer sin copia.
     escribir_con_respaldo(
+        espacio,
         &ruta_md,
         &exportar_markdown_para_ia(proyecto, idioma_del_usuario()),
         politica,
@@ -1879,36 +2151,39 @@ fn mensaje_de_sincronizacion(
     conexiones_creadas: usize,
     avisos: &AvisosDeSincronizacion,
 ) -> String {
-    let mut mensaje = format!(
-        "Mapa mental sincronizado con {} actualizaciones. El usuario puede verlo en MMCelt.",
-        actualizaciones_recibidas
+    let mut mensaje = para_el_agente(
+        TextoAgente::SincronizacionResumen,
+        &[(
+            "actualizaciones",
+            actualizaciones_recibidas.to_string().as_str(),
+        )],
     );
     if conexiones_creadas > 0 {
-        mensaje.push_str(&format!(
-            " Se han añadido {conexiones_creadas} conexiones cruzadas."
+        mensaje.push_str(&para_el_agente(
+            TextoAgente::SincronizacionConexionesAnadidas,
+            &[("conexiones", conexiones_creadas.to_string().as_str())],
         ));
     }
     // Se cuenta lo rechazado aunque el agente pueda leerlo en `connections_not_created`:
     // un flujo a medio dibujar no puede devolver «success» a
     // secas, y el `message` es lo único que muchos clientes enseñan.
     if !avisos.conexiones_no_creadas.is_empty() {
-        mensaje.push_str(&format!(
-            " Atención: estas conexiones cruzadas no se crearon: {}",
-            avisos.conexiones_no_creadas.join(" ")
+        mensaje.push_str(&para_el_agente(
+            TextoAgente::SincronizacionConexionesNoCreadas,
+            &[("lista", avisos.conexiones_no_creadas.join(" ").as_str())],
         ));
     }
     if !avisos.padres_no_encontrados.is_empty() {
-        mensaje.push_str(&format!(
-            " Atención: estos «parent_title» no existían en el mapa, así que sus nodos han \
-         quedado colgando de la raíz: {}.",
-            avisos.padres_no_encontrados.join(", ")
+        mensaje.push_str(&para_el_agente(
+            TextoAgente::SincronizacionPadresNoEncontrados,
+            &[("lista", avisos.padres_no_encontrados.join(", ").as_str())],
         ));
     }
     if !avisos.valores_no_reconocidos.is_empty() {
-        mensaje.push_str(&format!(
-        " Atención: estos valores de enumeración no se reconocieron y se ignoraron o degradaron por omisión: {}.",
-        avisos.valores_no_reconocidos.join(", ")
-    ));
+        mensaje.push_str(&para_el_agente(
+            TextoAgente::SincronizacionValoresNoReconocidos,
+            &[("lista", avisos.valores_no_reconocidos.join(", ").as_str())],
+        ));
     }
 
     mensaje
@@ -1937,8 +2212,27 @@ fn sincronizar_progreso(
 
         match nodo_resuelto {
             Some(id) => {
-                let titulo = proyecto.nodes[&id].title.clone();
-                actualizar_nodo_existente(&mut proyecto, id, actualizacion, &titulo, &mut avisos)
+                let Some(titulo) = proyecto.nodes.get(&id).map(|nodo| nodo.title.clone()) else {
+                    return Err(ErrorHerramienta::ejecucion(para_el_agente(
+                        TextoAgente::NodoAusenteAlSincronizar,
+                        &[("id", id.to_string().as_str())],
+                    )));
+                };
+                if actualizacion.borrar {
+                    borrar_nodo_del_agente(&mut proyecto, &mut indice, id, &titulo)?;
+                    continue;
+                }
+                actualizar_nodo_existente(&mut proyecto, id, actualizacion, &titulo, &mut avisos);
+                reindexar_si_cambio_el_titulo(&proyecto, &mut indice, id, &titulo);
+            }
+            // La frontera exige `id` para borrar, y un `id` que no está en el mapa ya se ha
+            // rechazado al resolverlo. Si aun así llegara aquí, un borrado nunca puede acabar
+            // creando el nodo que pedía quitar.
+            None if actualizacion.borrar => {
+                return Err(ErrorHerramienta::argumento(para_el_agente(
+                    TextoAgente::IdentificadorInexistente,
+                    &[("id", actualizacion.nodo.id.as_deref().unwrap_or_default())],
+                )));
             }
             None => {
                 let Some(titulo) = texto_no_vacio(actualizacion.nodo.title.as_deref()) else {
@@ -1949,7 +2243,7 @@ fn sincronizar_progreso(
                     &mut indice,
                     actualizacion,
                     titulo,
-                    titulo.to_lowercase(),
+                    clave_de_titulo(titulo),
                     &mut avisos,
                 )?
             }
@@ -2017,12 +2311,12 @@ fn rechazar_si_el_markdown_no_lo_escribio_mmcelt(destino: &Path) -> Result<(), E
         return Ok(());
     }
 
-    /// Con cuánto del principio del archivo basta para reconocer la cabecera.
-    const CABECERA: usize = 4096;
+    /// Con cuánto del principio del archivo basta para reconocer la cabecera. Solo se lee
+    /// eso: un archivo ajeno puede ser enorme.
+    const CABECERA: u64 = 4096;
 
-    let escrito_por_mmcelt = std::fs::read_to_string(destino)
-        .map(|contenido| {
-            let principio: String = contenido.chars().take(CABECERA).collect();
+    let escrito_por_mmcelt = crate::storage::leer_el_principio(destino, CABECERA)
+        .map(|principio| {
             Idioma::TODOS.iter().any(|idioma| {
                 let firma = Texto::MdDocumentoDeMapaMental.en(*idioma).trim();
                 principio.contains(firma)
@@ -2034,13 +2328,9 @@ fn rechazar_si_el_markdown_no_lo_escribio_mmcelt(destino: &Path) -> Result<(), E
         return Ok(());
     }
 
-    Err(ErrorHerramienta::seguridad(format!(
-        "«{}» ya existe y no lo escribió MMCelt. No se sobrescribe: elige otro nombre para \
-         el documento exportado.",
-        destino
-            .file_name()
-            .map(|nombre| nombre.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "el destino".to_string())
+    Err(ErrorHerramienta::seguridad(para_el_agente(
+        TextoAgente::MarkdownAjeno,
+        &[("nombre", nombre_del_destino(destino).as_str())],
     )))
 }
 
@@ -2059,6 +2349,7 @@ fn exportar_markdown(
 
     let proyecto = cargar(&origen)?;
     let respaldo = escribir_con_respaldo(
+        espacio,
         &destino,
         &exportar_markdown_para_ia(&proyecto, idioma_del_usuario()),
         PoliticaDeCopia::DejarCopia,
@@ -2066,7 +2357,10 @@ fn exportar_markdown(
 
     Ok(json!({
         "status": "success",
-        "message": format!("Markdown exportado a {}", destino.display()),
+        "message": para_el_agente(
+            TextoAgente::MarkdownExportado,
+            &[("ruta", destino.display().to_string().as_str())],
+        ),
         "backup_created": respaldo.map(|r| r.display().to_string()),
     }))
 }

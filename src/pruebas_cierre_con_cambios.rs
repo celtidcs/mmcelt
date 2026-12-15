@@ -283,7 +283,7 @@ fn guardar_al_cerrar_incluye_el_titulo_en_edicion() {
     let (mut app, ctx) = crate::arnes_interfaz::aplicacion_de_prueba();
     let id = app.mapa.proyecto.root_id;
     app.anotar_guardado(&ruta);
-    assert!(app.solicitar_guardado(false), "guardado del mapa inicial");
+    assert!(app.solicitar_guardar(), "guardado del mapa inicial");
     let nuevo = "Título escrito justo antes de cerrar";
     app.abrir_edicion_del_nodo(id, nuevo);
 

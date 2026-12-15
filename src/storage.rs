@@ -23,7 +23,7 @@
 //! viven aparte, en [`crate::ui::dialogos`].
 
 use crate::ai_export::exportar_markdown_para_ia;
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, OperacionDeFormato};
 use crate::model::Proyecto;
 use std::fs;
 use std::io::Read;
@@ -108,6 +108,18 @@ impl SistemaDeArchivos for DiscoLocal {
 
     fn leer_acotado(&self, ruta: &Path, limite: u64) -> AppResult<Vec<u8>> {
         let archivo = fs::File::open(ruta).map_err(|e| AppError::lectura(ruta, e))?;
+        // Si el sistema ya dice que no cabe, no se lee ni un byte. La lectura acotada de
+        // después sigue haciendo falta: el archivo puede crecer mientras se lee.
+        let tamano = archivo
+            .metadata()
+            .map_err(|e| AppError::lectura(ruta, e))?
+            .len();
+        if tamano > limite {
+            return Err(AppError::EntradaDemasiadoGrande {
+                origen: ruta.display().to_string(),
+                limite,
+            });
+        }
         leer_hasta(archivo, limite, ruta)
     }
 
@@ -124,18 +136,59 @@ impl SistemaDeArchivos for DiscoLocal {
     }
 }
 
-/// Lee un archivo entero del disco.
+/// Lee entero un mapa que llega de fuera, con el mismo tope que al abrirlo.
 ///
-/// Existe para que la interfaz no tenga que llamar a `std::fs` por su cuenta: el acceso al
-/// disco es de esta capa, y quien dibuja no tiene por qué saber cómo se lee un archivo.
+/// Lo usa la carga en segundo plano del mapa que deja un agente, que necesita los bytes tal
+/// cual para calcular su huella. Antes se leía sin límite.
 ///
 /// # Parámetros
 /// - `ruta`: el archivo a leer.
 ///
 /// # Errores
-/// [`AppError::Lectura`] si no existe o no se puede leer.
+/// - [`AppError::EntradaDemasiadoGrande`] si supera [`BYTES_MAXIMOS_MAPA`].
+/// - [`AppError::Lectura`] si no existe o no se puede leer.
 pub fn leer_bytes(ruta: &Path) -> AppResult<Vec<u8>> {
-    DISCO.leer(ruta)
+    DISCO.leer_acotado(ruta, BYTES_MAXIMOS_MAPA)
+}
+
+/// Lee como texto solo el principio de un archivo, para reconocer su cabecera sin cargarlo.
+///
+/// Un corte a mitad de un carácter o unos bytes que no son UTF-8 se sustituyen por el carácter
+/// de reemplazo: aquí solo se busca una firma conocida, no se conserva el texto.
+///
+/// # Parámetros
+/// - `ruta`: el archivo a leer.
+/// - `bytes`: cuántos bytes del principio se leen como mucho.
+///
+/// # Errores
+/// [`AppError::Lectura`] si no existe o no se puede leer.
+pub fn leer_el_principio(ruta: &Path, bytes: u64) -> AppResult<String> {
+    let archivo = fs::File::open(ruta).map_err(|e| AppError::lectura(ruta, e))?;
+    let mut principio = Vec::new();
+    archivo
+        .take(bytes)
+        .read_to_end(&mut principio)
+        .map_err(|e| AppError::lectura(ruta, e))?;
+    Ok(String::from_utf8_lossy(&principio).into_owned())
+}
+
+/// Lee como texto un documento que llega de fuera (OPML, FreeMind), con el mismo tope que un
+/// mapa.
+///
+/// Antes se leía entero sin límite y los bytes que no eran UTF-8 se cambiaban en silencio por
+/// el carácter de reemplazo: un archivo en otra codificación entraba con los acentos rotos.
+///
+/// # Errores
+/// - [`AppError::EntradaDemasiadoGrande`] si supera [`BYTES_MAXIMOS_MAPA`].
+/// - [`AppError::Lectura`] si no se puede leer o no es texto UTF-8.
+pub fn leer_documento_de_texto(ruta: &Path) -> AppResult<String> {
+    let bytes = DISCO.leer_acotado(ruta, BYTES_MAXIMOS_MAPA)?;
+    String::from_utf8(bytes).map_err(|e| {
+        AppError::lectura(
+            ruta,
+            std::io::Error::new(std::io::ErrorKind::InvalidData, e),
+        )
+    })
 }
 
 /// Crea una carpeta y las que le falten por encima.
@@ -259,12 +312,8 @@ fn escribir_de_forma_atomica_en_disco(ruta: &Path, contenido: &[u8]) -> AppResul
         return Err(AppError::escritura(&temporal, e));
     }
 
-    // El temporal se cierra antes de renombrar: en Windows no se puede renombrar encima de un
-    // destino mientras el origen siga abierto.
-    drop(archivo);
-
-    let renombrado = reintentar_si_se_deniega(
-        INTENTOS_DE_RENOMBRADO,
+    let renombrado = colocar_temporal(
+        archivo,
         || std::thread::sleep(ESPERA_ENTRE_RENOMBRADOS),
         || fs::rename(&temporal, ruta),
     );
@@ -276,6 +325,30 @@ fn escribir_de_forma_atomica_en_disco(ruta: &Path, contenido: &[u8]) -> AppResul
     Ok(())
 }
 
+/// Pone el temporal ya escrito en lugar del destino: lo cierra y lo renombra con reintentos.
+///
+/// El temporal se cierra antes de renombrar porque en Windows no se puede renombrar encima de
+/// un destino mientras el origen siga abierto. En Linux sí se puede, y por eso el orden no se
+/// nota allí: esta función recibe el manejador abierto y el renombrado como cierre para que una
+/// prueba compruebe, en cualquier sistema, que el manejador ya se ha soltado cuando se renombra
+/// y que se usan los [`INTENTOS_DE_RENOMBRADO`] configurados.
+///
+/// # Parámetros
+/// - `abierto`: el manejador del temporal; se suelta antes del primer intento.
+/// - `esperar`: lo que se hace entre un intento denegado y el siguiente.
+/// - `renombrar`: el renombrado del temporal sobre el destino.
+///
+/// # Errores
+/// El último error del renombrado, como en [`reintentar_si_se_deniega`].
+pub(crate) fn colocar_temporal<A>(
+    abierto: A,
+    esperar: impl FnMut(),
+    renombrar: impl FnMut() -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    drop(abierto);
+    reintentar_si_se_deniega(INTENTOS_DE_RENOMBRADO, esperar, renombrar)
+}
+
 /// Cuántas veces se intenta poner el temporal en lugar del destino antes de rendirse.
 ///
 /// En Windows, otro programa (normalmente el antivirus al revisar el archivo recién escrito)
@@ -283,7 +356,7 @@ fn escribir_de_forma_atomica_en_disco(ruta: &Path, contenido: &[u8]) -> AppResul
 /// «Acceso denegado». No se ha medido cuánto dura ese bloqueo: el valor se eligió para que,
 /// junto con [`ESPERA_ENTRE_RENOMBRADOS`], el guardado espere como mucho unos 200 ms, de sobra
 /// para un bloqueo pasajero y poco para quien guarda.
-const INTENTOS_DE_RENOMBRADO: u32 = 10;
+pub(crate) const INTENTOS_DE_RENOMBRADO: u32 = 10;
 
 /// Pausa entre dos intentos de renombrado denegados (ver [`INTENTOS_DE_RENOMBRADO`]).
 const ESPERA_ENTRE_RENOMBRADOS: std::time::Duration = std::time::Duration::from_millis(20);
@@ -353,7 +426,7 @@ pub fn guardar_proyecto_con(
     path: &Path,
 ) -> AppResult<()> {
     let json_data = serde_json::to_string_pretty(proyecto)
-        .map_err(|e| AppError::formato("al serializar el proyecto", e))?;
+        .map_err(|e| AppError::formato(OperacionDeFormato::SerializarProyecto, e))?;
 
     archivos.escribir_de_forma_atomica(path, json_data.as_bytes())?;
     Ok(())
@@ -416,7 +489,7 @@ pub(crate) fn cargar_proyecto_con_limite(
     })?;
 
     let proyecto: Proyecto = serde_json::from_str(&contenido)
-        .map_err(|e| AppError::formato("al interpretar el mapa mental", e))?;
+        .map_err(|e| AppError::formato(OperacionDeFormato::InterpretarMapa, e))?;
 
     // Frontera de confianza: nada de lo que hay debajo tolera un árbol inválido.
     proyecto.validar_estructura()?;

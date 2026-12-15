@@ -5,8 +5,8 @@
 //! los valores desconocidos para poder avisar al agente sin degradarlos en silencio.
 
 use super::argumentos::{
-    ActualizacionNodo, ArgumentosSincronizar, ConexionSolicitada, ReferenciaNodo,
-    ReferenciaNodoPrestada,
+    referencia_prestada, ActualizacionNodo, ArgumentosSincronizar, ConexionSolicitada,
+    ReferenciaNodo, ReferenciaNodoPrestada,
 };
 use crate::model::{EstadoNodo, PrioridadNodo, RolNodo, TipoRelacion};
 
@@ -55,15 +55,18 @@ pub(crate) struct ActualizacionTipada {
     pub(crate) etiquetas: Vec<String>,
     /// Ruta de código propuesta, si la actualización la incluye.
     pub(crate) ruta_archivo: Option<String>,
+    /// Título nuevo del nodo, ya validado en la frontera: solo llega con `id` y no vacío.
+    pub(crate) nuevo_titulo: Option<String>,
+    /// Etiquetas que se quitan del nodo, sin distinguir mayúsculas de minúsculas.
+    pub(crate) etiquetas_que_quitar: Vec<String>,
+    /// El agente pide borrar el nodo. La frontera garantiza que llega solo, con su `id`.
+    pub(crate) borrar: bool,
 }
 
 impl ActualizacionTipada {
     /// Devuelve la referencia prestada del padre solicitado.
     pub(crate) fn padre(&self) -> ReferenciaNodoPrestada<'_> {
-        ReferenciaNodoPrestada {
-            id: self.parent_id.as_deref(),
-            titulo: self.parent_title.as_deref(),
-        }
+        referencia_prestada(&self.parent_id, &self.parent_title)
     }
 }
 
@@ -79,6 +82,9 @@ impl From<ActualizacionNodo> for ActualizacionTipada {
             rol: reconocer(valor.role, RolNodo::reconocer_texto),
             etiquetas: valor.tags.unwrap_or_default(),
             ruta_archivo: valor.file_path,
+            nuevo_titulo: valor.new_title,
+            etiquetas_que_quitar: valor.remove_tags.unwrap_or_default(),
+            borrar: valor.delete,
         }
     }
 }
@@ -103,18 +109,12 @@ pub(crate) struct ConexionTipada {
 impl ConexionTipada {
     /// Devuelve la referencia prestada del origen.
     pub(crate) fn origen(&self) -> ReferenciaNodoPrestada<'_> {
-        ReferenciaNodoPrestada {
-            id: self.from_id.as_deref(),
-            titulo: self.from_title.as_deref(),
-        }
+        referencia_prestada(&self.from_id, &self.from_title)
     }
 
     /// Devuelve la referencia prestada del destino.
     pub(crate) fn destino(&self) -> ReferenciaNodoPrestada<'_> {
-        ReferenciaNodoPrestada {
-            id: self.to_id.as_deref(),
-            titulo: self.to_title.as_deref(),
-        }
+        referencia_prestada(&self.to_id, &self.to_title)
     }
 }
 

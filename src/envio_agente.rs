@@ -15,9 +15,8 @@ use crate::sesiones_agentes::{
     ConfirmacionSesion, EstadoLanzamiento, PromptSesionCompuesto, SesionPreparada,
 };
 use crate::textos::Idioma;
+use crate::trabajador_unico::TrabajadorConUnaEspera;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{channel, sync_channel, Receiver, SyncSender, TrySendError};
-use std::thread::JoinHandle;
 
 /// Datos ya aprobados en la vista previa que necesita el recorrido de envío.
 #[derive(Clone)]
@@ -46,6 +45,12 @@ pub enum ResultadoLanzamiento {
     PreparadoMcp { sesion: SesionPreparada },
     /// El sistema confirmó la creación del proceso de consola.
     Iniciado { sesion: SesionPreparada, pid: u32 },
+    /// El encargo llegó a la conversación que el agente ya tenía: por su espera, por la cola de
+    /// Codex o reanudándola en una consola nueva.
+    Entregado {
+        sesion: SesionPreparada,
+        entrega: crate::lanzador_agentes::escucha::Entrega,
+    },
 }
 
 /// Estado visible de la confirmación de «Enviar a…».
@@ -70,7 +75,8 @@ pub struct TrabajoEnvio {
     pub proyecto: Proyecto,
     /// Destino ya elegido para guardar y vigilar el mapa.
     pub ruta_mapa: PathBuf,
-    /// Idioma en el que se exportará el documento para el agente.
+    /// Idioma del documento para la IA: en él se exportará el documento para el agente y saldrá
+    /// la orden de su consola.
     pub idioma: Idioma,
 }
 
@@ -116,9 +122,7 @@ pub struct ResultadoTrabajoEnvio {
 
 /// Ejecuta como máximo un envío y deja otro en espera, sin crear un hilo por clic.
 pub struct EnvioEnSegundoPlano {
-    solicitudes: Option<SyncSender<TrabajoEnvio>>,
-    resultados: Receiver<ResultadoTrabajoEnvio>,
-    trabajador: Option<JoinHandle<()>>,
+    trabajador: TrabajadorConUnaEspera<TrabajoEnvio, ResultadoTrabajoEnvio>,
 }
 
 impl EnvioEnSegundoPlano {
@@ -129,42 +133,25 @@ impl EnvioEnSegundoPlano {
 
     /// Intenta iniciar una preparación sin bloquear a quien dibuja el fotograma.
     pub fn solicitar(&self, trabajo: TrabajoEnvio) -> bool {
-        let Some(solicitudes) = &self.solicitudes else {
-            return false;
-        };
-        match solicitudes.try_send(trabajo) {
-            Ok(()) => true,
-            Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) => false,
-        }
+        self.trabajador.solicitar(trabajo)
     }
 
     /// Recoge el resultado, si ya está disponible, sin esperar.
     pub fn intentar_recibir(&self) -> Option<ResultadoTrabajoEnvio> {
-        self.resultados.try_recv().ok()
+        self.trabajador.intentar_recibir()
     }
 
     fn con_funcion_interna<F>(ctx: egui::Context, ejecutar: F) -> Self
     where
         F: Fn(TrabajoEnvio) -> ResultadoTrabajoEnvio + Send + 'static,
     {
-        let (solicitudes_tx, solicitudes_rx) = sync_channel::<TrabajoEnvio>(1);
-        let (resultados_tx, resultados_rx) = channel::<ResultadoTrabajoEnvio>();
-        let trabajador = std::thread::Builder::new()
-            .name("mmcelt-envio".to_string())
-            .spawn(move || {
-                while let Ok(trabajo) = solicitudes_rx.recv() {
-                    let resultado = ejecutar(trabajo);
-                    if resultados_tx.send(resultado).is_err() {
-                        break;
-                    }
-                    ctx.request_repaint();
-                }
-            })
-            .expect("no se pudo crear el trabajador de envío");
         Self {
-            solicitudes: Some(solicitudes_tx),
-            resultados: resultados_rx,
-            trabajador: Some(trabajador),
+            trabajador: TrabajadorConUnaEspera::nuevo(
+                ctx,
+                NOMBRE_DEL_HILO_DEL_ENVIO,
+                "crear el trabajador de envío; no se podrá enviar el mapa a un agente",
+                ejecutar,
+            ),
         }
     }
 
@@ -178,14 +165,8 @@ impl EnvioEnSegundoPlano {
     }
 }
 
-impl Drop for EnvioEnSegundoPlano {
-    fn drop(&mut self) {
-        self.solicitudes.take();
-        if let Some(trabajador) = self.trabajador.take() {
-            let _ = trabajador.join();
-        }
-    }
-}
+/// Nombre del hilo que prepara los envíos a un agente.
+const NOMBRE_DEL_HILO_DEL_ENVIO: &str = "mmcelt-envio";
 
 /// Persistencia local poseída por el trabajador, sin referencias al estado de `egui`.
 struct PersistenciaEnvioLocal {
@@ -210,18 +191,51 @@ impl PersistenciaEnvio for PersistenciaEnvioLocal {
     }
 
     fn exportar(&mut self, ruta_mapa: &Path) -> AppResult<()> {
-        let nombre = ruta_mapa
-            .file_stem()
-            .and_then(|valor| valor.to_str())
-            .unwrap_or("mapa");
-        let ruta_markdown = ruta_mapa.with_file_name(format!("{nombre}_AI.md"));
+        let ruta_markdown = crate::model::ruta_del_documento_para_ia(ruta_mapa);
         crate::storage::exportar_proyecto_a_markdown(&self.proyecto, &ruta_markdown, self.idioma)
+    }
+}
+
+/// Comprueba que las reglas y las fuentes nativas del disco son las que la persona revisó.
+///
+/// Se leen en el hilo del envío, y no en la interfaz: si cambiaron, no se escribe nada.
+///
+/// # Errores
+/// [`AppError::ConfirmacionCaducada`] si cambiaron, o el error de leerlas.
+pub(crate) fn comprobar_las_instrucciones(solicitud: &SolicitudEnvio) -> AppResult<()> {
+    let reglas = crate::sesiones_agentes::cargar_reglas_comunes(&solicitud.contexto)?;
+    let fuentes = crate::sesiones_agentes::detectar_fuentes_nativas(&solicitud.contexto)?;
+    solicitud
+        .confirmacion
+        .validar_las_instrucciones(&reglas, &fuentes)
+}
+
+/// Exige que el agente tenga consola o conexión MCP: sin ninguna de las dos no hay sesión.
+///
+/// # Errores
+/// [`AppError::AgenteNoDisponible`] con [`crate::error::MotivoAgenteNoDisponible::SinConsolaNiMcp`].
+pub(crate) fn exigir_consola_o_mcp(hay_consola: bool, hay_mcp: bool) -> AppResult<()> {
+    if hay_consola || hay_mcp {
+        Ok(())
+    } else {
+        Err(AppError::AgenteNoDisponible {
+            motivo: crate::error::MotivoAgenteNoDisponible::SinConsolaNiMcp,
+        })
     }
 }
 
 fn ejecutar_trabajo(trabajo: TrabajoEnvio) -> ResultadoTrabajoEnvio {
     let ruta_mapa = trabajo.ruta_mapa.clone();
     let instantanea = instantanea_guardada(&trabajo.proyecto);
+    if let Err(error) = comprobar_las_instrucciones(&trabajo.solicitud) {
+        return ResultadoTrabajoEnvio {
+            ruta_mapa,
+            mapa_guardado: false,
+            huella_guardada: None,
+            instantanea,
+            resultado: Err(error),
+        };
+    }
     match trabajo.solicitud.contexto.contiene(&ruta_mapa) {
         Ok(true) => {}
         Ok(false) => {
@@ -255,10 +269,13 @@ fn ejecutar_trabajo(trabajo: TrabajoEnvio) -> ResultadoTrabajoEnvio {
         huella_guardada: None,
     };
     let ejecutor = crate::lanzador_agentes::ConsolaDelSistema;
-    let lanzador = LanzadorConEjecutor::nuevo(&ejecutor);
+    let cola = crate::lanzador_agentes::escucha::ColaDelSistema;
+    let lanzador =
+        LanzadorConEjecutor::nuevo(&ejecutor, trabajo.idioma).con_la_cola_de_codex(&cola);
     let sesiones = RepositorioSesionesLocal;
-    let resultado =
-        EnvioAAgente::nuevo(&lanzador, &mut persistencia, &sesiones).ejecutar(trabajo.solicitud);
+    let resultado = EnvioAAgente::nuevo(&lanzador, &mut persistencia, &sesiones)
+        .con_historial_en(trabajo.idioma)
+        .ejecutar(trabajo.solicitud);
     ResultadoTrabajoEnvio {
         ruta_mapa,
         mapa_guardado: persistencia.mapa_guardado,
@@ -294,6 +311,41 @@ pub trait RepositorioSesiones {
         sesion: &mut SesionPreparada,
         estado: EstadoLanzamiento,
     ) -> AppResult<()>;
+
+    /// Deja constancia legible para la persona de un envío ya resuelto, en `idioma`.
+    ///
+    /// Por omisión no anota nada: un repositorio que no escribe en disco no tiene historial.
+    fn anotar_en_el_historial(
+        &self,
+        _contexto: &ContextoProyecto,
+        _sesion: &SesionPreparada,
+        _idioma: Idioma,
+    ) -> AppResult<()> {
+        Ok(())
+    }
+}
+
+/// Lo que hay que decir en la barra de estado sobre cómo llegó el encargo, si no fue en una
+/// consola nueva.
+pub(crate) fn aviso_del_lanzamiento(
+    resultado: &ResultadoLanzamiento,
+) -> Option<crate::textos::Texto> {
+    match resultado {
+        ResultadoLanzamiento::Entregado { entrega, .. } => {
+            crate::lanzador_agentes::escucha::aviso_de_la_entrega(entrega)
+        }
+        ResultadoLanzamiento::PreparadoMcp { .. } | ResultadoLanzamiento::Iniciado { .. } => None,
+    }
+}
+
+/// La parte del contrato que le dice a `agente` cómo recibir los encargos siguientes en la
+/// conversación que abra este envío.
+pub(crate) fn contrato_de_los_encargos_siguientes(
+    agente: IdAgente,
+    raiz: &Path,
+    idioma: Idioma,
+) -> String {
+    crate::lanzador_agentes::escucha::contrato_para(agente, raiz, idioma)
 }
 
 /// Límite que convierte un expediente en un proceso, sin exponer detalles de consola al caso de uso.
@@ -306,6 +358,23 @@ pub trait LanzadorAgente {
         contexto: &ContextoProyecto,
         sesion: &SesionPreparada,
     ) -> AppResult<ProcesoIniciado>;
+
+    /// Hace llegar el encargo al agente. Si no se sabe más, abre una consola como [`Self::lanzar`];
+    /// el lanzador real lo manda a la conversación que el agente ya tenga abierta.
+    fn entregar(
+        &self,
+        agente: IdAgente,
+        ejecutable: EjecutableConfirmado,
+        contexto: &ContextoProyecto,
+        sesion: &SesionPreparada,
+    ) -> AppResult<crate::lanzador_agentes::escucha::Entrega> {
+        self.lanzar(agente, ejecutable, contexto, sesion)
+            .map(
+                |proceso| crate::lanzador_agentes::escucha::Entrega::ConsolaNueva {
+                    pid: proceso.pid,
+                },
+            )
+    }
 }
 
 /// Coordinador del recorrido guardar → exportar → expediente → lanzar.
@@ -313,6 +382,8 @@ pub struct EnvioAAgente<'a, E, P, S> {
     lanzador: &'a E,
     persistencia: &'a mut P,
     sesiones: &'a S,
+    /// Idioma del historial de encargos; sin él, el envío no se anota en el historial.
+    idioma_del_historial: Option<Idioma>,
 }
 
 impl<'a, E, P, S> EnvioAAgente<'a, E, P, S>
@@ -327,6 +398,28 @@ where
             lanzador,
             persistencia,
             sesiones,
+            idioma_del_historial: None,
+        }
+    }
+
+    /// Anota cada envío resuelto en el historial de encargos, escrito en `idioma`.
+    pub fn con_historial_en(mut self, idioma: Idioma) -> Self {
+        self.idioma_del_historial = Some(idioma);
+        self
+    }
+
+    /// Anota el envío en el historial, si se pidió. Un fallo se registra y no cambia el
+    /// resultado del envío: el historial es un registro para la persona, no parte de la
+    /// entrega.
+    fn anotar_en_el_historial(&self, contexto: &ContextoProyecto, sesion: &SesionPreparada) {
+        let Some(idioma) = self.idioma_del_historial else {
+            return;
+        };
+        if let Err(error) = self
+            .sesiones
+            .anotar_en_el_historial(contexto, sesion, idioma)
+        {
+            crate::error::registrar(&error, "anotar el envío en el historial de encargos");
         }
     }
 
@@ -342,15 +435,7 @@ where
     /// Guarda y exporta el mapa, crea el expediente de sesión y, cuando hay un ejecutable CLI,
     /// abre su consola. Si solo existe MCP, deja el expediente preparado sin crear un proceso.
     pub fn ejecutar(&mut self, solicitud: SolicitudEnvio) -> AppResult<ResultadoLanzamiento> {
-        if solicitud.ejecutable.is_none() && !solicitud.conectado_por_mcp {
-            return Err(AppError::lectura(
-                "agente de IA",
-                std::io::Error::new(
-                    std::io::ErrorKind::NotFound,
-                    "la consola y la conexión MCP dejaron de estar disponibles",
-                ),
-            ));
-        }
+        exigir_consola_o_mcp(solicitud.ejecutable.is_some(), solicitud.conectado_por_mcp)?;
         let ResultadoPreparacion::Preparado { ruta_mapa } = self.persistencia.guardar()?;
         if !solicitud.contexto.contiene(&ruta_mapa)? {
             return Err(AppError::RutaFueraDelProyectoConDetalle {
@@ -365,23 +450,28 @@ where
             &solicitud.confirmacion.prompt,
         )?;
         let Some(ejecutable) = solicitud.ejecutable else {
+            self.anotar_en_el_historial(&solicitud.contexto, &sesion);
             return Ok(ResultadoLanzamiento::PreparadoMcp { sesion });
         };
-        let proceso = match self.lanzador.lanzar(
+        let entrega = match self.lanzador.entregar(
             solicitud.confirmacion.prompt.agente(),
             ejecutable,
             &solicitud.contexto,
             &sesion,
         ) {
-            Ok(proceso) => proceso,
+            Ok(entrega) => entrega,
             Err(error) => {
                 // Registrar el intento fallido es secundario: si también falla, el error que
-                // explica por qué no se abrió la consola sigue siendo el resultado principal.
-                let _ = self.sesiones.actualizar(
+                // explica por qué no se abrió la consola sigue siendo el resultado principal,
+                // y el secundario queda en el registro.
+                if let Err(secundario) = self.sesiones.actualizar(
                     &solicitud.contexto,
                     &mut sesion,
                     EstadoLanzamiento::Fallido,
-                );
+                ) {
+                    crate::error::registrar(&secundario, "anotar el lanzamiento fallido");
+                }
+                self.anotar_en_el_historial(&solicitud.contexto, &sesion);
                 return Err(error);
             }
         };
@@ -390,9 +480,15 @@ where
             &mut sesion,
             EstadoLanzamiento::Iniciado,
         )?;
-        Ok(ResultadoLanzamiento::Iniciado {
-            sesion,
-            pid: proceso.pid,
+        self.anotar_en_el_historial(&solicitud.contexto, &sesion);
+        Ok(match entrega {
+            crate::lanzador_agentes::escucha::Entrega::ConsolaNueva { pid } => {
+                ResultadoLanzamiento::Iniciado { sesion, pid }
+            }
+            otra => ResultadoLanzamiento::Entregado {
+                sesion,
+                entrega: otra,
+            },
         })
     }
 }
@@ -418,17 +514,51 @@ impl RepositorioSesiones for RepositorioSesionesLocal {
     ) -> AppResult<()> {
         crate::sesiones_agentes::actualizar_estado(contexto, sesion, estado)
     }
+
+    fn anotar_en_el_historial(
+        &self,
+        contexto: &ContextoProyecto,
+        sesion: &SesionPreparada,
+        idioma: Idioma,
+    ) -> AppResult<()> {
+        crate::sesiones_agentes::historial_de_encargos::anotar_el_envio(contexto, sesion, idioma)
+    }
 }
 
 /// Adaptador que conserva la orden estructurada y delega solo la creación del proceso.
 pub struct LanzadorConEjecutor<'a, E> {
     ejecutor: &'a E,
+    /// Quien encola los encargos en la conversación abierta de Codex. Sin ella, a Codex se le
+    /// reanuda la conversación en una consola nueva.
+    cola: Option<&'a dyn crate::lanzador_agentes::escucha::ColaDeCodex>,
+    /// Quien anota las consolas que abre y sabe si siguen abiertas: el registro de este proceso.
+    consolas: &'a dyn crate::lanzador_agentes::escucha::ConsolasAbiertas,
+    /// Idioma del documento para la IA, en el que sale el mensaje con el que se abre la consola.
+    idioma: Idioma,
 }
 
 impl<'a, E> LanzadorConEjecutor<'a, E> {
     /// Usa el ejecutor real o un sustituto explícito de pruebas.
-    pub fn nuevo(ejecutor: &'a E) -> Self {
-        Self { ejecutor }
+    ///
+    /// `idioma` es el mismo con el que se exporta el documento para el agente, para que la
+    /// orden de la consola y el expediente le hablen en la misma lengua. Las consolas que abre
+    /// se anotan en el registro de este proceso, común a todos los envíos.
+    pub fn nuevo(ejecutor: &'a E, idioma: Idioma) -> Self {
+        Self {
+            ejecutor,
+            cola: None,
+            consolas: &crate::lanzador_agentes::escucha::ConsolasDelSistema,
+            idioma,
+        }
+    }
+
+    /// Añade quien encola en la conversación abierta de Codex.
+    pub(crate) fn con_la_cola_de_codex(
+        mut self,
+        cola: &'a dyn crate::lanzador_agentes::escucha::ColaDeCodex,
+    ) -> Self {
+        self.cola = Some(cola);
+        self
     }
 }
 
@@ -440,8 +570,26 @@ impl<E: EjecutorDeConsola> LanzadorAgente for LanzadorConEjecutor<'_, E> {
         contexto: &ContextoProyecto,
         sesion: &SesionPreparada,
     ) -> AppResult<ProcesoIniciado> {
-        let orden = crate::lanzador_agentes::orden_para(agente, ejecutable, contexto, sesion)?;
+        let orden =
+            crate::lanzador_agentes::orden_para(agente, ejecutable, contexto, sesion, self.idioma)?;
         self.ejecutor.abrir(&orden)
+    }
+
+    fn entregar(
+        &self,
+        agente: IdAgente,
+        ejecutable: EjecutableConfirmado,
+        contexto: &ContextoProyecto,
+        sesion: &SesionPreparada,
+    ) -> AppResult<crate::lanzador_agentes::escucha::Entrega> {
+        let medios = crate::lanzador_agentes::escucha::MediosDeEntrega {
+            ejecutor: self.ejecutor,
+            consolas: self.consolas,
+            cola: self.cola,
+            plazos: crate::lanzador_agentes::escucha::PLAZOS_DE_LA_BANDEJA,
+            idioma: self.idioma,
+        };
+        crate::lanzador_agentes::escucha::entregar(&medios, agente, ejecutable, contexto, sesion)
     }
 }
 
@@ -468,6 +616,9 @@ mod pruebas_segundo_plano {
                             contexto_mapa: String::new(),
                             encargo: String::new(),
                             fuentes_nativas: Vec::new(),
+                            cabeceras: crate::textos::cabeceras_del_encargo(
+                                crate::textos::Idioma::Espanol,
+                            ),
                         },
                     )
                     .expect("componer prompt de prueba"),
@@ -538,7 +689,7 @@ mod pruebas_segundo_plano {
         }
         con_destino_fuera_del_proyecto(|trabajo, ruta, raiz| {
             let consola = crate::lanzador_agentes::ConsolaDelSistema;
-            let lanzador = LanzadorConEjecutor::nuevo(&consola);
+            let lanzador = LanzadorConEjecutor::nuevo(&consola, Idioma::Espanol);
             let mut persistencia = RutaPreparada(trabajo.ruta_mapa);
             let resultado =
                 EnvioAAgente::nuevo(&lanzador, &mut persistencia, &RepositorioSesionesLocal)
@@ -610,6 +761,8 @@ mod pruebas_segundo_plano {
                                 fuentes_nativas_detectadas: Vec::new(),
                                 prompt_bytes: 0,
                                 estado: EstadoLanzamiento::Preparado,
+                                encargo: String::new(),
+                                terminado_utc: None,
                             },
                         },
                     }),

@@ -53,6 +53,33 @@ struct AccionesDelModalDeConexiones {
     anadir_cuenta: Option<conectores::IdAgente>,
     /// Cuenta añadida a mano que hay que quitar, por su posición en la lista.
     quitar_cuenta: Option<usize>,
+    /// Nuevo valor de la casilla que permite usar las herramientas sin preguntar.
+    herramientas_sin_preguntar: Option<bool>,
+}
+
+/// Calcula el espacio de trabajo de los agentes solo si cambió la preferencia o el archivo del
+/// mapa desde la última vez con la ventana abierta.
+///
+/// Calcularlo resuelve la ruta en el disco, y la ventana se dibuja en cada fotograma: hacerlo
+/// siempre tocaba el disco decenas de veces por segundo para obtener lo mismo.
+pub(crate) fn sincronizar_el_espacio_si_cambio(app: &mut AplicacionMapaMental) {
+    let calculado_para = |app: &AplicacionMapaMental| {
+        (
+            app.presentacion()
+                .preferencias_ref()
+                .espacio_trabajo_ia
+                .clone(),
+            app.persistencia().ruta_actual.clone(),
+        )
+    };
+    let entrada = calculado_para(app);
+    if app.agentes().espacio_calculado_para.as_ref() == Some(&entrada) {
+        return;
+    }
+    app.sincronizar_espacio_de_trabajo_con_el_mapa();
+    // Calcularlo puede guardar la preferencia ya resuelta: se anota la que queda.
+    let entrada = calculado_para(app);
+    app.agentes_mut().espacio_calculado_para = Some(entrada);
 }
 
 /// Dibuja la ventana de conexión con agentes de IA.
@@ -63,10 +90,12 @@ struct AccionesDelModalDeConexiones {
 pub fn dibujar_modal_conexiones(app: &mut AplicacionMapaMental, ctx: &egui::Context) {
     let idioma = app.idioma();
     if !app.presentacion_mut().ventanas().modal_conexiones {
+        // Al volver a abrirla se calcula de nuevo: entretanto la carpeta pudo crearse o moverse.
+        app.agentes_mut().espacio_calculado_para = None;
         return;
     }
 
-    app.sincronizar_espacio_de_trabajo_con_el_mapa();
+    sincronizar_el_espacio_si_cambio(app);
 
     // La primera vez que se abre, se buscan los agentes. Se guarda el resultado para no
     // recorrer el disco en cada fotograma mientras la ventana está abierta.
@@ -99,6 +128,7 @@ pub fn dibujar_modal_conexiones(app: &mut AplicacionMapaMental, ctx: &egui::Cont
             ui.add_space(8.0);
 
             dibujar_la_carpeta_de_trabajo(app, ui, idioma);
+            dibujar_el_permiso_de_las_herramientas(app, ui, idioma, &mut acciones);
             dibujar_la_lista_de_agentes(app, ui, idioma, &mut acciones);
             dibujar_el_pie_de_la_ventana(app, ui, idioma, &mut acciones);
         });
@@ -148,6 +178,46 @@ fn dibujar_la_carpeta_de_trabajo(
     ui.add_space(8.0);
 }
 
+/// Dibuja la casilla que permite a los agentes usar las herramientas de MMCelt sin preguntar.
+///
+/// Va desmarcada de fábrica y su valor se guarda en las preferencias. Se aplica al pulsar
+/// «Conectar» o «Actualizar»: ver [`conectores::conectar_con_permiso`].
+///
+/// # Parámetros
+/// - `app`: el estado, del que salen el valor guardado y los colores.
+/// - `ui`: la interfaz de `egui`.
+/// - `idioma`: el idioma en que se escriben los textos.
+/// - `acciones`: donde se anota el valor nuevo si la persona cambia la casilla.
+fn dibujar_el_permiso_de_las_herramientas(
+    app: &AplicacionMapaMental,
+    ui: &mut egui::Ui,
+    idioma: crate::textos::Idioma,
+    acciones: &mut AccionesDelModalDeConexiones,
+) {
+    let mut sin_preguntar = app
+        .presentacion()
+        .preferencias_ref()
+        .permitir_herramientas_sin_preguntar;
+    if ui
+        .checkbox(
+            &mut sin_preguntar,
+            Texto::ModalPermitirHerramientasSinPreguntar.en(idioma),
+        )
+        .changed()
+    {
+        acciones.herramientas_sin_preguntar = Some(sin_preguntar);
+    }
+    ui.label(
+        RichText::new(Texto::ModalPermitirHerramientasSinPreguntarAyuda.en(idioma))
+            .small()
+            .color(app.presentacion().tema().texto_secundario),
+    );
+
+    ui.add_space(10.0);
+    ui.separator();
+    ui.add_space(8.0);
+}
+
 /// Dibuja la lista de agentes detectados, o el aviso de que no hay ninguno.
 ///
 /// # Parámetros
@@ -164,7 +234,16 @@ fn dibujar_la_lista_de_agentes(
     // -----------------------------------------------------------------
     // Lista de agentes
     // -----------------------------------------------------------------
-    let agentes = app.agentes().detectados.as_deref().unwrap_or(&[]);
+    let Some(agentes) = app.agentes().detectados.as_deref() else {
+        ui.vertical_centered(|ui| {
+            ui.add_space(10.0);
+            ui.label(
+                RichText::new(Texto::EstadoBuscandoAgentes.en(idioma))
+                    .color(app.presentacion().tema().texto_atenuado),
+            );
+        });
+        return;
+    };
 
     if agentes.is_empty() {
         ui.vertical_centered(|ui| {
@@ -265,14 +344,24 @@ fn aplicar_las_acciones_del_modal(
     acciones: AccionesDelModalDeConexiones,
 ) {
     if acciones.volver_a_buscar {
-        volver_a_detectar(app);
-        app.establecer_estado(Texto::ModalBusquedaDeAgentesActualizada.en(idioma));
+        pedir_la_busqueda(app, true);
+        app.establecer_estado(Texto::EstadoBuscandoAgentes.en(idioma));
+    }
+
+    if let Some(sin_preguntar) = acciones.herramientas_sin_preguntar {
+        app.presentacion_mut()
+            .preferencias()
+            .permitir_herramientas_sin_preguntar = sin_preguntar;
+        if let Err(error) = app.guardar_preferencias() {
+            app.reportar_error(&error, Texto::ModalPreferenciasNoGuardadas);
+        }
+        aplicar_el_permiso_a_los_conectados(app);
     }
 
     if let Some(indice) = acciones.conectar {
-        aplicar_conexion(app, indice, true);
+        conectar_agente(app, indice);
     } else if let Some(indice) = acciones.desconectar {
-        aplicar_conexion(app, indice, false);
+        desconectar_agente(app, indice);
     }
 
     let agente_en = |app: &AplicacionMapaMental, indice: usize| {
@@ -286,7 +375,7 @@ fn aplicar_las_acciones_del_modal(
         let titulo = Texto::ModalElegirProgramaDe
             .en(idioma)
             .replacen("{}", nombre, 1);
-        if let Some(ruta) = rfd::FileDialog::new().set_title(titulo).pick_file() {
+        if let Some(ruta) = super::dialogos::pedir_archivo(&titulo) {
             aplicar_programa_elegido(app, id, Some(ruta));
         }
     } else if let Some((id, _)) = acciones.usar_deteccion.and_then(|i| agente_en(app, i)) {
@@ -301,7 +390,7 @@ fn aplicar_las_acciones_del_modal(
         let titulo = Texto::ModalElegirCarpetaDeCuenta
             .en(idioma)
             .replacen("{}", nombre, 1);
-        if let Some(carpeta) = rfd::FileDialog::new().set_title(titulo).pick_folder() {
+        if let Some(carpeta) = super::dialogos::pedir_carpeta(&titulo) {
             let detectadas: Vec<_> = app
                 .agentes()
                 .detectados
@@ -366,8 +455,7 @@ pub(crate) fn cambiar_cuentas_manuales(
 ) {
     cambio(&mut app.presentacion_mut().preferencias().cuentas_de_agentes);
     if let Err(error) = app.guardar_preferencias() {
-        let idioma = app.idioma();
-        app.reportar_error(&error, Texto::ModalPreferenciasNoGuardadas.en(idioma));
+        app.reportar_error(&error, Texto::ModalPreferenciasNoGuardadas);
     }
     volver_a_detectar(app);
 }
@@ -404,7 +492,7 @@ fn dibujar_agente(
                 botones_del_agente(
                     ui,
                     app,
-                    idioma,
+                    agente,
                     estado,
                     indice,
                     &mut acciones.conectar,
@@ -553,18 +641,60 @@ pub(crate) fn aplicar_programa_elegido(
         }
     }
     if let Err(error) = app.guardar_preferencias() {
-        let idioma = app.idioma();
-        app.reportar_error(&error, Texto::ModalCambiarRutaAyuda.en(idioma));
+        app.reportar_error(&error, Texto::ModalCambiarRutaAyuda);
     }
     volver_a_detectar(app);
 }
 
+/// Los agentes detectados, buscándolos una sola vez si todavía no se había hecho.
+///
+/// La búsqueda usa las rutas elegidas y las cuentas dadas de alta a mano, igual que la ventana
+/// de conexiones, y su resultado se guarda: quien lo pida en cada fotograma, como el submenú
+/// «Enviar a…», no vuelve a recorrer el disco.
+///
+/// La búsqueda va en otro hilo: hasta que termina, la lista está vacía y
+/// [`se_estan_buscando_agentes`] lo dice.
+pub(crate) fn agentes_detectados(app: &mut AplicacionMapaMental) -> Vec<Agente> {
+    if app.agentes().detectados.is_none() && !se_estan_buscando_agentes(app) {
+        volver_a_detectar(app);
+    }
+    app.agentes().detectados.clone().unwrap_or_default()
+}
+
+/// Dice si hay una búsqueda de agentes en curso.
+pub(crate) fn se_estan_buscando_agentes(app: &AplicacionMapaMental) -> bool {
+    app.agentes().busqueda.buscando()
+}
+
 /// Vuelve a buscar los agentes con las rutas elegidas y las cuentas dadas de alta a mano.
 fn volver_a_detectar(app: &mut AplicacionMapaMental) {
+    pedir_la_busqueda(app, false);
+}
+
+/// Pide buscar los agentes con las preferencias de ahora, sin esperar. `avisar` dice si la
+/// pidió la persona: entonces se le dice en la barra cuando termina.
+fn pedir_la_busqueda(app: &mut AplicacionMapaMental, avisar: bool) {
     let preferencias = app.presentacion().preferencias_ref();
-    let rutas = preferencias.rutas_de_agentes.clone();
-    let manuales = preferencias.cuentas_de_agentes.clone();
-    app.agentes_mut().detectados = Some(conectores::detectar_agentes_con_rutas(&rutas, &manuales));
+    let peticion = crate::busqueda_de_agentes::PeticionDeBusqueda {
+        rutas: preferencias.rutas_de_agentes.clone(),
+        manuales: preferencias.cuentas_de_agentes.clone(),
+    };
+    app.agentes_mut().busqueda.pedir(peticion, avisar);
+}
+
+/// Recoge, sin esperar, la búsqueda de agentes que el trabajador ya terminó.
+pub(crate) fn recoger_la_busqueda(app: &mut AplicacionMapaMental) {
+    let Some(recogida) = app.agentes_mut().busqueda.recoger() else {
+        return;
+    };
+    app.agentes_mut().detectados = Some(recogida.agentes);
+    if recogida.repetir {
+        volver_a_detectar(app);
+    }
+    if recogida.avisar {
+        let idioma = app.idioma();
+        app.establecer_estado(Texto::ModalBusquedaDeAgentesActualizada.en(idioma));
+    }
 }
 
 /// Escribe qué carpeta autoriza de verdad la configuración de un agente descolocado.
@@ -586,7 +716,10 @@ fn dibujar_la_carpeta_registrada(
     idioma: crate::textos::Idioma,
     estado: EstadoDeLaConexion,
 ) {
-    if estado != EstadoDeLaConexion::ConectadoAOtraCarpeta {
+    if !matches!(
+        estado,
+        EstadoDeLaConexion::ConectadoAOtraCarpeta | EstadoDeLaConexion::RegistradoPorOtraCopia
+    ) {
         return;
     }
 
@@ -607,101 +740,194 @@ fn dibujar_la_carpeta_registrada(
     );
 }
 
-/// Ejecuta la conexión o desconexión y comunica el resultado.
+/// Registra MMCelt en la configuración de un agente detectado y comunica el resultado.
+///
+/// Antes de registrar se prepara la carpeta de trabajo (ver [`preparar_el_espacio_de_trabajo`]).
+/// Si la persona marcó la casilla de las herramientas, se aprueban también en el agente; si no,
+/// se retira la aprobación que hubiera escrito MMCelt.
 ///
 /// # Parámetros
 /// - `app`: estado de la aplicación.
-/// - `indice`: posición del agente en la lista detectada.
-/// - `conectar`: `true` para registrar, `false` para quitar el registro.
-fn aplicar_conexion(app: &mut AplicacionMapaMental, indice: usize, conectar: bool) {
-    let idioma = app.idioma();
-    let Some(agentes) = &app.agentes().detectados else {
+/// - `indice`: posición del agente en la lista detectada. Si no hay ninguno ahí, no hace nada.
+pub(crate) fn conectar_agente(app: &mut AplicacionMapaMental, indice: usize) {
+    let Some(agente) = agente_de_la_lista(app, indice) else {
         return;
     };
-    let Some(agente) = agentes.get(indice).cloned() else {
+    if !preparar_el_espacio_de_trabajo(app) {
         return;
-    };
-
-    // La carpeta debe existir antes de registrarla: un agente que arranque apuntando a
-    // una carpeta inexistente fallaría en su primera operación.
-    if conectar {
-        if let Err(e) =
-            app.preparar_carpeta_de_trabajo(std::path::Path::new(&app.agentes().espacio_de_trabajo))
-        {
-            app.reportar_error(&e, Texto::ModalCrearLaCarpetaDe.en(idioma));
-            return;
-        }
-
-        // El clic de conexión es la acción explícita que convierte la carpeta mostrada en un
-        // proyecto identificable. Si la carpeta conserva una identidad después de moverse, este
-        // mismo clic confirma la nueva ubicación sin generar otro UUID.
-        let carga = match crate::proyecto_trabajo::RepositorioProyecto::abrir_o_inicializar(
-            &app.agentes().espacio_de_trabajo,
-        ) {
-            Ok(carga) => carga,
-            Err(error) => {
-                app.reportar_error(&error, Texto::ModalConectarConUnAgente.en(idioma));
-                return;
-            }
-        };
-        if let crate::proyecto_trabajo::CargaProyecto::Trasladado {
-            configuracion,
-            raiz_detectada,
-        } = carga
-        {
-            if let Err(error) = crate::proyecto_trabajo::RepositorioProyecto::confirmar_traslado(
-                configuracion,
-                &raiz_detectada,
-            ) {
-                app.reportar_error(&error, Texto::ModalConectarConUnAgente.en(idioma));
-                return;
-            }
-        }
     }
-
     let espacio = app.agentes().espacio_de_trabajo.clone();
+    match conectores::conectar_con_permiso(&agente, &espacio, permiso_de_la_casilla(app)) {
+        Ok(respaldo) => anunciar_el_cambio(app, &agente, respaldo, Texto::ModalConectadoCon),
+        Err(error) => app.reportar_error(&error, Texto::ModalConectarConUnAgente),
+    }
+}
 
-    let resultado = if conectar {
-        conectores::conectar(&agente, &espacio)
-    } else {
-        conectores::desconectar(&agente)
-    };
-
-    match resultado {
-        Ok(respaldo) => {
-            let accion = if conectar {
-                Texto::ModalConectadoCon.en(idioma)
-            } else {
-                Texto::ModalDesconectadoDe.en(idioma)
-            };
-            let mut mensaje = Texto::ModalMmceltAccionReinicialoPara
-                .en(idioma)
-                .replace("{accion}", accion)
-                .replacen("{}", agente.nombre, 1);
-
-            if let Some(ruta) = respaldo {
-                mensaje.push_str(&Texto::ModalCopiaDeSeguridad.en(idioma).replacen(
-                    "{}",
-                    &ruta.display().to_string(),
-                    1,
-                ));
-            }
-
-            app.establecer_estado(mensaje);
-
-            // Se rehace la detección para que el estado mostrado sea el real, y no una
-            // suposición sobre lo que acaba de escribirse.
-            volver_a_detectar(app);
-        }
-        Err(e) => {
-            let contexto = if conectar {
-                Texto::ModalConectarConUnAgente.en(idioma)
-            } else {
-                Texto::ModalDesconectarDeUnAgente.en(idioma)
-            };
-            app.reportar_error(&e, contexto);
+/// Vuelve a conectar, con el permiso de la casilla, cada agente ya conectado a la carpeta en uso.
+///
+/// Es lo que pasa al cambiar la casilla de las herramientas: equivale a pulsar «Conectar» en cada
+/// uno de esos agentes, así que la casilla nunca dice una cosa mientras la configuración de un
+/// agente conectado dice otra. Los registrados con otra carpeta o por otra copia no se tocan.
+/// La barra de estado cuenta lo hecho con cada agente, como una conexión; si alguno falla, se
+/// comunica su error.
+///
+/// # Parámetros
+/// - `app`: estado de la aplicación, con la casilla ya cambiada en sus preferencias.
+pub(crate) fn aplicar_el_permiso_a_los_conectados(app: &mut AplicacionMapaMental) {
+    let conectados = conectores::agentes_conectados_a(
+        app.agentes().detectados.as_deref().unwrap_or_default(),
+        &app.agentes().espacio_de_trabajo,
+    );
+    if conectados.is_empty() || !preparar_el_espacio_de_trabajo(app) {
+        return;
+    }
+    let espacio = app.agentes().espacio_de_trabajo.clone();
+    let permiso = permiso_de_la_casilla(app);
+    let idioma = app.idioma();
+    let mut avisos = Vec::new();
+    let mut fallos = Vec::new();
+    for agente in &conectados {
+        match conectores::conectar_con_permiso(agente, &espacio, permiso) {
+            Ok(respaldo) => avisos.push(mensaje_del_cambio(
+                idioma,
+                agente,
+                respaldo,
+                Texto::ModalConectadoCon,
+            )),
+            Err(error) => fallos.push(error),
         }
     }
+    if !avisos.is_empty() {
+        app.establecer_estado(avisos.join(" "));
+    }
+    // Los fallos van después: si alguno falla, es lo que la persona tiene que ver.
+    for error in &fallos {
+        app.reportar_error(error, Texto::ModalConectarConUnAgente);
+    }
+    volver_a_detectar(app);
+}
+
+/// El permiso de las herramientas que corresponde a la casilla de las preferencias.
+fn permiso_de_la_casilla(app: &AplicacionMapaMental) -> conectores::PermisoDeLasHerramientas {
+    conectores::PermisoDeLasHerramientas::segun_la_casilla(
+        app.presentacion()
+            .preferencias_ref()
+            .permitir_herramientas_sin_preguntar,
+    )
+}
+
+/// Quita el registro de MMCelt de la configuración de un agente detectado y comunica el
+/// resultado.
+///
+/// # Parámetros
+/// - `app`: estado de la aplicación.
+/// - `indice`: posición del agente en la lista detectada. Si no hay ninguno ahí, no hace nada.
+pub(crate) fn desconectar_agente(app: &mut AplicacionMapaMental, indice: usize) {
+    let Some(agente) = agente_de_la_lista(app, indice) else {
+        return;
+    };
+    match conectores::desconectar(&agente) {
+        Ok(respaldo) => anunciar_el_cambio(app, &agente, respaldo, Texto::ModalDesconectadoDe),
+        Err(error) => app.reportar_error(&error, Texto::ModalDesconectarDeUnAgente),
+    }
+}
+
+/// El agente que ocupa `indice` en la lista detectada, si lo hay.
+fn agente_de_la_lista(app: &AplicacionMapaMental, indice: usize) -> Option<Agente> {
+    app.agentes().detectados.as_ref()?.get(indice).cloned()
+}
+
+/// Deja la carpeta de trabajo lista para registrarla en un agente.
+///
+/// La carpeta debe existir antes de registrarla: un agente que arranque apuntando a una
+/// carpeta inexistente fallaría en su primera operación.
+///
+/// Además, el clic de conexión es la acción explícita que convierte la carpeta mostrada en un
+/// proyecto identificable. Si la carpeta conserva una identidad después de moverse, este mismo
+/// clic confirma la nueva ubicación sin generar otro UUID.
+///
+/// # Devuelve
+/// `false` si algo falló; el error ya se le ha comunicado a la persona.
+fn preparar_el_espacio_de_trabajo(app: &mut AplicacionMapaMental) -> bool {
+    if let Err(e) =
+        app.preparar_carpeta_de_trabajo(std::path::Path::new(&app.agentes().espacio_de_trabajo))
+    {
+        app.reportar_error(&e, Texto::ModalCrearLaCarpetaDe);
+        return false;
+    }
+
+    let carga = match crate::proyecto_trabajo::RepositorioProyecto::abrir_o_inicializar(
+        &app.agentes().espacio_de_trabajo,
+    ) {
+        Ok(carga) => carga,
+        Err(error) => {
+            app.reportar_error(&error, Texto::ModalConectarConUnAgente);
+            return false;
+        }
+    };
+    if let crate::proyecto_trabajo::CargaProyecto::Trasladado {
+        configuracion,
+        raiz_detectada,
+    } = carga
+    {
+        if let Err(error) = crate::proyecto_trabajo::RepositorioProyecto::confirmar_traslado(
+            configuracion,
+            &raiz_detectada,
+        ) {
+            app.reportar_error(&error, Texto::ModalConectarConUnAgente);
+            return false;
+        }
+    }
+    true
+}
+
+/// Cuenta en la barra de estado que la conexión de un agente ha cambiado y vuelve a detectar.
+///
+/// # Parámetros
+/// - `app`: estado de la aplicación.
+/// - `agente`: el agente cuya configuración se ha cambiado.
+/// - `respaldo`: la copia de seguridad de su configuración, si se hizo una.
+/// - `accion`: lo que se ha hecho, «conectado con» o «desconectado de».
+fn anunciar_el_cambio(
+    app: &mut AplicacionMapaMental,
+    agente: &Agente,
+    respaldo: Option<std::path::PathBuf>,
+    accion: Texto,
+) {
+    let mensaje = mensaje_del_cambio(app.idioma(), agente, respaldo, accion);
+    app.establecer_estado(mensaje);
+
+    // Se rehace la detección para que el estado mostrado sea el real, y no una suposición
+    // sobre lo que acaba de escribirse.
+    volver_a_detectar(app);
+}
+
+/// El aviso de la barra de estado para un cambio en la conexión de un agente.
+///
+/// # Parámetros
+/// - `idioma`: el de la interfaz.
+/// - `agente`: el agente cuya configuración se ha cambiado.
+/// - `respaldo`: la copia de seguridad de su configuración, si se hizo una.
+/// - `accion`: lo que se ha hecho, «conectado con» o «desconectado de».
+fn mensaje_del_cambio(
+    idioma: crate::textos::Idioma,
+    agente: &Agente,
+    respaldo: Option<std::path::PathBuf>,
+    accion: Texto,
+) -> String {
+    let mut mensaje = Texto::ModalMmceltAccionReinicialoPara
+        .en(idioma)
+        .replace("{accion}", accion.en(idioma))
+        .replacen("{}", agente.nombre, 1);
+
+    if let Some(ruta) = respaldo {
+        mensaje.push_str(&Texto::ModalCopiaDeSeguridad.en(idioma).replacen(
+            "{}",
+            &ruta.display().to_string(),
+            1,
+        ));
+    }
+    mensaje
 }
 
 /// La ficha de un agente: su nombre, en qué estado está, qué es y qué archivo se le toca.
@@ -727,7 +953,10 @@ fn ficha_del_agente(
         ui.horizontal(|ui| {
             let (icono, color) = match estado {
                 EstadoDeLaConexion::Conectado => ("✅", app.presentacion().tema().exito),
-                EstadoDeLaConexion::ConectadoAOtraCarpeta => ("⚠", app.presentacion().tema().aviso),
+                EstadoDeLaConexion::ConectadoAOtraCarpeta
+                | EstadoDeLaConexion::RegistradoPorOtraCopia => {
+                    ("⚠", app.presentacion().tema().aviso)
+                }
                 EstadoDeLaConexion::SinConectar => ("○", app.presentacion().tema().texto_atenuado),
             };
 
@@ -755,6 +984,13 @@ fn ficha_del_agente(
                 EstadoDeLaConexion::ConectadoAOtraCarpeta => {
                     ui.label(
                         RichText::new(Texto::ModalConectadoAOtraCarpeta.en(idioma))
+                            .small()
+                            .color(app.presentacion().tema().aviso),
+                    );
+                }
+                EstadoDeLaConexion::RegistradoPorOtraCopia => {
+                    ui.label(
+                        RichText::new(Texto::ModalRegistradoPorOtraCopia.en(idioma))
                             .small()
                             .color(app.presentacion().tema().aviso),
                     );
@@ -802,29 +1038,30 @@ fn ficha_del_agente(
 ///
 /// # Parámetros
 /// - `ui`: el `Ui` de la fila del agente.
-/// - `app`: estado de la aplicación, del que sale el tema.
-/// - `idioma`: el del usuario, para los rótulos.
+/// - `app`: estado de la aplicación, del que salen el tema y el idioma de los rótulos.
+/// - `agente`: el de la fila, que se nombra en la etiqueta de accesibilidad de cada botón.
 /// - `estado`: en qué situación está su conexión, que decide qué botones se ofrecen.
 /// - `indice`: la posición del agente en la lista, que es lo que se comunica al llamador.
 /// - `conectar`: dónde se anota que hay que conectar este agente, o volver a registrarlo.
 /// - `desconectar`: dónde se anota que hay que retirarlo.
-fn botones_del_agente(
+pub(crate) fn botones_del_agente(
     ui: &mut egui::Ui,
     app: &AplicacionMapaMental,
-    idioma: crate::textos::Idioma,
+    agente: &Agente,
     estado: EstadoDeLaConexion,
     indice: usize,
     conectar: &mut Option<usize>,
     desconectar: &mut Option<usize>,
 ) {
+    let idioma = app.idioma();
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         if estado == EstadoDeLaConexion::SinConectar {
-            if ui
-                .button(
-                    RichText::new(Texto::ModalConectar.en(idioma))
-                        .strong()
-                        .color(app.presentacion().tema().exito),
-                )
+            let boton = ui.button(
+                RichText::new(Texto::ModalConectar.en(idioma))
+                    .strong()
+                    .color(app.presentacion().tema().exito),
+            );
+            if nombrar_al_agente(boton, Texto::ModalConectar.en(idioma), agente, idioma)
                 .on_hover_text(Texto::ModalRegistraMmceltEnEste.en(idioma))
                 .clicked()
             {
@@ -833,27 +1070,71 @@ fn botones_del_agente(
             return;
         }
 
-        if ui
-            .button(Texto::ModalDesconectar.en(idioma))
+        let boton = ui.button(Texto::ModalDesconectar.en(idioma));
+        if nombrar_al_agente(boton, Texto::ModalDesconectar.en(idioma), agente, idioma)
             .on_hover_text(Texto::ModalQuitaMmceltDeEste.en(idioma))
             .clicked()
         {
             *desconectar = Some(indice);
         }
 
-        if estado == EstadoDeLaConexion::ConectadoAOtraCarpeta
-            && ui
-                .button(
-                    RichText::new(Texto::ModalActualizarLaCarpeta.en(idioma))
-                        .strong()
-                        .color(app.presentacion().tema().aviso),
-                )
-                .on_hover_text(Texto::ModalRegistraMmceltEnEste.en(idioma))
-                .clicked()
+        let actualizar = match estado {
+            EstadoDeLaConexion::ConectadoAOtraCarpeta => Some(Texto::ModalActualizarLaCarpeta),
+            EstadoDeLaConexion::RegistradoPorOtraCopia => Some(Texto::ModalActualizarLaConexion),
+            EstadoDeLaConexion::Conectado | EstadoDeLaConexion::SinConectar => None,
+        };
+        let Some(rotulo) = actualizar else {
+            return;
+        };
+        let boton = ui.button(
+            RichText::new(rotulo.en(idioma))
+                .strong()
+                .color(app.presentacion().tema().aviso),
+        );
+        if nombrar_al_agente(boton, rotulo.en(idioma), agente, idioma)
+            .on_hover_text(Texto::ModalRegistraMmceltEnEste.en(idioma))
+            .clicked()
         {
             *conectar = Some(indice);
         }
     });
+}
+
+/// Rótulo de un agente: icono, nombre y, si no es la cuenta por defecto, la cuenta, con el
+/// mismo texto que la ficha de la ventana de conexiones. Lo usan «Enviar a…» y la etiqueta de
+/// accesibilidad de los botones de cada fila. Sin ella, dos cuentas de la misma
+/// herramienta salían como dos entradas idénticas.
+pub(crate) fn etiqueta_del_agente(
+    icono: &str,
+    agente: &crate::conectores::Agente,
+    idioma: crate::textos::Idioma,
+) -> String {
+    match agente.cuenta.nombre_visible() {
+        Some(cuenta) => format!(
+            "{icono} {} · {}",
+            agente.nombre,
+            Texto::ModalCuentaDelAgente
+                .en(idioma)
+                .replacen("{}", &cuenta, 1)
+        ),
+        None => format!("{icono} {}", agente.nombre),
+    }
+}
+
+/// Pone en la etiqueta de accesibilidad de un botón de la fila el agente al que se refiere.
+///
+/// Cada fila tiene los mismos botones: sin el agente, un lector de pantalla oiría varios
+/// «Conectar» iguales sin saber de quién es cada uno. El texto visible no cambia.
+fn nombrar_al_agente(
+    boton: egui::Response,
+    rotulo: &str,
+    agente: &Agente,
+    idioma: crate::textos::Idioma,
+) -> egui::Response {
+    let etiqueta = etiqueta_del_agente(rotulo, agente, idioma);
+    let activo = boton.enabled();
+    boton.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, activo, &etiqueta));
+    boton
 }
 
 #[cfg(test)]

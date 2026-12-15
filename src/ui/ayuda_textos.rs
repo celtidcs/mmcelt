@@ -277,12 +277,12 @@ pub fn resumen_de(tema: TemaDeAyuda, idioma: Idioma) -> &'static str {
         (TemaDeAyuda::PrimerosPasos, Idioma::Aleman) => "Klicken Sie mit der mittleren oder rechten Maustaste und ziehen Sie. Nutzen Sie das Mausrad zum Zoomen.",
         (TemaDeAyuda::PrimerosPasos, Idioma::Ruso) => "Нажмите среднюю или правую кнопку мыши и перетащите для перемещения. Колесико мыши — зум.",
         (TemaDeAyuda::PrimerosPasos, Idioma::ChinoSimplificado) => "按住鼠标中键或右键拖拽以平移画布。滚动滚轮可缩放视图。",
-        (TemaDeAyuda::AtajosYCreacionNodos, Idioma::Espanol) => "Pulsa [Tab] para crear un hijo, [Enter] para un hermano y [Espacio] para editar.",
+        (TemaDeAyuda::AtajosYCreacionNodos, Idioma::Espanol) => "Pulsa [Tabulador] para crear un hijo, [Intro] para un hermano y [Espacio] para editar.",
         (TemaDeAyuda::AtajosYCreacionNodos, Idioma::Ingles) => "Press [Tab] to create a child node, [Enter] for a sibling, and [Space] to edit text.",
         (TemaDeAyuda::AtajosYCreacionNodos, Idioma::Frances) => "Appuyez sur [Tab] pour créer un enfant, [Entrée] pour un frère et [Espace] pour éditer.",
         (TemaDeAyuda::AtajosYCreacionNodos, Idioma::Aleman) => "Drücken Sie [Tab] für einen Kindknoten, [Eingabe] für einen Geschwisterknoten und [Leertaste] zum Bearbeiten.",
         (TemaDeAyuda::AtajosYCreacionNodos, Idioma::Ruso) => "Нажмите [Tab] для дочернего узла, [Enter] для соседнего и [Пробел] для редактирования.",
-        (TemaDeAyuda::AtajosYCreacionNodos, Idioma::ChinoSimplificado) => "按 [Tab] 创建子节点，按 [Enter] 创建同级节点，按 [空格键] 编辑文本。",
+        (TemaDeAyuda::AtajosYCreacionNodos, Idioma::ChinoSimplificado) => "按 [Tab] 创建子节点，按 [回车] 创建同级节点，按 [空格键] 编辑文本。",
         (TemaDeAyuda::VisionDelCreador, Idioma::Espanol) => "Define qué pretendes conseguir con el proyecto para que la IA entienda el propósito real.",
         (TemaDeAyuda::VisionDelCreador, Idioma::Ingles) => "Define project goals so the AI thoroughly understands the authentic real-world purpose.",
         (TemaDeAyuda::VisionDelCreador, Idioma::Frances) => "Définissez ce que vous souhaitez accomplir pour que l'IA comprenne le but réel du projet.",
@@ -385,12 +385,12 @@ pub fn resumen_de(tema: TemaDeAyuda, idioma: Idioma) -> &'static str {
         (TemaDeAyuda::EjemplosIncluidos, Idioma::Aleman) => "Zwei fertige Mindmaps mit Notizen und Fragen zeigen, wie echte Projekte strukturiert werden.",
         (TemaDeAyuda::EjemplosIncluidos, Idioma::Ruso) => "Две готовые карты с примечаниями и вопросами показывают оформление реальных проектов.",
         (TemaDeAyuda::EjemplosIncluidos, Idioma::ChinoSimplificado) => "两份包含详尽备注与设问的完整导图，直观展现专业导图的标注规范。",
-        (TemaDeAyuda::GuardadoYRecuperacion, Idioma::Espanol) => "Se guarda una copia cada dos minutos por si el programa se cierra sin avisar.",
-        (TemaDeAyuda::GuardadoYRecuperacion, Idioma::Ingles) => "An automatic backup is saved every two minutes in case the program closes unexpectedly.",
-        (TemaDeAyuda::GuardadoYRecuperacion, Idioma::Frances) => "Une sauvegarde automatique est effectuée toutes les deux minutes en cas de fermeture imprévue.",
-        (TemaDeAyuda::GuardadoYRecuperacion, Idioma::Aleman) => "Alle zwei Minuten wird automatisch ein Backup erstellt, falls das Programm unerwartet schließt.",
-        (TemaDeAyuda::GuardadoYRecuperacion, Idioma::Ruso) => "Резервная копия сохраняется каждые две минуты на случай непредвиденного закрытия.",
-        (TemaDeAyuda::GuardadoYRecuperacion, Idioma::ChinoSimplificado) => "系统每两分钟自动保存一次快照副本，以防软件异常关闭导致数据丢失。",
+        (TemaDeAyuda::GuardadoYRecuperacion, Idioma::Espanol) => "Se guarda una copia cada {minutos} min por si el programa se cierra sin avisar.",
+        (TemaDeAyuda::GuardadoYRecuperacion, Idioma::Ingles) => "An automatic backup is saved every {minutos} min in case the program closes unexpectedly.",
+        (TemaDeAyuda::GuardadoYRecuperacion, Idioma::Frances) => "Une sauvegarde automatique est effectuée toutes les {minutos} min en cas de fermeture imprévue.",
+        (TemaDeAyuda::GuardadoYRecuperacion, Idioma::Aleman) => "Alle {minutos} Min. wird automatisch ein Backup erstellt, falls das Programm unerwartet schließt.",
+        (TemaDeAyuda::GuardadoYRecuperacion, Idioma::Ruso) => "Резервная копия сохраняется каждые {minutos} мин на случай непредвиденного закрытия.",
+        (TemaDeAyuda::GuardadoYRecuperacion, Idioma::ChinoSimplificado) => "系统每 {minutos} 分钟自动保存一次快照副本，以防软件异常关闭导致数据丢失。",
         (TemaDeAyuda::TamanoDeLaInterfaz, Idioma::Espanol) => "¿Se ve pequeño en un televisor? Ctrl + agranda todo, y se recuerda al reiniciar.",
         (TemaDeAyuda::TamanoDeLaInterfaz, Idioma::Ingles) => "UI looks small on a TV? Ctrl + enlarges everything, and settings are remembered on restart.",
         (TemaDeAyuda::TamanoDeLaInterfaz, Idioma::Frances) => "L'application semble petite sur un téléviseur ? Ctrl + agrandit tout, et le réglage est mémorisé.",
@@ -421,24 +421,12 @@ pub fn resumen_de(tema: TemaDeAyuda, idioma: Idioma) -> &'static str {
         (TemaDeAyuda::ChatGPTCustomGPT, Idioma::Aleman) => "Nutzen Sie die KI von OpenAI im Terminal mit Codex CLI oder im Browser mit ChatGPT.",
         (TemaDeAyuda::ChatGPTCustomGPT, Idioma::Ruso) => "Используйте ИИ OpenAI в терминале с Codex CLI или в браузере с ChatGPT.",
         (TemaDeAyuda::ChatGPTCustomGPT, Idioma::ChinoSimplificado) => "在终端中使用 Codex CLI 或在浏览器中使用 ChatGPT 畅享 OpenAI 的 AI 能力。",
-        (TemaDeAyuda::GeminiGems, Idioma::Espanol) => {
-            "Conecta Antigravity CLI (agy) con MMCelt usando tu cuenta de Google."
-        }
-        (TemaDeAyuda::GeminiGems, Idioma::Ingles) => {
-            "Connect Antigravity CLI (agy) with MMCelt using your Google account."
-        }
-        (TemaDeAyuda::GeminiGems, Idioma::Frances) => {
-            "Connectez Antigravity CLI (agy) avec MMCelt en utilisant votre compte Google."
-        }
-        (TemaDeAyuda::GeminiGems, Idioma::Aleman) => {
-            "Verbinden Sie Antigravity CLI (agy) mit MMCelt über Ihr Google-Konto."
-        }
-        (TemaDeAyuda::GeminiGems, Idioma::Ruso) => {
-            "Подключите Antigravity CLI (agy) к MMCelt, используя аккаунт Google."
-        }
-        (TemaDeAyuda::GeminiGems, Idioma::ChinoSimplificado) => {
-            "使用您的 Google 账户将 Antigravity CLI (agy) 连接至 MMCelt。"
-        }
+        (TemaDeAyuda::GeminiGems, Idioma::Espanol) => "Conecta Antigravity CLI (agy) con MMCelt usando tu cuenta de Google.",
+        (TemaDeAyuda::GeminiGems, Idioma::Ingles) => "Connect Antigravity CLI (agy) with MMCelt using your Google account.",
+        (TemaDeAyuda::GeminiGems, Idioma::Frances) => "Connectez Antigravity CLI (agy) avec MMCelt en utilisant votre compte Google.",
+        (TemaDeAyuda::GeminiGems, Idioma::Aleman) => "Verbinden Sie Antigravity CLI (agy) mit MMCelt über Ihr Google-Konto.",
+        (TemaDeAyuda::GeminiGems, Idioma::Ruso) => "Подключите Antigravity CLI (agy) к MMCelt, используя аккаунт Google.",
+        (TemaDeAyuda::GeminiGems, Idioma::ChinoSimplificado) => "使用您的 Google 账户将 Antigravity CLI (agy) 连接至 MMCelt。",
     }
 }
 

@@ -216,9 +216,13 @@ fn barra_de_la_galleta_de_ayuda(app: &mut AplicacionMapaMental, ui: &mut egui::U
                         .color(app.presentacion().tema().colores_de_las_ramas[1]),
                 );
                 ui.label(
-                    RichText::new(tema.resumen_de_galleta(idioma))
-                        .small()
-                        .color(app.presentacion().tema().texto_secundario),
+                    RichText::new(crate::ui::help_system::resumen_con_intervalo(
+                        tema,
+                        idioma,
+                        app.persistencia().autoguardado.minutos(),
+                    ))
+                    .small()
+                    .color(app.presentacion().tema().texto_secundario),
                 );
 
                 if ui
@@ -287,6 +291,22 @@ fn entradas_para_empezar_un_mapa(
     ui: &mut egui::Ui,
     idioma: Idioma,
 ) {
+    // Con el mapa bloqueado por un agente no se puede sustituir: las entradas se ven
+    // deshabilitadas en lugar de fallar al pulsarlas.
+    // Tampoco con otro mapa abriéndose, que sustituiría al que se empezara.
+    let libre = crate::aplicacion::AccionSobreElMapa::SustituirElMapa.se_permite_en(app)
+        && crate::ui::apertura_del_mapa::se_puede_abrir(app);
+    ui.add_enabled_ui(libre, |ui| {
+        entradas_para_empezar_un_mapa_libre(app, ui, idioma)
+    });
+}
+
+/// Las entradas de [`entradas_para_empezar_un_mapa`] cuando el mapa se puede sustituir.
+fn entradas_para_empezar_un_mapa_libre(
+    app: &mut AplicacionMapaMental,
+    ui: &mut egui::Ui,
+    idioma: Idioma,
+) {
     if ui
         .button(format!("{}\tCtrl+N", Texto::ArchivoNuevoMapa.en(idioma)))
         .clicked()
@@ -303,28 +323,23 @@ fn entradas_para_empezar_un_mapa(
         submenu_plantillas(app, ui)
     });
 
+    let se_puede_abrir = crate::ui::apertura_del_mapa::se_puede_abrir(app);
     if ui
-        .button(Texto::ArchivoEscanearCarpeta.en(idioma))
+        .add_enabled(
+            se_puede_abrir,
+            egui::Button::new(Texto::ArchivoEscanearCarpeta.en(idioma)),
+        )
         .on_hover_text(Texto::ArchivoEscanearCarpetaAyuda.en(idioma))
         .clicked()
     {
         if let Some(folder) =
             crate::ui::dialogos::pedir_carpeta(Texto::ArchivoDialogoSeleccionarCarpeta.en(idioma))
         {
-            match crate::escaner_repositorio::escanear_carpeta(&folder, idioma) {
-                Ok(proyecto_escaneado) => {
-                    let aviso = Texto::AvisoRepositorioMapeado
-                        .en(idioma)
-                        .replace("{}", &folder.display().to_string());
-                    app.sustituir_el_mapa_abierto(proyecto_escaneado, None, &aviso);
-                }
-                Err(e) => {
-                    // Por el punto central, no con un texto a mano: así
-                    // el error queda registrado en el archivo y el usuario
-                    // recibe la sugerencia que lleva asociada su tipo.
-                    app.reportar_error(&e, Texto::ContextoEscanearCarpeta.en(idioma));
-                }
-            }
+            crate::ui::apertura_del_mapa::pedir_apertura(
+                app,
+                crate::apertura_en_segundo_plano::ClaseDeApertura::Escanear,
+                folder,
+            );
         }
         ui.close();
     }
@@ -345,43 +360,62 @@ fn entradas_de_apertura_y_guardado(
     ui: &mut egui::Ui,
     idioma: Idioma,
 ) {
-    if ui.button(Texto::ArchivoAbrirMapa.en(idioma)).clicked() {
+    // Con una apertura en curso no se pide otra: las dos se pisarían.
+    let libre = crate::aplicacion::AccionSobreElMapa::SustituirElMapa.se_permite_en(app)
+        && crate::ui::apertura_del_mapa::se_puede_abrir(app);
+    let se_puede_guardar = crate::aplicacion::AccionSobreElMapa::Guardar.se_permite_en(app);
+    if ui
+        .add_enabled(libre, egui::Button::new(Texto::ArchivoAbrirMapa.en(idioma)))
+        .clicked()
+    {
         if let Some(path) = crate::ui::dialogos::pedir_archivo_para_abrir(idioma) {
-            match app.abrir_mapa_desde(&path) {
-                Ok(proyecto_abierto) => {
-                    let aviso = Texto::AvisoArchivoAbierto
-                        .en(idioma)
-                        .replace("{}", &path.display().to_string());
-                    app.sustituir_el_mapa_abierto(proyecto_abierto, Some(path.clone()), &aviso);
-                }
-                Err(e) => {
-                    app.reportar_error(&e, Texto::ContextoAbrirMapaMental.en(idioma));
-                }
-            }
+            crate::ui::apertura_del_mapa::pedir_apertura(
+                app,
+                crate::apertura_en_segundo_plano::ClaseDeApertura::Abrir,
+                path,
+            );
         }
         ui.close();
     }
 
     if ui
-        .button(format!("{}\tCtrl+S", Texto::ArchivoGuardar.en(idioma)))
+        .add_enabled(
+            se_puede_guardar,
+            egui::Button::new(format!("{}\tCtrl+S", Texto::ArchivoGuardar.en(idioma))),
+        )
         .clicked()
     {
-        app.solicitar_guardado(false);
+        app.solicitar_guardar();
         ui.close();
     }
 
-    if ui.button(Texto::ArchivoGuardarComo.en(idioma)).clicked() {
-        app.solicitar_guardado(true);
+    if ui
+        .add_enabled(
+            se_puede_guardar,
+            egui::Button::new(Texto::ArchivoGuardarComo.en(idioma)),
+        )
+        .clicked()
+    {
+        app.solicitar_guardar_como();
         ui.close();
     }
 
-    if ui.button(Texto::ArchivoImportarOpml.en(idioma)).clicked() {
+    if ui
+        .add_enabled(
+            libre,
+            egui::Button::new(Texto::ArchivoImportarOpml.en(idioma)),
+        )
+        .clicked()
+    {
         crate::exportacion_opml_comando::importar(app);
         ui.close();
     }
 
     if ui
-        .button(Texto::ArchivoImportarFreemind.en(idioma))
+        .add_enabled(
+            libre,
+            egui::Button::new(Texto::ArchivoImportarFreemind.en(idioma)),
+        )
         .clicked()
     {
         crate::exportacion_freemind_comando::importar(app);
@@ -583,8 +617,9 @@ fn entradas_de_edicion_de_nodos(app: &mut AplicacionMapaMental, ui: &mut egui::U
         .add_enabled(
             !solo_lectura,
             egui::Button::new(format!(
-                "{}\tTab / {}",
+                "{}\t{} / {}",
                 Texto::EdicionAnadirHijo.en(idioma),
+                Texto::TeclaTabulador.en(idioma),
                 Texto::TeclaInsertar.en(idioma)
             )),
         )
@@ -596,7 +631,11 @@ fn entradas_de_edicion_de_nodos(app: &mut AplicacionMapaMental, ui: &mut egui::U
     if ui
         .add_enabled(
             !solo_lectura,
-            egui::Button::new(format!("{}\tEnter", Texto::EdicionAnadirHermano.en(idioma))),
+            egui::Button::new(format!(
+                "{}\t{}",
+                Texto::EdicionAnadirHermano.en(idioma),
+                Texto::TeclaIntro.en(idioma)
+            )),
         )
         .clicked()
     {
@@ -752,14 +791,15 @@ fn submenu_enviar_a_un_agente(app: &mut AplicacionMapaMental, ui: &mut egui::Ui,
             .color(app.presentacion().tema().colores_de_las_ramas[1]),
         |ui| {
             ui.set_min_width(ANCHO_MINIMO);
-            let agentes = app
-                .agentes_mut()
-                .detectados
-                .clone()
-                .unwrap_or_else(crate::conectores::detectar_agentes);
+            let agentes = crate::ui::conexiones_modal::agentes_detectados(app);
             if agentes.is_empty() {
+                let aviso = if crate::ui::conexiones_modal::se_estan_buscando_agentes(app) {
+                    Texto::EstadoBuscandoAgentes
+                } else {
+                    Texto::IaSinAgentesDetectados
+                };
                 ui.label(
-                    RichText::new(Texto::IaSinAgentesDetectados.en(idioma))
+                    RichText::new(aviso.en(idioma))
                         .small()
                         .color(app.presentacion().tema().texto_atenuado),
                 );
@@ -772,12 +812,28 @@ fn submenu_enviar_a_un_agente(app: &mut AplicacionMapaMental, ui: &mut egui::Ui,
                     crate::conectores::DisponibilidadEnvio::SoloMcp => "🔗",
                     crate::conectores::DisponibilidadEnvio::NoDisponible => "🔌",
                 };
+                // Con una sesión preparándose no se pide otra: las dos se pisarían. Y mientras
+                // un agente trabaja en el mapa, la regla del bloqueo no deja enviar nada.
+                let se_permite =
+                    crate::aplicacion::AccionSobreElMapa::EnviarAlAgente.se_permite_en(app);
+                let libre = se_permite && !app.agentes().preparacion.hay_uno_en_curso();
+                let motivo = if se_permite {
+                    Texto::EstadoPreparandoLaSesion
+                } else {
+                    Texto::IaEnvioEsperaAlAgente
+                };
                 if ui
-                    .button(format!("{icono} {}", agente.nombre))
+                    .add_enabled(
+                        libre,
+                        egui::Button::new(crate::ui::conexiones_modal::etiqueta_del_agente(
+                            icono, agente, idioma,
+                        )),
+                    )
                     .on_hover_text(
                         Texto::descripcion_del_agente(agente.id)
                             .map_or("", |texto| texto.en(idioma)),
                     )
+                    .on_disabled_hover_text(motivo.en(idioma))
                     .clicked()
                 {
                     app.preparar_sesion_agente(agente);
@@ -910,6 +966,7 @@ pub(crate) fn menu_ver_y_diseno(app: &mut AplicacionMapaMental, ui: &mut egui::U
     disposicion_de_los_nodos(app, ui, idioma);
     ui.separator();
     encuadre_del_mapa(app, ui, idioma);
+    vision_paso_a_paso(app, ui, idioma);
     ui.separator();
     eleccion_del_idioma(app, ui, idioma);
     ui.separator();
@@ -918,6 +975,24 @@ pub(crate) fn menu_ver_y_diseno(app: &mut AplicacionMapaMental, ui: &mut egui::U
     intervalo_de_autoguardado(app, ui, idioma);
     ui.separator();
     comprobacion_de_version_nueva(app, ui, idioma);
+}
+
+/// Opción que enciende o apaga la visión paso a paso.
+///
+/// No se guarda en las preferencias: el modo arranca apagado en cada sesión.
+///
+/// # Parámetros
+/// - `app`: estado de la aplicación, cuya vista del lienzo guarda el modo.
+/// - `ui`: el `Ui` del desplegable ya abierto.
+/// - `idioma`: el del usuario, para el rótulo.
+fn vision_paso_a_paso(app: &mut AplicacionMapaMental, ui: &mut egui::Ui, idioma: Idioma) {
+    let mut activa = crate::ui::paso_a_paso::esta_activo(app);
+    if ui
+        .checkbox(&mut activa, Texto::VerVisionPasoAPaso.en(idioma))
+        .changed()
+    {
+        crate::ui::paso_a_paso::activar(app, activa);
+    }
 }
 
 /// Opción para comprobar, en cada arranque, si hay una versión nueva publicada.
@@ -949,6 +1024,12 @@ fn comprobacion_de_version_nueva(
     }
 }
 
+/// Cuánto cambian la escala de la interfaz los botones ➖ y ➕ en cada pulsación.
+///
+/// Una décima, es decir, un 10 % del tamaño nativo: el ajuste «de décima en décima» que
+/// describe [`escala_de_la_interfaz`].
+const PASO_DE_LA_ESCALA: f32 = 0.1;
+
 /// Sección «Tamaño de la interfaz» del menú «Ver y Diseño».
 ///
 /// Va la primera del menú a propósito: quien usa la aplicación en un televisor o en una
@@ -972,7 +1053,7 @@ fn escala_de_la_interfaz(app: &mut AplicacionMapaMental, ui: &mut egui::Ui, idio
     let escala_actual = app.presentacion_mut().preferencias().escala_interfaz;
 
     for (escala, texto_descripcion) in crate::preferencias::ESCALAS_SUGERIDAS {
-        let seleccionada = (escala_actual - escala).abs() < 0.01;
+        let seleccionada = (escala_actual - escala).abs() < crate::preferencias::TOLERANCIA_ESCALA;
         let etiqueta = format!("{:.0} %", escala * 100.0);
 
         if ui
@@ -991,7 +1072,7 @@ fn escala_de_la_interfaz(app: &mut AplicacionMapaMental, ui: &mut egui::Ui, idio
             .on_hover_text(Texto::VerReducirTamanoAyuda.en(idioma))
             .clicked()
         {
-            app.cambiar_escala_interfaz(ui.ctx(), escala_actual - 0.1);
+            app.cambiar_escala_interfaz(ui.ctx(), escala_actual - PASO_DE_LA_ESCALA);
         }
 
         ui.label(
@@ -1005,7 +1086,7 @@ fn escala_de_la_interfaz(app: &mut AplicacionMapaMental, ui: &mut egui::Ui, idio
             .on_hover_text(Texto::VerAumentarTamanoAyuda.en(idioma))
             .clicked()
         {
-            app.cambiar_escala_interfaz(ui.ctx(), escala_actual + 0.1);
+            app.cambiar_escala_interfaz(ui.ctx(), escala_actual + PASO_DE_LA_ESCALA);
         }
     });
 
@@ -1101,15 +1182,9 @@ fn encuadre_del_mapa(app: &mut AplicacionMapaMental, ui: &mut egui::Ui, idioma: 
         .button(Texto::VerReorganizarLosNodos.en(idioma))
         .clicked()
     {
-        // En «Posición Libre Manual» la disposición automática no toca nada, y antes se
-        // anunciaba «Nodos reorganizados» igualmente: el usuario arrastraba los nodos, se
-        // liaba, pulsaba aquí, no pasaba nada y el programa le decía que sí había pasado.
-        if app.mapa_mut().proyecto_para_editar().layout_mode == ModoDisposicion::FreeDrag {
-            app.establecer_estado(Texto::AvisoReorganizarNoAplica.en(app.idioma()));
-        } else {
-            crate::layout::aplicar_disposicion_automatica(app.mapa_mut().proyecto_para_editar());
-            app.establecer_estado(Texto::AvisoNodosReorganizados.en(app.idioma()));
-        }
+        // La misma acción que el botón «Reorganizar» del panel lateral, incluido el aviso de
+        // que en «Posición Libre Manual» no hay nada que repartir.
+        app.reorganizar_los_nodos();
         ui.close();
     }
 }

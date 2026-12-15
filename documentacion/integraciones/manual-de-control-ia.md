@@ -6,8 +6,8 @@ aplicación y cómo se trabaja paso a paso con Claude, ChatGPT y Gemini.
 
 Qué conecta MMCelt hoy
 
-Desde la versión 0.11.6 el programa se conecta con tres agentes de consola: Claude Code, Codex CLI y
-Antigravity CLI (agy). Lo que este manual cuenta de Claude Desktop, Cursor y el IDE antiguo de
+Desde la versión 0.11.6 el programa solo se conecta con agentes de consola; hoy son tres: Claude
+Code, Codex CLI y Antigravity CLI (agy). Lo que este manual cuenta de Claude Desktop, Cursor y el IDE antiguo de
 Antigravity se conserva como referencia de cómo funciona cada plataforma: ya no se conectan desde
 MMCelt. El motivo está en el apartado «Conectarlo con tu IA» del README.md de la raíz del repositorio.
 
@@ -52,6 +52,20 @@ marcas ese nodo como «Descartado» o «⚠️ Requiere Corrección» y escribes
 corrección. Después eliges «🛑 Enviar Correcciones y Directivas a la IA...» y la IA recibe un informe
 estricto de control humano que le prohíbe continuar por las vías descartadas y le obliga a reajustar
 el código según tus indicaciones.
+
+MMCelt distingue quién descartó cada camino, para que un agente no tome por decisión tuya lo que
+decidió otro agente. Un nodo descartado se presenta como descartado por la IA y pendiente de tu
+revisión, en una lista aparte y no como una orden tuya, solo si la última mano sobre él es de la
+IA: su control humano sigue en «Generado por IA» o en «Pendiente de Revisión» y no lo has tocado
+desde que lo cambió un agente. En cuanto lo tocas tú, ya sea descartándolo en el inspector o en el
+menú contextual, editando cualquiera de sus campos o eligiendo su control humano, el descarte cuenta
+como tuyo sin que tengas que cambiar nada más, y el agente ya no puede borrar el nodo. Si un agente
+vuelve a cambiarlo después, la última mano vuelve a ser suya. Si la IA descartó un camino y estás de
+acuerdo, pon su control humano en «Aprobado por Usuario», o en «⚠️ Requiere Corrección» si además
+quieres explicar qué hay que hacer. Del mismo modo, una corrección que escribiste y que la IA ya
+atendió, con el nodo en «Pendiente de Revisión» y sin que lo hayas vuelto a tocar, se presenta como
+atendida y pendiente de tu revisión, no como una corrección nueva; si no te convence lo que hizo,
+vuelve a marcar el nodo como «⚠️ Requiere Corrección».
 
 La interfaz y la ayuda para usuarios nuevos
 
@@ -248,7 +262,8 @@ apertura depende del cliente.
 Desde «Inteligencia Artificial → Enviar a...» eliges el agente. Antes de confirmar lees en la vista
 previa todo lo que va a salir; las reglas comunes y el encargo se escriben antes, en la ventana
 «Proyecto e instrucciones para la IA». MMCelt guarda el mapa, exporta el documento, conserva el
-prompt exacto en .mmcelt/sesiones y empieza a vigilar el archivo. Si el destino tiene una CLI
+encargo y el prompt exacto en la carpeta del envío, dentro de la carpeta visible «Trabajo con
+agentes», y empieza a vigilar el archivo. Si el destino tiene una CLI
 compatible, también abre una consola nueva en la carpeta del proyecto.
 
 La familia del modelo no es la aplicación que estás usando

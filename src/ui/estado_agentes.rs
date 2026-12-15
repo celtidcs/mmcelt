@@ -31,8 +31,24 @@ pub(crate) struct EstadoAgentes {
     pub(crate) detectados: Option<Vec<Agente>>,
     /// Carpeta dentro de la cual podrán operar los agentes.
     pub(crate) espacio_de_trabajo: PathBuf,
+    /// La carpeta de mapas que MMCelt propone por omisión, la única que el programa crea por su
+    /// cuenta si falta al usarla. Las aplicaciones de prueba la dejan en `None` o la apuntan a
+    /// una carpeta temporal, para no tocar nunca la carpeta de documentos real.
+    pub(crate) carpeta_por_defecto: Option<PathBuf>,
+    /// La preferencia y el archivo del mapa con que se calculó el espacio de trabajo mientras
+    /// la ventana de conexiones sigue abierta: si no cambian, no se vuelve a calcular.
+    pub(crate) espacio_calculado_para: Option<(String, Option<PathBuf>)>,
     /// Bloqueo del mapa mientras un agente trabaja en él.
     pub(crate) bloqueo: crate::bloqueo_por_agente::BloqueoPorAgente,
+    /// Mira en otro hilo si el agente que tiene bloqueado el mapa ha terminado.
+    pub(crate) fin_del_agente: crate::bloqueo_por_agente::TrabajadorDelFin,
+    /// Lee en otro hilo lo que necesita la sesión con un agente.
+    pub(crate) preparacion: crate::preparacion_del_envio::TrabajadorDePreparacion,
+    /// Busca en otro hilo los agentes instalados.
+    pub(crate) busqueda: crate::busqueda_de_agentes::BusquedaDeAgentes,
+    /// El envío al que se vuelve al cerrar «Proyecto e instrucciones», si se dejó para
+    /// configurar su encargo. Se cambia solo con sus operaciones.
+    pub(crate) vuelta_al_envio: crate::ui::vuelta_al_envio::VueltaAlEnvio,
 }
 
 impl EstadoAgentes {
@@ -42,10 +58,16 @@ impl EstadoAgentes {
             encargo_preparado: None,
             editor_sesion: None,
             envio: EstadoEnvio::Inactivo,
-            trabajador: EnvioEnSegundoPlano::nuevo(ctx),
+            trabajador: EnvioEnSegundoPlano::nuevo(ctx.clone()),
+            busqueda: crate::busqueda_de_agentes::BusquedaDeAgentes::nueva(ctx.clone()),
+            preparacion: crate::preparacion_del_envio::trabajador_de_preparacion(ctx.clone()),
             detectados: None,
             espacio_de_trabajo,
+            carpeta_por_defecto: Some(crate::conectores::espacio_trabajo_sugerido()),
+            espacio_calculado_para: None,
             bloqueo: Default::default(),
+            fin_del_agente: crate::bloqueo_por_agente::trabajador_del_fin(ctx),
+            vuelta_al_envio: Default::default(),
         }
     }
 

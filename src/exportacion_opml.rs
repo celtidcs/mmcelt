@@ -9,6 +9,11 @@
 //! Este módulo solo sabe de XML y de recorrer el árbol. La forma del JSON, sus marcas y cómo se
 //! separa de la prosa viven en el módulo de dominio; aquí no se duplica esa lógica.
 
+use crate::error::AppResult;
+use crate::escritura_xml::{texto_del_documento, EscritorXml};
+/// Un documento con varias raíces gana un nivel al unirlas: quien importa lo distingue con
+/// esto del resto de rechazos de estructura.
+pub use crate::model::la_union_de_raices_paso_del_limite;
 use crate::model::{
     anadir_metadatos_de_proyecto, construir_nota_de_nodo, separar_nota_importada,
     MetadatosNodoExterno, MetadatosProyectoExterno, Nodo, Proyecto,
@@ -17,8 +22,8 @@ use quick_xml::events::attributes::Attribute;
 use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
 use quick_xml::name::QName;
 use quick_xml::reader::Reader;
-use quick_xml::writer::Writer;
 use std::borrow::Cow;
+use std::io::Write;
 
 /// Causa concreta por la que un documento OPML no pudo importarse.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,53 +43,49 @@ pub struct ProyectoImportado {
     /// `false` cuando ningún nodo llevaba el bloque JSON de MMCelt: la señal para que
     /// la interfaz avise a la persona de que el archivo no venía de MMCelt.
     pub trae_metadatos_mmcelt: bool,
+    /// Cuántos árboles de primer nivel traía el documento. Si son más de uno, cuelgan todos de
+    /// una raíz nueva y la interfaz lo avisa.
+    pub raices_del_documento: usize,
 }
 
+/// Qué documento se escribe, para los errores de escritura.
+const DOCUMENTO_OPML: &str = "documento OPML";
+
 /// Exporta un proyecto completo a un documento OPML 2.0.
-pub fn exportar_a_opml(proyecto: &Proyecto) -> String {
-    let mut writer = Writer::new_with_indent(Vec::new(), b' ', 2);
+///
+/// # Errores
+/// El de escribir el documento, que en memoria no se espera.
+pub fn exportar_a_opml(proyecto: &Proyecto) -> AppResult<String> {
+    let bytes = escribir_opml(proyecto, Vec::new())?;
+    texto_del_documento(bytes, DOCUMENTO_OPML)
+}
+
+/// Escribe el documento OPML 2.0 de `proyecto` en `destino` y lo devuelve.
+///
+/// # Errores
+/// [`crate::error::AppError::Escritura`] si `destino` no admite lo escrito.
+pub(crate) fn escribir_opml<W: Write>(proyecto: &Proyecto, destino: W) -> AppResult<W> {
+    let mut writer = EscritorXml::nuevo(destino, DOCUMENTO_OPML);
 
     let mut opml = BytesStart::new("opml");
     opml.push_attribute(("version", "2.0"));
-    writer
-        .write_event(Event::Start(opml))
-        .expect(FALLO_ESCRITURA);
+    writer.evento(Event::Start(opml))?;
 
-    writer
-        .write_event(Event::Start(BytesStart::new("head")))
-        .expect(FALLO_ESCRITURA);
-    writer
-        .write_event(Event::Start(BytesStart::new("title")))
-        .expect(FALLO_ESCRITURA);
-    writer
-        .write_event(Event::Text(BytesText::new(&proyecto.title)))
-        .expect(FALLO_ESCRITURA);
-    writer
-        .write_event(Event::End(BytesEnd::new("title")))
-        .expect(FALLO_ESCRITURA);
-    writer
-        .write_event(Event::End(BytesEnd::new("head")))
-        .expect(FALLO_ESCRITURA);
+    writer.evento(Event::Start(BytesStart::new("head")))?;
+    writer.evento(Event::Start(BytesStart::new("title")))?;
+    writer.evento(Event::Text(BytesText::new(&proyecto.title)))?;
+    writer.evento(Event::End(BytesEnd::new("title")))?;
+    writer.evento(Event::End(BytesEnd::new("head")))?;
 
-    writer
-        .write_event(Event::Start(BytesStart::new("body")))
-        .expect(FALLO_ESCRITURA);
+    writer.evento(Event::Start(BytesStart::new("body")))?;
     if let Some(raiz) = proyecto.nodo_raiz() {
-        escribir_outline(&mut writer, proyecto, raiz);
+        escribir_outline(&mut writer, proyecto, raiz)?;
     }
-    writer
-        .write_event(Event::End(BytesEnd::new("body")))
-        .expect(FALLO_ESCRITURA);
-    writer
-        .write_event(Event::End(BytesEnd::new("opml")))
-        .expect(FALLO_ESCRITURA);
+    writer.evento(Event::End(BytesEnd::new("body")))?;
+    writer.evento(Event::End(BytesEnd::new("opml")))?;
 
-    String::from_utf8(writer.into_inner()).expect("quick-xml solo escribe UTF-8 válido")
+    Ok(writer.destino())
 }
-
-/// Mensaje del `.expect()` interno: escribir en un `Vec<u8>` en memoria no puede fallar por E/S,
-/// así que un error aquí solo puede venir de un evento XML mal formado por este mismo módulo.
-const FALLO_ESCRITURA: &str = "escribir en un buffer en memoria no debería fallar";
 
 /// Construye un atributo XML cuyo valor puede contener saltos de línea sin perderlos.
 ///
@@ -108,12 +109,16 @@ fn atributo_de_texto<'a>(nombre: &'static str, valor: &str) -> Attribute<'a> {
 }
 
 /// Escribe recursivamente un nodo y sus descendientes como `<outline>`.
-fn escribir_outline(writer: &mut Writer<Vec<u8>>, proyecto: &Proyecto, nodo: &Nodo) {
+fn escribir_outline<W: Write>(
+    writer: &mut EscritorXml<W>,
+    proyecto: &Proyecto,
+    nodo: &Nodo,
+) -> AppResult<()> {
     let metadatos_nodo = MetadatosNodoExterno::desde_nodo(nodo);
-    let mut nota = construir_nota_de_nodo(&nodo.notes, &metadatos_nodo);
+    let mut nota = construir_nota_de_nodo(&nodo.notes, &metadatos_nodo)?;
     if nodo.id == proyecto.root_id {
         let metadatos_proyecto = MetadatosProyectoExterno::desde_proyecto(proyecto);
-        nota = anadir_metadatos_de_proyecto(&nota, &metadatos_proyecto);
+        nota = anadir_metadatos_de_proyecto(&nota, &metadatos_proyecto)?;
     }
 
     let mut inicio = BytesStart::new("outline");
@@ -127,20 +132,15 @@ fn escribir_outline(writer: &mut Writer<Vec<u8>>, proyecto: &Proyecto, nodo: &No
         .collect();
 
     if hijos.is_empty() {
-        writer
-            .write_event(Event::Empty(inicio))
-            .expect(FALLO_ESCRITURA);
+        writer.evento(Event::Empty(inicio))?;
     } else {
-        writer
-            .write_event(Event::Start(inicio))
-            .expect(FALLO_ESCRITURA);
+        writer.evento(Event::Start(inicio))?;
         for hijo in hijos {
-            escribir_outline(writer, proyecto, hijo);
+            escribir_outline(writer, proyecto, hijo)?;
         }
-        writer
-            .write_event(Event::End(BytesEnd::new("outline")))
-            .expect(FALLO_ESCRITURA);
+        writer.evento(Event::End(BytesEnd::new("outline")))?;
     }
+    Ok(())
 }
 
 /// Importa un documento OPML, sea o no de MMCelt.
@@ -160,7 +160,7 @@ pub fn importar_desde_opml(xml: &str) -> Result<ProyectoImportado, ErrorOpml> {
 
     // Pila de outlines abiertos: (nodo en construcción, notas crudas pendientes de separar).
     let mut pila: Vec<Nodo> = Vec::new();
-    let mut raiz: Option<Nodo> = None;
+    let mut raices: Vec<Nodo> = Vec::new();
     let mut trae_metadatos_mmcelt = false;
     let mut metadatos_proyecto: Option<MetadatosProyectoExterno> = None;
     let mut nodos_planos: Vec<Nodo> = Vec::new();
@@ -201,18 +201,25 @@ pub fn importar_desde_opml(xml: &str) -> Result<ProyectoImportado, ErrorOpml> {
                 if meta_proyecto.is_some() {
                     metadatos_proyecto = meta_proyecto;
                 }
-                anadir_como_hijo_o_raiz(nodo, &mut pila, &mut raiz, &mut nodos_planos);
+                anadir_como_hijo_o_raiz(nodo, &mut pila, &mut raices, &mut nodos_planos);
             }
             Event::End(fin) if fin.name().as_ref() == b"outline" => {
                 if let Some(nodo) = pila.pop() {
-                    anadir_como_hijo_o_raiz(nodo, &mut pila, &mut raiz, &mut nodos_planos);
+                    anadir_como_hijo_o_raiz(nodo, &mut pila, &mut raices, &mut nodos_planos);
                 }
             }
             _ => {}
         }
     }
 
-    let mut raiz = raiz.ok_or(ErrorOpml::SinContenido)?;
+    let raices_del_documento = raices.len();
+    let titulo_de_la_raiz = titulo_cabecera
+        .clone()
+        .or_else(|| raices.first().map(|raiz| raiz.title.clone()))
+        .unwrap_or_default();
+    let (mut raiz, antiguas_raices) =
+        crate::model::reunir_raices(raices, &titulo_de_la_raiz).ok_or(ErrorOpml::SinContenido)?;
+    nodos_planos.extend(antiguas_raices);
     if raiz.role == crate::model::RolNodo::default() {
         // Ningún metadato de MMCelt fijó el rol de la raíz (ver el reseteo neutral en
         // `leer_nodo_desde_atributos`): el papel semántico de la raíz de un mapa mental es
@@ -251,14 +258,19 @@ pub fn importar_desde_opml(xml: &str) -> Result<ProyectoImportado, ErrorOpml> {
     Ok(ProyectoImportado {
         proyecto,
         trae_metadatos_mmcelt,
+        raices_del_documento,
     })
 }
 
-/// Cuelga un nodo ya cerrado de la cima de la pila (si la hay) o lo marca como raíz.
+/// Cuelga un nodo ya cerrado de la cima de la pila, o lo guarda como árbol de primer nivel.
+///
+/// OPML admite varios outlines de primer nivel en el body. Antes se conservaba el primero y los
+/// demás se descartaban en silencio; ahora se guardan todos y [`crate::model::reunir_raices`]
+/// los une bajo una raíz nueva.
 fn anadir_como_hijo_o_raiz(
     nodo: Nodo,
     pila: &mut [Nodo],
-    raiz: &mut Option<Nodo>,
+    raices: &mut Vec<Nodo>,
     nodos_planos: &mut Vec<Nodo>,
 ) {
     if let Some(padre) = pila.last_mut() {
@@ -266,12 +278,8 @@ fn anadir_como_hijo_o_raiz(
         nodo.parent_id = Some(padre.id);
         padre.children.push(nodo.id);
         nodos_planos.push(nodo);
-    } else if raiz.is_none() {
-        *raiz = Some(nodo);
     } else {
-        // Un segundo outline de nivel superior en el body: OPML lo permite, MMCelt no tiene
-        // sitio para un segundo árbol raíz, así que se descarta en silencio. No hay caso de
-        // uso real que produzca esto desde MMCelt, y documentarlo aquí evita reabrir la duda.
+        raices.push(nodo);
     }
 }
 
@@ -373,7 +381,7 @@ mod pruebas {
     #[test]
     fn exportar_un_mapa_vacio_produce_un_outline_unico() {
         let proyecto = Proyecto::nuevo_vacio("Proyecto vacío");
-        let xml = exportar_a_opml(&proyecto);
+        let xml = exportar_a_opml(&proyecto).expect("exportar el documento");
         assert!(xml.contains("<opml version=\"2.0\">"));
         assert!(xml.contains("<outline"));
     }
@@ -401,7 +409,7 @@ mod pruebas {
     #[test]
     fn ida_y_vuelta_de_un_mapa_completo_es_exacta() {
         let original = mapa_de_ejemplo();
-        let xml = exportar_a_opml(&original);
+        let xml = exportar_a_opml(&original).expect("exportar el documento");
 
         let importado = importar_desde_opml(&xml).expect("el XML propio siempre es válido");
         assert!(
@@ -486,7 +494,7 @@ mod pruebas {
         proyecto.nodes.get_mut(&raiz_id).unwrap().notes =
             "Texto con <etiquetas>, & comerciales y \"comillas\".".to_string();
 
-        let xml = exportar_a_opml(&proyecto);
+        let xml = exportar_a_opml(&proyecto).expect("exportar el documento");
         let importado = importar_desde_opml(&xml).unwrap();
         assert_eq!(
             importado.proyecto.nodo_raiz().unwrap().notes,
@@ -508,7 +516,7 @@ mod pruebas {
             "Primer párrafo.\n\nSegundo párrafo, tras una línea en blanco.\nTercera línea."
                 .to_string();
 
-        let xml = exportar_a_opml(&proyecto);
+        let xml = exportar_a_opml(&proyecto).expect("exportar el documento");
         let importado = importar_desde_opml(&xml).unwrap();
 
         assert_eq!(importado.proyecto.title, "Título\ncon salto");

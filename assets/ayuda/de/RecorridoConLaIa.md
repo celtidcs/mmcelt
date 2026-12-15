@@ -39,13 +39,19 @@ oder selbstständig, wenn Sie den automatischen Versand genutzt haben.
   `🤖 Künstliche Intelligenz` → `🛑 Korrekturen und Anweisungen an die KI senden...`.
 - **Vor dem Senden prüfen:** Mit `🤖 Künstliche Intelligenz` → `👁️ KI-Markdown-Vorschau (.md)...`
   können Sie den exakten generierten Text am Bildschirm prüfen, bevor er an eine Konsole geht oder in einen Chat kopiert wird.
-- **Was diesmal verlangt wird:** In der Versandvorschau der Block „Auftrag dieser Sitzung“.
-- **Wie grundsätzlich gearbeitet werden soll:** In derselben Vorschau der Block der gemeinsamen Regeln.
+- **Was diesmal verlangt wird:** Sie schreiben es unter `🧭 Projekt und Anweisungen für die KI` auf dem Reiter **Auftragsvorlagen**, und die Versandvorschau zeigt es schreibgeschützt im Block „Auftrag dieser Sitzung“.
+- **Wie grundsätzlich gearbeitet werden soll:** Sie schreiben es im selben Fenster auf dem Reiter **Anweisungen**, und die Vorschau zeigt es, ebenfalls schreibgeschützt, im Block „Gemeinsame Projektregeln“.
 
 Vor dem Versand können Sie alles auch unter **`🧭 Projekt und Anweisungen für die KI`** vorbereiten.
 Der Reiter **Anweisungen** erlaubt die Auswahl der **Sprache des Dokuments für die KI**, das Speichern gemeinsamer
 Regeln und die Prüfung nativer Quelldateien. Der Reiter **Auftragsvorlagen** kopiert eine gezielte Vorlage in den
 Auftrag, und **Vollständige Vorschau** zeigt den exakten Prompt-String.
+
+Die Sprache des Dokuments folgt der Sprache der Menüs, bis Sie in dieser Liste eine andere wählen: Das bloße
+Öffnen und Schließen des Fensters legt sie nicht fest. Alles, was der Agent erhält, ist in dieser Sprache: das
+Dokument, der Vertrag, der Konsolenbefehl und die Antworten des MCP-Servers, der die Änderung ohne Neustart
+der Sitzung bemerkt. Wenn Sie sie ändern, werden die empfohlenen Regeln und eine unveränderte Auftragsvorlage
+übersetzt; was Sie selbst geschrieben haben, bleibt, wie es ist, und MMCelt weist Sie darauf hin.
 
 Eine native Quelle wird niemals allein deshalb einbezogen, weil sie auf der Festplatte existiert. Zuerst erscheint sie
 als **Neue Quelle**; nach Klick auf **Diese Version akzeptieren** bleibt sie vorausgewählt, solange sich ihre Bytes nicht
@@ -64,12 +70,31 @@ Map anlegen. Es gibt genau sechs Werkzeuge und keines mehr.
 noch **behaupten, dass Sie etwas freigegeben haben**. Alles, was sie beisteuert, wird als KI-generiert markiert,
 und die Hochstufung zur Freigabe ist immer und ausschließlich Ihre persönliche Entscheidung.
 
-Zudem bleibt eine lückenlose Spur: Der exakte Text, den Sie freigegeben haben, wird in `.mmcelt/sesiones` gespeichert,
-und wenn eine automatische Änderung für eine von Ihnen bearbeitete Map eintrifft, wird zuvor ein `.bak`-Backup angelegt.
+Zudem bleibt eine lückenlose Spur: Der Auftrag und der exakte Text, den Sie freigegeben haben, werden in `Arbeit mit Agenten/Gesendete Aufträge` gespeichert,
+zusammen mit dem Auftragsverlauf, und wenn eine automatische Änderung für eine von Ihnen bearbeitete Map eintrifft,
+wird zuvor eine Kopie in `Arbeit mit Agenten/Sicherungskopien` angelegt.
 
 Die Bestätigung ist keine dekorative Momentaufnahme. Unmittelbar vor dem Start überprüft MMCelt die Map,
 die Regeln und die Quelldateien erneut. Hat sich etwas geändert, wird angezeigt, dass die Bestätigung abgelaufen ist,
 der Agent wird nicht gestartet und Sie werden um eine erneute Prüfung gebeten.
+
+### 🔁 Der zweite Auftrag, in derselben Unterhaltung
+
+Der erste Versand öffnet die Konsole des Agenten. Die nächsten öffnen keine weitere, solange diese
+offen bleibt: Der Auftrag kommt in derselben Unterhaltung an, ohne Kopieren und Einfügen.
+
+- **Claude Code und agy**: Nach jedem Auftrag lässt der Agent einen MMCelt-Befehl im Hintergrund
+  warten, `mmcelt --esperar-encargo`. Wenn Sie den nächsten senden, legt MMCelt ihn in
+  `.mmcelt/conversaciones/` ab und die Statusleiste meldet es; der wartende Befehl holt ihn ab,
+  und der Agent macht sich daran.
+- **Codex**: Zu Beginn vermerkt es seine Unterhaltung mit `mmcelt --anotar-hilo`, und MMCelt
+  stellt ihm die nächsten Aufträge dort mit `codex queue` zu.
+- **Wenn Sie die Konsole geschlossen haben**, öffnet MMCelt eine neue, die bei Claude Code und
+  Codex dieselbe Unterhaltung fortsetzt. Bei agy beginnt eine neue Unterhaltung, weil MMCelt die
+  Kennung der vorigen nicht kennt.
+
+Solange ein Agent an der Karte arbeitet, ist `📤 Senden an...` deaktiviert und nennt den Grund:
+Der nächste Auftrag würde auf eine Karte warten, die der Agent noch nicht zurückgegeben hat.
 
 ### ⚠️ Was dies nicht ist
 

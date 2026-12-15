@@ -10,7 +10,7 @@
 //! la comprobación vive aquí, junto a la operación, para que nadie pueda cambiar `parent_id` a
 //! mano desde la interfaz.
 
-use super::tipos::Proyecto;
+use super::tipos::{Nodo, Proyecto, RolNodo};
 use jiff::Timestamp;
 use uuid::Uuid;
 
@@ -188,4 +188,34 @@ impl Proyecto {
         }
         true
     }
+}
+
+/// Une en un solo árbol las raíces de un documento importado.
+///
+/// OPML y FreeMind admiten varios árboles de primer nivel y un mapa de MMCelt tiene una sola
+/// raíz. Antes se conservaba el primero y los demás se perdían con toda su rama. Ahora, si hay
+/// más de uno, cuelgan todos de una raíz nueva.
+///
+/// # Parámetros
+/// - `raices`: los nodos de primer nivel del documento, en su orden, ya sin padre.
+/// - `titulo`: el título de la raíz nueva, si hace falta crearla.
+///
+/// # Devuelve
+/// `None` si no hay ninguna raíz. Si hay una, esa raíz y ningún nodo más. Si hay varias, la raíz
+/// nueva y las antiguas, ya colgadas de ella, para añadirlas al mapa.
+pub fn reunir_raices(raices: Vec<Nodo>, titulo: &str) -> Option<(Nodo, Vec<Nodo>)> {
+    if raices.len() <= 1 {
+        return raices.into_iter().next().map(|raiz| (raiz, Vec::new()));
+    }
+    let mut raiz = Nodo::new(titulo, None, [0.0, 0.0]);
+    let mut antiguas = raices;
+    for antigua in &mut antiguas {
+        antigua.parent_id = Some(raiz.id);
+        // Ya no son la idea central: pasan a ser ramas del primer nivel.
+        if antigua.role == RolNodo::IdeaCentral {
+            antigua.role = RolNodo::PilarEstrategico;
+        }
+        raiz.children.push(antigua.id);
+    }
+    Some((raiz, antiguas))
 }

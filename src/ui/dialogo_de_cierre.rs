@@ -83,7 +83,18 @@ pub(crate) fn cambios_pendientes_al_cerrar(app: &AplicacionMapaMental) -> Cambio
 /// `ViewportCommand::CancelClose` y abre la ventana que pregunta.
 pub(crate) fn atender_peticion_de_cierre(app: &mut AplicacionMapaMental, ctx: &egui::Context) {
     let pedido = ctx.input(|entrada| entrada.viewport().close_requested());
-    if !pedido || app.presentacion().cierre_confirmado {
+    if !pedido {
+        return;
+    }
+    // Con un agente trabajando no se cierra, ni siquiera tras responder a la pregunta: se
+    // espera a su entrega o a que la persona recupere el control.
+    if !crate::aplicacion::AccionSobreElMapa::Cerrar.se_permite_en(app) {
+        ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        let aviso = crate::textos::Texto::AvisoBloqueoCierreEnEspera.en(app.idioma());
+        app.establecer_estado(aviso);
+        return;
+    }
+    if app.presentacion().cierre_confirmado {
         return;
     }
     if hay_que_preguntar_al_cerrar(cambios_pendientes_al_cerrar(app)) {
@@ -107,7 +118,8 @@ pub(crate) fn responder_al_cierre(
         // Un título a medio escribir es parte de lo que se guarda: se da por bueno antes,
         // igual que al hacer clic fuera del nodo.
         app.confirmar_edicion_del_titulo();
-        app.solicitar_guardado(false)
+        // El guardado se hace en otro hilo: solo se cierra cuando ha terminado y bien.
+        app.solicitar_guardar() && super::guardado_del_mapa::esperar_los_guardados(app)
     });
     if desenlace == DesenlaceDelCierre::Cerrar {
         app.presentacion_mut().cierre_confirmado = true;

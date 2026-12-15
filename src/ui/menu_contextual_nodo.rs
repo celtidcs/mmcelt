@@ -223,7 +223,11 @@ fn opciones_del_menu(
     if ui
         .button(con_atajo(
             Texto::EdicionAnadirHijo,
-            &format!("Tab / {}", Texto::TeclaInsertar.en(idioma)),
+            &format!(
+                "{} / {}",
+                Texto::TeclaTabulador.en(idioma),
+                Texto::TeclaInsertar.en(idioma)
+            ),
         ))
         .clicked()
     {
@@ -232,7 +236,10 @@ fn opciones_del_menu(
     if ui
         .add_enabled(
             !datos.es_la_raiz,
-            egui::Button::new(con_atajo(Texto::EdicionAnadirHermano, "Enter")),
+            egui::Button::new(con_atajo(
+                Texto::EdicionAnadirHermano,
+                Texto::TeclaIntro.en(idioma),
+            )),
         )
         .clicked()
     {

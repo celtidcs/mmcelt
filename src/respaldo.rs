@@ -12,11 +12,10 @@
 
 use std::path::{Path, PathBuf};
 
-/// Formato de la marca de tiempo que distingue una copia de otra.
-///
-/// Hasta el segundo: dos escrituras del mismo archivo dentro del mismo segundo son
-/// improbables, y el desempate lo resuelve [`nombre_libre`] añadiendo un número.
-const FORMATO_MARCA: &str = "%Y%m%d-%H%M%S";
+/// Nombre de cada copia junto a su original: marca de tiempo, desempate y prefijo común.
+mod nombre_de_la_copia;
+/// Poda de las copias antiguas: deja solo las más recientes de cada archivo.
+pub(crate) mod poda;
 
 /// Guarda una copia del archivo antes de que se sobrescriba.
 ///
@@ -36,41 +35,32 @@ pub fn copiar_antes_de_sobrescribir(ruta: &Path) -> std::io::Result<Option<PathB
         return Ok(None);
     }
 
-    let destino = nombre_libre(ruta);
+    let destino = nombre_de_la_copia::nombre_libre(ruta);
     std::fs::copy(ruta, &destino)?;
     Ok(Some(destino))
 }
 
-/// Compone un nombre de copia que no esté ya ocupado.
+/// Guarda una copia del archivo antes de sobrescribirlo y borra las más antiguas que sobren.
 ///
-/// Parte del nombre con marca de tiempo y, si ese archivo ya existe —dos escrituras dentro
-/// del mismo segundo—, va probando con un número al final hasta encontrar uno libre. Sin
-/// esto, la copia de esas dos escrituras seguiría pisándose, que es justo lo que este módulo
-/// existe para evitar.
+/// Es la forma de copiar de la configuración de los agentes: la copia queda junto al original,
+/// con el nombre de [`copiar_antes_de_sobrescribir`], y de las de ese mismo archivo se
+/// conservan las que haya elegido el usuario (`copias_de_seguridad_por_archivo` en sus
+/// preferencias). Solo se borran archivos con el nombre exacto de una copia de ese original, y
+/// nunca la que se acaba de hacer.
 ///
 /// # Parámetros
-/// - `ruta`: el archivo original.
+/// - `ruta`: el archivo que está a punto de sobrescribirse.
 ///
 /// # Devuelve
-/// Una ruta que no existe en el momento de comprobarlo.
-fn nombre_libre(ruta: &Path) -> PathBuf {
-    let extension = ruta.extension().and_then(|e| e.to_str()).unwrap_or("bak");
-    let marca = jiff::ZonedDateTime::now().strftime(FORMATO_MARCA);
-
-    let candidata = ruta.with_extension(format!("{extension}.{marca}.bak"));
-    if !candidata.exists() {
-        return candidata;
+/// La ruta de la copia creada, o `None` si el archivo no existía y no había nada que copiar.
+///
+/// # Errores
+/// Devuelve el error del sistema si la copia no se puede escribir. Un fallo al borrar las
+/// copias antiguas no impide la escritura que viene después: se registra y se sigue.
+pub fn copiar_y_conservar_las_ultimas(ruta: &Path) -> std::io::Result<Option<PathBuf>> {
+    let copia = copiar_antes_de_sobrescribir(ruta)?;
+    if let Some(recien_hecha) = &copia {
+        poda::podar_las_copias_junto_al_original(ruta, recien_hecha);
     }
-
-    // El límite existe para no quedarse dando vueltas si algo impide crear archivos; a la
-    // última se devuelve el nombre aunque esté ocupado, y el error lo dará la copia.
-    const INTENTOS_MAXIMOS: u32 = 100;
-    for intento in 2..=INTENTOS_MAXIMOS {
-        let candidata = ruta.with_extension(format!("{extension}.{marca}-{intento}.bak"));
-        if !candidata.exists() {
-            return candidata;
-        }
-    }
-
-    ruta.with_extension(format!("{extension}.{marca}-{INTENTOS_MAXIMOS}.bak"))
+    Ok(copia)
 }

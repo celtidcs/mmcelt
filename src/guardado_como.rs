@@ -7,7 +7,7 @@
 //!   1. Guardar una copia aquí (el proyecto activo no se mueve).
 //!   2. Guardar y trabajar en la carpeta nueva (persiste cambios previos y traslada la sesión).
 
-use crate::error::AppResult;
+use crate::guardado_en_segundo_plano::ModoDelGuardado;
 use crate::AplicacionMapaMental;
 use std::path::{Path, PathBuf};
 
@@ -71,39 +71,72 @@ pub fn evaluar_destino_guardado_como(
     }
 }
 
-/// Ejecuta la acción elegida en «Guardar como» sobre el estado de la aplicación.
+/// Pide la acción elegida en «Guardar como» al trabajador de guardado.
+///
+/// El mapa se escribe en segundo plano, como al guardar a mano: el resultado, o el error, se
+/// recoge en un fotograma posterior ([`crate::ui::guardado_del_mapa`]).
+///
+/// # Devuelve
+/// `false` si no se ha pedido nada porque un agente trabaja en el mapa: el archivo es suyo
+/// hasta que entregue, y la persona ya tiene el aviso en la barra de estado.
 pub fn ejecutar_guardado_como(
     app: &mut AplicacionMapaMental,
     nueva_ruta: &Path,
     accion: AccionGuardarComo,
-) -> AppResult<()> {
-    match accion {
-        AccionGuardarComo::GuardarCopiaEnDestino => {
-            // Guarda una copia del mapa en el nuevo destino sin alterar el proyecto activo
-            crate::storage::guardar_proyecto_en_archivo(app.mapa().proyecto(), nueva_ruta)?;
-            Ok(())
-        }
-        AccionGuardarComo::GuardarYTrabajarEnCarpetaNueva => {
-            // 1. Asegura los cambios pendientes en el archivo actual antes de cerrar/trasladar
-            if let Some(ruta_previa) = app.persistencia().ruta_actual.clone() {
-                if ruta_previa.exists() {
-                    let _ = crate::storage::guardar_proyecto_en_archivo(
-                        app.mapa().proyecto(),
-                        &ruta_previa,
-                    );
-                }
-            }
-            // 2. Guarda el proyecto en el nuevo archivo
-            crate::storage::guardar_proyecto_en_archivo(app.mapa().proyecto(), nueva_ruta)?;
-
-            // 3. Fija la nueva ruta actual y el espacio de trabajo en la nueva carpeta
-            app.anotar_guardado(nueva_ruta);
-            if let Some(carpeta_nueva) = nueva_ruta.parent() {
-                app.agentes_mut().espacio_de_trabajo = carpeta_nueva.to_path_buf();
-            }
-            Ok(())
-        }
+) -> bool {
+    if !crate::AccionSobreElMapa::Guardar.se_permite_en(app) {
+        let aviso = crate::textos::Texto::AvisoBloqueoEdicionRechazada.en(app.idioma());
+        app.establecer_estado(aviso);
+        return false;
     }
+    let modo = match accion {
+        // Una copia en el destino; el mapa abierto sigue con su archivo.
+        AccionGuardarComo::GuardarCopiaEnDestino => ModoDelGuardado::Copia,
+        // Antes de trasladarse, el archivo actual se pone al día con los cambios pendientes.
+        // Si un agente lo ha reescrito por fuera y la persona aún no lo ha visto, no se pisa:
+        // su trabajo se perdería. Y si no se puede escribir, el traslado no se hace y el error
+        // llega a la persona, porque cree que ese archivo queda al día.
+        AccionGuardarComo::GuardarYTrabajarEnCarpetaNueva => {
+            let persistencia = app.persistencia();
+            let registrado = persistencia.ruta_actual.clone();
+            let antes = registrado
+                .clone()
+                .filter(|previa| previa.exists() && !persistencia.cambio_externo_pendiente);
+            ModoDelGuardado::Traslado { antes, registrado }
+        }
+    };
+    crate::ui::guardado_del_mapa::pedir_guardado(app, nueva_ruta.to_path_buf(), modo);
+    true
+}
+
+/// Lleva a los agentes a la carpeta de `destino`, adonde se acaba de trasladar el mapa.
+///
+/// Se llama al terminar un traslado pedido con «Guardar y trabajar en la carpeta nueva».
+pub(crate) fn trabajar_en_la_carpeta_de(app: &mut AplicacionMapaMental, destino: &Path) {
+    if let Some(carpeta_nueva) = destino.parent() {
+        app.agentes_mut().espacio_de_trabajo = carpeta_nueva.to_path_buf();
+    }
+}
+
+/// Decide si un guardado terminado da al mapa su primera carpeta, y con ella la de los agentes.
+///
+/// Un mapa que nunca se había guardado no tiene carpeta propia: mientras tanto los agentes
+/// trabajan en la carpeta propuesta al arrancar. Al guardarlo por primera vez en su archivo, la
+/// carpeta de ese archivo pasa a ser la de trabajo, igual que al abrir un mapa. Volver a guardar
+/// un mapa que ya tenía archivo no la cambia, y una copia en otro sitio tampoco.
+///
+/// # Parámetros
+/// - `archivo_previo`: el archivo que tenía el mapa antes de registrar este guardado.
+/// - `modo`: cómo se pidió el guardado.
+///
+/// # Devuelve
+/// `true` si hay que llevar a los agentes a la carpeta del archivo recién guardado.
+#[must_use]
+pub(crate) fn el_primer_guardado_lleva_a_su_carpeta(
+    archivo_previo: Option<&Path>,
+    modo: &ModoDelGuardado,
+) -> bool {
+    archivo_previo.is_none() && matches!(modo, ModoDelGuardado::Archivo)
 }
 
 /// Estado del aviso modal cuando se guarda como en una carpeta distinta a la del proyecto.
@@ -197,17 +230,8 @@ pub fn dibujar_modal_guardar_como(app: &mut AplicacionMapaMental, ctx: &egui::Co
 
     if let Some(elegida) = accion {
         app.presentacion_mut().aviso_guardar_como_otra_carpeta = None;
-        if let Err(e) = ejecutar_guardado_como(app, &aviso.ruta_destino, elegida) {
-            app.reportar_error(
-                &e,
-                crate::textos::Texto::ContextoGuardarMapaMental.en(idioma),
-            );
-        } else {
-            let aviso_msg = crate::textos::Texto::ModalGuardadoEn
-                .en(idioma)
-                .replace("{}", &aviso.ruta_destino.display().to_string());
-            app.establecer_estado(aviso_msg);
-        }
+        // Dónde se guardó, o el error, lo dice el registro del guardado al terminar.
+        ejecutar_guardado_como(app, &aviso.ruta_destino, elegida);
     }
 }
 

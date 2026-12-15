@@ -10,11 +10,13 @@ use crate::proyectos::{PreparadorCarpetas, RepositorioDocumentos, RepositorioMap
 use crate::textos::Idioma;
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::Arc;
 
 /// Capacidades de persistencia que utiliza la aplicación gráfica.
 #[derive(Clone)]
 pub(crate) struct ServiciosAplicacion {
-    mapas: Rc<dyn RepositorioMapas>,
+    /// Compartido con el trabajador de guardado, que escribe el mapa en su propio hilo.
+    mapas: Arc<dyn RepositorioMapas + Send + Sync>,
     carpetas: Rc<dyn PreparadorCarpetas>,
     documentos: Rc<dyn RepositorioDocumentos>,
 }
@@ -22,7 +24,7 @@ pub(crate) struct ServiciosAplicacion {
 impl ServiciosAplicacion {
     /// Reúne implementaciones elegidas por el punto de composición de la aplicación.
     pub(super) fn nuevo(
-        mapas: Rc<dyn RepositorioMapas>,
+        mapas: Arc<dyn RepositorioMapas + Send + Sync>,
         carpetas: Rc<dyn PreparadorCarpetas>,
         documentos: Rc<dyn RepositorioDocumentos>,
     ) -> Self {
@@ -36,17 +38,19 @@ impl ServiciosAplicacion {
     /// Compone los servicios de producción sobre el almacenamiento local.
     pub(super) fn locales() -> Self {
         let repositorio = Rc::new(RepositorioLocal);
-        Self::nuevo(repositorio.clone(), repositorio.clone(), repositorio)
+        Self::nuevo(Arc::new(RepositorioLocal), repositorio.clone(), repositorio)
     }
 
     /// Abre y valida un mapa desde la ruta elegida.
-    pub(super) fn abrir(&self, ruta: &Path) -> AppResult<Proyecto> {
-        self.mapas.abrir(ruta)
+    pub(crate) fn lector_de_mapas(&self) -> crate::proyectos::LectorDeMapas {
+        let mapas = self.mapas.clone();
+        Arc::new(move |ruta| mapas.abrir(ruta))
     }
 
-    /// Guarda el mapa activo en su archivo principal.
-    pub(crate) fn guardar(&self, proyecto: &Proyecto, ruta: &Path) -> AppResult<()> {
-        self.mapas.guardar(proyecto, ruta)
+    /// El escritor de mapas que usa el trabajador de guardado, sobre el mismo repositorio.
+    pub(crate) fn escritor_de_mapas(&self) -> crate::proyectos::EscritorDeMapas {
+        let mapas = self.mapas.clone();
+        Arc::new(move |proyecto, ruta| mapas.guardar(proyecto, ruta))
     }
 
     /// Prepara una carpeta elegida como espacio de trabajo.

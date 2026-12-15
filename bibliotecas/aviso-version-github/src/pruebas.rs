@@ -1,9 +1,9 @@
 //! Pruebas de la biblioteca. Ninguna necesita red, registro de Windows ni variables de entorno.
 
 use crate::{
-    comprobar, decidir_aviso, interpretar_respuesta, ultima_version, AjustesDeVersionNueva,
-    ConsultaDeVersion, ConsultaHttps, FalloDeComprobacion, OrigenDeLasVersiones,
-    ProgramaQueConsulta, VersionSemantica,
+    cabecera_de_usuario_para, comprobar, decidir_aviso, interpretar_respuesta, ultima_version,
+    AjustesDeVersionNueva, ConsultaDeVersion, ConsultaHttps, FalloDeComprobacion,
+    OrigenDeLasVersiones, ProgramaQueConsulta, VersionSemantica,
 };
 
 /// Repositorio neutro de las pruebas: la biblioteca no conoce ningún repositorio real.
@@ -383,6 +383,31 @@ fn la_consulta_https_se_prepara_desde_el_origen_validado() {
         identificada,
         Some(format!("mi-programa/1.2.0 {biblioteca}"))
     );
+}
+
+/// La cabecera User-Agent se conoce sin red: la función pública da la misma que lleva la
+/// consulta HTTPS, con y sin programa, también a través del rasgo, que es como la guarda un
+/// programa; y una consulta que no la conoce no da ninguna.
+#[test]
+fn la_cabecera_de_usuario_se_conoce_sin_red() {
+    let origen = origen_por_defecto();
+    let biblioteca = format!("aviso-version-github/{}", env!("CARGO_PKG_VERSION"));
+    let programa = ProgramaQueConsulta::nuevo("mi-programa", "1.2.0").expect("válido");
+    let identificada = format!("mi-programa/1.2.0 {biblioteca}");
+
+    assert_eq!(cabecera_de_usuario_para(None), biblioteca);
+    assert_eq!(cabecera_de_usuario_para(Some(&programa)), identificada);
+
+    let sin_programa: Box<dyn ConsultaDeVersion> = Box::new(ConsultaHttps::nueva(&origen, None));
+    let con_programa: Box<dyn ConsultaDeVersion> =
+        Box::new(ConsultaHttps::para_programa(&origen, None, &programa));
+    assert_eq!(sin_programa.cabecera_de_usuario(), Some(biblioteca));
+    assert_eq!(con_programa.cabecera_de_usuario(), Some(identificada));
+
+    let falsa = ConsultaFalsa {
+        respuesta: Ok(String::new()),
+    };
+    assert_eq!(falsa.cabecera_de_usuario(), None);
 }
 
 /// El programa solo puede presentarse con un nombre seguro para la cabecera User-Agent y una

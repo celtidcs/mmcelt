@@ -177,7 +177,9 @@ fn lo_que_se_importa_de_un_json_de_la_ia_nace_resaltado() {
         { "title": "Se cree aprobado", "review_status": "approved" },
         { "title": "Se cree de la persona", "review_status": "unmarked" }
     ]}}"#;
-    let proyecto = crate::ai_bridge::importar_de_texto_de_ia(texto).expect("se importa");
+    let proyecto = crate::ai_bridge::importar_de_texto_de_ia(texto, Default::default())
+        .expect("se importa")
+        .proyecto;
 
     let esperado = [
         ("Raíz", EstadoRevision::GeneradoPorIA),
@@ -202,7 +204,9 @@ fn lo_que_se_importa_de_un_json_de_la_ia_nace_resaltado() {
 #[test]
 fn lo_que_se_importa_de_un_markdown_de_la_ia_nace_resaltado() {
     let texto = "# Raíz\n- Hijo\n  - Nieto\n- Otro hijo\n";
-    let proyecto = crate::ai_bridge::importar_de_texto_de_ia(texto).expect("se importa");
+    let proyecto = crate::ai_bridge::importar_de_texto_de_ia(texto, Default::default())
+        .expect("se importa")
+        .proyecto;
     assert!(proyecto.nodes.len() >= 4, "{}", proyecto.nodes.len());
     for nodo in proyecto.nodes.values() {
         assert_eq!(

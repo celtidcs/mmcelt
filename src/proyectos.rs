@@ -10,6 +10,18 @@ use crate::error::AppResult;
 use crate::model::Proyecto;
 use crate::textos::Idioma;
 use std::path::Path;
+use std::sync::Arc;
+
+/// Escribe un mapa en un archivo y se puede compartir con otro hilo.
+///
+/// Es lo que usa el trabajador de guardado: la interfaz le entrega la copia del mapa y el
+/// destino, y el escritor hace la escritura en ese hilo.
+pub(crate) type EscritorDeMapas = Arc<dyn Fn(&Proyecto, &Path) -> AppResult<()> + Send + Sync>;
+
+/// Lee y valida un mapa de un archivo y se puede compartir con otro hilo.
+///
+/// Es lo que usa el trabajador de aperturas para abrir un mapa sin detener la interfaz.
+pub(crate) type LectorDeMapas = Arc<dyn Fn(&Path) -> AppResult<Proyecto> + Send + Sync>;
 
 /// Lectura y escritura del archivo principal de un mapa.
 pub trait RepositorioMapas {
@@ -43,6 +55,33 @@ pub fn leer_bytes(ruta: &Path) -> AppResult<Vec<u8>> {
 /// Calcula la huella de un archivo mediante la capa de persistencia.
 pub fn huella(ruta: &Path) -> Option<u64> {
     crate::storage::huella_del_archivo(ruta)
+}
+
+impl Proyecto {
+    /// Deduce la carpeta del proyecto de código al que se refiere el mapa, mirando el disco.
+    ///
+    /// Es [`Proyecto::carpeta_comun_de_los_archivos`] con la respuesta real del sistema de
+    /// archivos. Vive aquí, y no en el modelo, porque consulta el disco.
+    ///
+    /// # Para qué sirve
+    ///
+    /// Para **proponer** un destino al guardar, no para elegirlo. Un mapa de un proyecto
+    /// suele querer vivir junto a ese proyecto, y sugerir esa carpeta ahorra al usuario
+    /// navegar hasta ella.
+    ///
+    /// La sugerencia nunca se aplica sola. Escribir por iniciativa propia en una carpeta
+    /// deducida podría colar archivos dentro de un repositorio ajeno sin que el usuario
+    /// se diera cuenta, así que la decisión sigue siendo suya: la carpeta solo llega
+    /// preseleccionada al diálogo de guardar.
+    ///
+    /// # Devuelve
+    /// La carpeta común a todas las rutas del mapa, o `None` si el mapa no referencia
+    /// ningún archivo, si las rutas no comparten raíz (por ejemplo, unidades distintas en
+    /// Windows) o si la carpeta deducida ya no existe en el disco: la ruta pudo escribirla una
+    /// IA que se la inventó, o proceder de otro equipo.
+    pub fn carpeta_proyecto_sugerida(&self) -> Option<std::path::PathBuf> {
+        self.carpeta_comun_de_los_archivos(Path::is_dir)
+    }
 }
 
 #[cfg(test)]

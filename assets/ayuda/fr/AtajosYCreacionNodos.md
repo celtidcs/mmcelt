@@ -25,7 +25,7 @@ la zone où vous collez la réponse de l'IA —, ces touches effectuent ce que v
 de la frappe : `Retour arrière` efface une lettre, pas le nœud, et `Origine` ramène le curseur
 au début de la ligne sans déplacer la carte.
 
-`Ctrl + S`, `Ctrl + E` et `Ctrl + F` restent actifs pendant la saisie : ils ne modifient pas la carte.
+`Ctrl + S`, `Ctrl + E`, `Ctrl + F`, `Ctrl + Z` et `Ctrl + Y` restent actifs pendant la saisie.
 
 ### 💡 Conseil Pro :
 Sélectionnez le nœud central et appuyez plusieurs fois sur `Tab` pour créer rapidement 4 ou 5 piliers structurels.

@@ -95,8 +95,8 @@ qui enregistre durablement votre profil dans `.mmcelt/instrucciones-agente.md`. 
 boutons : `Annuler`, qui ne conserve rien et ne laisse aucune trace, et celui qui lance l'agent.
 
 **Lisez cet aperçu au moins une fois.** Si la carte, les règles ou un fichier source changent après l'ouverture
-de la confirmation, MMCelt la déclare expirée et exige une nouvelle vérification. Ainsi, le dossier `inicio.md`
-et l'agent reçoivent exactement les octets que vous avez validés à l'écran.
+de la confirmation, MMCelt la déclare expirée et exige une nouvelle vérification. Ainsi, le fichier d'instructions
+complètes de l'envoi et l'agent reçoivent exactement les octets que vous avez validés à l'écran.
 
 ### 🤔 Si vous n'avez jamais travaillé ainsi
 

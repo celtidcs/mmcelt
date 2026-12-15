@@ -7,7 +7,7 @@
 //! ## Cómo funciona
 //!
 //! Utiliza la caja [`notify`] con el backend recomendado del sistema operativo
-//! (`ReadDirectoryChangesW` en Windows, `inotify` en Linux, `kqueue`/`FSEvents` en macOS).
+//! (`ReadDirectoryChangesW` en Windows, `inotify` en Linux).
 //! Cuando el sistema de archivos emite un evento de modificación, el hilo del vigilante
 //! envía una señal a través de un canal [`std::sync::mpsc::channel`] e invoca
 //! `ctx.request_repaint()` para solicitar un fotograma inmediato a `egui`.
@@ -66,7 +66,15 @@ impl VigilanteArchivo {
     /// `Ok(VigilanteArchivo)` si se pudo inicializar el observador del sistema operativo,
     /// o un error descriptivo si la ruta no es válida o no se pudo registrar el watch.
     pub fn iniciar(ruta: &Path, ctx: egui::Context) -> AppResult<Self> {
-        instalar(ruta, ctx, INTERVALO_DE_COMPROBACION, true)
+        let (tx, receptor) = channel();
+        let watcher = observar_con_el_sistema(ruta, tx.clone(), ctx.clone())?;
+        Ok(armar(
+            ruta,
+            ctx,
+            INTERVALO_DE_COMPROBACION,
+            (tx, receptor),
+            Some(watcher),
+        ))
     }
 
     /// Comprueba si se ha recibido algún evento de modificación externa.
@@ -86,41 +94,49 @@ impl VigilanteArchivo {
     }
 }
 
-/// Instala la vigilancia: avisos del sistema, si se piden, y comprobación periódica siempre.
+/// Vigilancia con la comprobación periódica sola, sin los avisos del sistema.
+///
+/// Sirve a las pruebas que comprueban que la comprobación periódica basta por sí misma, con un
+/// intervalo corto para no esperar dos segundos por aviso.
+#[cfg(test)]
+pub(crate) fn instalar_sin_avisos_del_sistema(
+    ruta: &Path,
+    ctx: egui::Context,
+    intervalo: Duration,
+) -> VigilanteArchivo {
+    armar(ruta, ctx, intervalo, channel(), None)
+}
+
+/// Arma el vigilante: lanza la comprobación periódica y conserva el observador recibido.
 ///
 /// # Parámetros
 /// - `ruta`: archivo que se vigila.
 /// - `ctx`: contexto de `egui` que se repinta con cada aviso.
 /// - `intervalo`: cada cuánto se miran la fecha y el tamaño del archivo.
-/// - `con_avisos_del_sistema`: `false` solo en pruebas, para comprobar que la comprobación
-///   periódica basta sola.
-pub(crate) fn instalar(
+/// - `canal`: el emisor y el receptor de los avisos; el observador, si lo hay, ya usa el emisor.
+/// - `watcher`: el observador del sistema, si se instaló.
+fn armar(
     ruta: &Path,
     ctx: egui::Context,
     intervalo: Duration,
-    con_avisos_del_sistema: bool,
-) -> AppResult<VigilanteArchivo> {
+    (tx, receptor): (Sender<()>, Receiver<()>),
+    watcher: Option<RecommendedWatcher>,
+) -> VigilanteArchivo {
     let ruta_vigilada = ruta.to_path_buf();
-    let (tx, receptor) = channel();
     let vida = Arc::new(());
     lanzar_comprobacion_periodica(
         ruta_vigilada.clone(),
         intervalo,
-        tx.clone(),
-        ctx.clone(),
+        tx,
+        ctx,
         Arc::downgrade(&vida),
     );
-    let watcher = if con_avisos_del_sistema {
-        Some(observar_con_el_sistema(&ruta_vigilada, tx, ctx)?)
-    } else {
-        None
-    };
-    Ok(VigilanteArchivo {
+    VigilanteArchivo {
         _watcher: watcher,
         _vida: vida,
         receptor,
         ruta_vigilada,
-    })
+    }
 }
 
 /// Registra el observador del sistema operativo sobre la carpeta del archivo.
@@ -174,6 +190,9 @@ fn firma_del_archivo(ruta: &Path) -> Option<(SystemTime, u64)> {
     Some((metadatos.modified().ok()?, metadatos.len()))
 }
 
+/// Nombre del hilo de la comprobación periódica.
+const NOMBRE_DEL_HILO_PERIODICO: &str = "mmcelt-vigilante";
+
 /// Lanza el hilo que mira el archivo cada `intervalo` y avisa si su fecha o su tamaño cambian.
 ///
 /// Termina solo cuando `vida` ya no existe (se soltó el vigilante) o cuando el canal se cierra.
@@ -184,23 +203,28 @@ fn lanzar_comprobacion_periodica(
     ctx: egui::Context,
     vida: Weak<()>,
 ) {
-    std::thread::spawn(move || {
-        let mut anterior = firma_del_archivo(&ruta);
-        loop {
-            std::thread::sleep(intervalo);
-            if vida.upgrade().is_none() {
-                return;
-            }
-            let actual = firma_del_archivo(&ruta);
-            if actual != anterior {
-                anterior = actual;
-                if tx.send(()).is_err() {
+    // Sin este hilo el archivo se sigue vigilando con los avisos del sistema.
+    let _ = crate::trabajador_unico::lanzar_hilo(
+        NOMBRE_DEL_HILO_PERIODICO,
+        "crear la comprobación periódica del mapa; se vigila solo con los avisos del sistema",
+        move || {
+            let mut anterior = firma_del_archivo(&ruta);
+            loop {
+                std::thread::sleep(intervalo);
+                if vida.upgrade().is_none() {
                     return;
                 }
-                ctx.request_repaint();
+                let actual = firma_del_archivo(&ruta);
+                if actual != anterior {
+                    anterior = actual;
+                    if tx.send(()).is_err() {
+                        return;
+                    }
+                    ctx.request_repaint();
+                }
             }
-        }
-    });
+        },
+    );
 }
 
 /// Calcula una huella digital rápida (hash de 64 bits) de un bloque de bytes.

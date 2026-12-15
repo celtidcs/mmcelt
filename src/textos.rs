@@ -68,7 +68,8 @@
 
 use crate::error::{
     CampoEntrada, ClaveError, FalloEsquemaMarkdown, FalloEstructural, FalloJsonIa,
-    MotivoCarpetaInvalida, MotivoEntradaInvalida,
+    MotivoAgenteNoDisponible, MotivoCarpetaInvalida, MotivoEntradaInvalida, MotivoSesionInvalida,
+    NodoSenalado, OperacionDeFormato,
 };
 use serde::{Deserialize, Serialize};
 
@@ -138,7 +139,7 @@ impl Idioma {
     ///
     /// Acepta las dos notaciones que llegan en la práctica, porque cada sistema usa la suya:
     ///
-    /// - **BCP 47**, la de Windows y macOS: `es-ES`, `zh-Hans-CN`.
+    /// - **BCP 47**, la de Windows: `es-ES`, `zh-Hans-CN`.
     /// - **POSIX**, la de las variables `LANG` y `LC_*`: `es_ES.UTF-8`, `de_AT@euro`.
     ///
     /// Se compara el **subtag primario entero**, nunca un prefijo: `et` (estonio) empieza
@@ -246,7 +247,7 @@ pub(crate) fn etiqueta_del_sistema() -> Option<String> {
 
 /// Pregunta al sistema operativo en qué idioma está configurado.
 ///
-/// En Linux y macOS el idioma viaja en las variables POSIX. Se miran en su orden de
+/// En Linux el idioma viaja en las variables POSIX. Se miran en su orden de
 /// precedencia: `LC_ALL` manda sobre todas, `LC_MESSAGES` rige los textos del programa y
 /// `LANG` es el valor general.
 ///
@@ -259,6 +260,12 @@ pub(crate) fn etiqueta_del_sistema() -> Option<String> {
         .find_map(|nombre| std::env::var(nombre).ok())
         .filter(|valor| !valor.is_empty())
 }
+
+/// Marcador del intervalo de autoguardado en los textos de la ayuda.
+///
+/// Las guías y los resúmenes lo llevan donde citan cada cuántos minutos se guarda la copia, y
+/// la interfaz lo cambia por el intervalo que el usuario tiene elegido.
+pub const MARCADOR_DE_MINUTOS_DE_AUTOGUARDADO: &str = "{minutos}";
 
 /// Cada cosa que la aplicación le dice al usuario.
 ///
@@ -331,6 +338,7 @@ pub enum Texto {
     AvisoPlantillaArquitecturaCargada,
     AvisoPlantillaFullstackCargada,
     AvisoRepositorioMapeado,
+    AvisoRepositorioMapeadoConOmisiones,
     AvisoArchivoAbierto,
 
     // -- Botones que aparecen en varios sitios --
@@ -435,6 +443,8 @@ pub enum Texto {
     /// Por qué «Hacer hermano» no está disponible en el menú de suelta: el destino es la raíz, ya
     /// son hermanos o se formaría un bucle.
     SueltaNoSePuedeHacerHermano,
+    /// Por qué no se pudo «Mover aquí sin tapar»: ya no son hermanos o falta uno de los nodos.
+    SueltaNoSePuedeMover,
     /// Título del menú contextual que abre el clic derecho sobre un nodo.
     MenuContextualTitulo,
     /// Texto emergente del icono 📝 de una tarjeta que tiene notas.
@@ -451,7 +461,84 @@ pub enum Texto {
     BloqueoAgenteTrabajando,
     BloqueoRecuperarControl,
     AvisoBloqueoEdicionRechazada,
+    AvisoBloqueoCierreEnEspera,
+    AvisoIaNodosDemasiadoHondos,
+    AvisoIaConexionSinExtremo,
+    AvisoIaConexionAmbigua,
+    AvisoIaRelacionDesconocida,
+    AvisoMapaDelAgenteNoValido,
+    AvisoImportacionVariasRaices,
+    ContextoImportarOpmlVariasRaicesAlTope,
+    ContextoImportarFreemindVariasRaicesAlTope,
+    AvisoIaYMas,
+    /// Cierre de las plantillas A, B y C: el agente trabaja solo sobre el mapa.
+    MdAlcanceSoloElMapa,
+    /// Sección 4 del documento cuando no hay correcciones ni ramas aprobadas.
+    MdSinCorrecciones,
+    /// Sección 6 del documento cuando no hay dudas, hipótesis ni bloqueos.
+    MdSinDudas,
+    /// Alcance del trabajo del agente dentro del contrato MMCelt.
+    ContratoAlcance,
+    /// Orden de responder y de escribir en el mapa en el idioma del documento.
+    ContratoIdioma,
+    /// Presenta la lista de valores canónicos del contrato, que no se traducen.
+    ContratoValoresCanonicos,
+    /// Cabecera del bloque del contrato en el encargo de una sesión.
+    PromptCabeceraContrato,
+    /// Orden de precedencia entre los bloques del encargo de una sesión.
+    PromptPrecedencia,
+    /// Cabecera del bloque de reglas comunes en el encargo de una sesión.
+    PromptCabeceraReglas,
+    /// Cabecera del bloque del mapa en el encargo de una sesión.
+    PromptCabeceraContexto,
+    /// Cabecera del bloque del encargo en el encargo de una sesión.
+    PromptCabeceraEncargo,
+    /// Cabecera de cada fuente nativa aceptada; le sigue su nombre.
+    PromptCabeceraFuenteNativa,
+    /// Opción D: Programar la aplicación a partir del mapa (título limpio para interfaz)
+    PlantillaEncargoOpcionD,
+    /// ### Opción D: Programar la aplicación a partir del mapa
+    MdOpcionDProgramar,
+    /// Quiero programar la aplicación que describe mi mapa mental «{}» de MMCelt. Escribe el...
+    MdProgramarAPartirDelMapa,
+    /// Visión paso a paso (opción del menú «Ver y Diseño»)
+    VerVisionPasoAPaso,
+    /// Visión paso a paso: pulsa una tarjeta para recorrer el mapa; Esc o un clic en el fondo...
+    BarraVisionPasoAPasoActiva,
     AvisoAgenteTermino,
+    /// Encabezado del historial de encargos, al crear el archivo
+    HistorialEncargosTitulo,
+    /// Entrada del historial por cada envío: fecha, agente, mapa, estado y encargo citado
+    HistorialEncargoEnviado,
+    /// Línea del historial cuando el agente termina: fecha, agente y mapa
+    HistorialEncargoTerminado,
+    /// Estado de un envío preparado sin abrir consola, en el historial
+    HistorialEstadoPreparado,
+    /// Estado de un envío con la consola abierta, en el historial
+    HistorialEstadoIniciado,
+    /// Estado de un envío cuya consola no se pudo abrir, en el historial
+    HistorialEstadoFallido,
+    /// Estado de un envío cuyo agente ya terminó, en el historial
+    HistorialEstadoTerminado,
+    /// Carpeta que MMCelt deja en la carpeta de trabajo para la persona
+    CarpetaTrabajoConAgentes,
+    /// Nombre del léame de la carpeta de trabajo con agentes
+    NombreDelLeemeDeLaCarpeta,
+    /// Nombre del archivo con el historial de encargos
+    NombreDelHistorialDeEncargos,
+    /// Nombre de la carpeta con un envío a un agente por subcarpeta
+    CarpetaDeLosEnvios,
+    /// Nombre de la carpeta de las copias de seguridad de los mapas
+    CarpetaDeLasCopiasDeSeguridad,
+    /// Nombre del archivo con el encargo de un envío, tal como lo escribió la persona
+    NombreDelEncargoDelEnvio,
+    /// Nombre del archivo con las instrucciones completas que lee el agente
+    NombreDeLasInstruccionesDelEnvio,
+    /// Nombre del archivo con los datos técnicos de un envío
+    NombreDeLosDatosDelEnvio,
+    /// Léame de la carpeta de trabajo con agentes. Marcadores: `{historial}`, `{envios}`,
+    /// `{encargo}`, `{instrucciones}`, `{datos}`, `{copias}` y `{copias_por_archivo}`
+    LeemeDeLaCarpetaDeTrabajo,
     IaImportarDesdeIa,
     IaCopiarPromptMaestro,
     IaEnviarCorrecciones,
@@ -584,6 +671,14 @@ pub enum Texto {
     ModalGuardarComoArchivoMd,
     /// Guardado en {}
     ModalGuardadoEn,
+    /// Guardando el mapa…
+    EstadoGuardandoElMapa,
+    /// Abriendo el mapa…
+    EstadoAbriendoElMapa,
+    /// Buscando agentes…
+    EstadoBuscandoAgentes,
+    /// Preparando la sesión…
+    EstadoPreparandoLaSesion,
     /// exportar el Markdown para IA
     ModalExportarElMarkdownPara,
     /// 🛑 Directivas de Corrección y Feedback para la IA
@@ -628,6 +723,9 @@ pub enum Texto {
     ProyectoIaNombrePlantillaHint,
     /// Plantilla guardada correctamente
     ProyectoIaPlantillaGuardadaAviso,
+    /// Aviso de que las reglas o el encargo propios no se traducen al cambiar el idioma del
+    /// documento.
+    ProyectoIaTextosPropiosSinTraducir,
     /// Restaurar plantilla recomendada
     ProyectoIaRestaurarPlantilla,
     /// Contenido de la plantilla recomendada
@@ -678,6 +776,8 @@ pub enum Texto {
     ErrorDestinoYaExiste,
     /// No se pudo mover el archivo del mapa mental a la carpeta seleccionada
     ErrorNoSePudoMoverMapa,
+    /// no se ha podido crear la carpeta de mapas que MMCelt usa por omisión
+    MotivoNoSePudoCrearLaCarpetaPorDefecto,
     /// ¿Deseas trasladar el proyecto o guardar una copia?
     ModalGuardarComoOtraCarpetaTitulo,
     /// Explicación del diálogo al guardar como en una carpeta distinta
@@ -824,6 +924,10 @@ pub enum Texto {
     ModalConectado,
     /// ⚠ conectado a otra carpeta
     ModalConectadoAOtraCarpeta,
+    /// La configuración del agente tiene una entrada de otra copia de MMCelt.
+    ModalRegistradoPorOtraCopia,
+    /// Botón que vuelve a registrar MMCelt cuando lo registró otra copia.
+    ModalActualizarLaConexion,
     /// Su configuración autoriza esta otra carpeta:
     ModalApuntaALaCarpeta,
     /// 🔄 Actualizar la carpeta
@@ -1078,6 +1182,14 @@ pub enum Texto {
     MdInstruccionDeCorreccionDel,
     /// - ⛔ **Atención:** Este enfoque ha sido **DESCARTADO** por el usuario. No insistas en esta vía.
     MdAtencionEsteEnfoqueHa,
+    /// ### 🤖 DESCARTADOS POR LA IA, PENDIENTES DE REVISIÓN HUMANA: (y su aviso)
+    MdDescartadosPorLaIaPendientes,
+    /// - `{}`: descartado por la IA, pendiente de revisión humana.
+    MdDescartadoPorLaIaN,
+    /// ### ⏳ CORRECCIONES YA ATENDIDAS, PENDIENTES DE REVISIÓN: (y su aviso)
+    MdCorreccionesAtendidasPendientes,
+    /// - `{}`: corrección atendida, pendiente de revisión.
+    MdCorreccionAtendidaN,
     /// ### ✅ RAMAS Y DECISIONES APROBADAS POR EL USUARIO:
     MdRamasYDecisionesAprobadas,
     /// - `{}`: Validado y autorizado para proceder.
@@ -1137,8 +1249,6 @@ pub enum Texto {
     MapaInicialNombreProyecto,
     /// Título del nodo raíz en el mapa inicial
     MapaInicialIdeaCentral,
-    /// Notas del nodo raíz inicial
-    MapaInicialNotaIdeaCentral,
     /// Pilar de arquitectura en el mapa inicial
     MapaInicialPilarArquitectura,
     /// Notas del pilar de arquitectura
@@ -1429,6 +1539,201 @@ pub enum Texto {
     EjemploNegocioRelacionPlataformaMargen,
     /// Relación pedidos canal
     EjemploNegocioRelacionPedidosCanal,
+
+    // -- Nombres de los temas visuales --
+    /// Tema de fondo oscuro.
+    TemaOscuro,
+    /// Tema de fondo claro.
+    TemaClaro,
+    /// Tema de alto contraste.
+    TemaAltoContraste,
+
+    // -- Título de la ventana y ventana «Acerca de» --
+    /// Título de la ventana principal; el hueco `{}` es la versión.
+    TituloDeLaVentana,
+    /// Rótulo de la fecha de compilación.
+    VersionCompilado,
+    /// Rótulo de la rama de git desde la que se compiló.
+    VersionRama,
+    /// Aviso de que el ejecutable se compiló con cambios sin confirmar.
+    VersionArbolSucio,
+    /// Rótulo de la ruta del ejecutable que se está ejecutando.
+    VersionEjecutable,
+
+    // -- Nombres de archivo propuestos al exportar --
+    /// Sufijo del archivo de correcciones para la IA.
+    SufijoArchivoCorrecciones,
+
+    // -- Nombres de tecla que cambian con el idioma --
+    /// La tecla del tabulador.
+    TeclaTabulador,
+    /// La tecla de confirmar.
+    TeclaIntro,
+
+    /// Nombre del proyecto cuando su carpeta no tiene nombre propio.
+    ProyectoSinNombreDeCarpeta,
+
+    // -- Qué se estaba haciendo cuando un archivo no tenía el formato esperado --
+    /// Al preparar el mapa para guardarlo.
+    FormatoAlSerializarProyecto,
+    /// Al interpretar el mapa leído del disco.
+    FormatoAlInterpretarMapa,
+    /// Al preparar la copia de recuperación.
+    FormatoAlSerializarRecuperacion,
+    /// Al leer la copia de recuperación.
+    FormatoAlLeerRecuperacion,
+    /// Al leer la configuración de agentes del proyecto.
+    FormatoAlLeerConfiguracionAgentes,
+    /// Al guardar la configuración de agentes del proyecto.
+    FormatoAlGuardarConfiguracionAgentes,
+    /// Al preparar las preferencias para guardarlas.
+    FormatoAlSerializarPreferencias,
+    /// Al leer la identidad del proyecto.
+    FormatoAlLeerIdentidadProyecto,
+    /// Al guardar la identidad del proyecto.
+    FormatoAlGuardarIdentidadProyecto,
+    /// Al interpretar el mapa que otro programa cambió en el disco.
+    FormatoAlInterpretarCambioExterno,
+    /// Al leer el archivo de configuración de un agente; `{}` es su ruta.
+    FormatoAlLeerConfiguracionDelAgente,
+    /// Al preparar la configuración de un agente para escribirla.
+    FormatoAlGenerarConfiguracionDelAgente,
+    /// Al preparar el expediente de una sesión para guardarlo.
+    FormatoAlSerializarExpedienteSesion,
+    /// Al preparar el estado de una sesión para guardarlo.
+    FormatoAlSerializarEstadoSesion,
+    /// Al releer el expediente de una sesión para comprobar que no ha cambiado.
+    FormatoAlValidarExpedienteSesion,
+    /// Al preparar los datos de un nodo para exportarlo.
+    FormatoAlPrepararDatosDeNodo,
+    /// Al preparar los datos del proyecto para exportarlo.
+    FormatoAlPrepararDatosDeProyecto,
+    /// Al leer el recibo que deja un agente al devolver su trabajo; `{}` es su ruta.
+    FormatoAlLeerReciboDevolucion,
+    /// Qué se intentaba cuando no se pudo abrir el proyecto y sus instrucciones para la IA.
+    ContextoAbrirProyectoIa,
+
+    // -- Copia de recuperación --
+    /// Copia de un mapa con archivo; huecos `{fecha}`, `{hora}` y `{nombre}`.
+    RecuperacionDelArchivo,
+    /// Copia de un mapa que nunca se guardó; huecos `{fecha}` y `{hora}`.
+    RecuperacionSinArchivo,
+    /// Frase de la ayuda que sustituye a la que cita el intervalo cuando el autoguardado está
+    /// desactivado.
+    AyudaAutoguardadoDesactivado,
+
+    // -- Etiquetas de los nodos de los ejemplos --
+    /// Etiqueta «núcleo» del ejemplo del ahorcado.
+    EtiquetaEjemploNucleo,
+    /// Etiqueta «datos» del ejemplo del ahorcado.
+    EtiquetaEjemploDatos,
+    /// Etiqueta «calidad» del ejemplo del ahorcado.
+    EtiquetaEjemploCalidad,
+    /// Etiqueta «producto» del ejemplo del negocio.
+    EtiquetaEjemploProducto,
+    /// Etiqueta «finanzas» del ejemplo del negocio.
+    EtiquetaEjemploFinanzas,
+    /// Etiqueta «operaciones» del ejemplo del negocio.
+    EtiquetaEjemploOperaciones,
+
+    // -- Nodos que un fallo estructural no puede nombrar --
+    /// No se sabe qué nodo es.
+    NodoDesconocido,
+    /// No hay ningún nodo: el nodo no declara padre.
+    NodoNinguno,
+
+    // -- Nombres visibles del estado de revisión de un nodo --
+    /// El nodo no tiene ninguna marca de revisión.
+    RevisionSinMarcar,
+    /// El nodo lo escribió una IA y nadie lo ha revisado.
+    RevisionGeneradaPorIa,
+    /// El nodo espera la revisión de la persona.
+    RevisionPendiente,
+    /// La persona aprobó el nodo.
+    RevisionAprobadaPorHumano,
+    /// La persona exige corregir el nodo.
+    RevisionRequiereCorreccion,
+
+    // -- Nombres visibles de los modos de disposición del lienzo --
+    /// Árbol equilibrado a izquierda y derecha de la raíz.
+    DisposicionArbolBalanceado,
+    /// Disposición radial alrededor de la raíz.
+    DisposicionRadial,
+    /// Posición libre: cada nodo queda donde lo deja la persona. El aviso del arrastre cita
+    /// este nombre dentro de una frase, así que tiene que coincidir con él en cada idioma.
+    DisposicionLibre,
+
+    // -- Nombres visibles del estado de trabajo de un nodo --
+    /// Concepto incipiente o propuesta inicial.
+    EstadoNodoIdea,
+    /// En análisis o estudio de viabilidad.
+    EstadoNodoInvestigando,
+    /// En desarrollo activo.
+    EstadoNodoEnProgreso,
+    /// Bloqueo o duda que pide una decisión.
+    EstadoNodoDudaBloqueo,
+    /// Trabajo terminado.
+    EstadoNodoCompletado,
+    /// Opción descartada.
+    EstadoNodoDescartado,
+
+    // -- Nombres visibles de la prioridad de un nodo --
+    /// Puede posponerse.
+    PrioridadNodoBaja,
+    /// Prioridad ordinaria.
+    PrioridadNodoMedia,
+    /// Debe abordarse pronto.
+    PrioridadNodoAlta,
+    /// Bloquea el avance del proyecto.
+    PrioridadNodoCritica,
+
+    // -- Nombres visibles del rol de un nodo --
+    /// La raíz del mapa.
+    RolNodoIdeaCentral,
+    /// Primer nivel de descomposición.
+    RolNodoPilarEstrategico,
+    /// Elemento secundario de un pilar.
+    RolNodoSubtema,
+    /// Pregunta o hipótesis pendiente.
+    RolNodoHipotesisDuda,
+    /// Tarea ejecutable.
+    RolNodoAccionTarea,
+    /// Herramienta, biblioteca o documentación.
+    RolNodoRecursoHerramienta,
+
+    // -- Nombres visibles del tipo de una conexión cruzada --
+    /// El origen necesita el destino.
+    RelacionDependencia,
+    /// El origen se inspira en el destino.
+    RelacionInspiradoPor,
+    /// El origen bloquea el destino.
+    RelacionBloquea,
+    /// El origen es una alternativa al destino.
+    RelacionAlternativaA,
+    /// Los dos se potencian.
+    RelacionSinergia,
+    // -- El segundo envío llega a la conversación abierta del agente --
+    /// Por qué no se puede enviar nada a un agente mientras uno trabaja en el mapa.
+    IaEnvioEsperaAlAgente,
+    /// El encargo se dejó en la espera de la consola que sigue abierta.
+    AvisoEncargoEnLaConsolaAbierta,
+    /// El encargo se encoló en la conversación abierta de Codex.
+    AvisoEncargoEnLaColaDeCodex,
+    /// La consola del agente estaba cerrada: se reanudó la conversación en otra.
+    AvisoConversacionReanudada,
+    /// La consola del agente no ha podido abrirlo: programa y motivo, y cómo cerrarla.
+    ConsolaNoSeAbrioElAgente,
+    /// Contrato: dejar la espera en segundo plano al terminar cada encargo. Marcador: la orden.
+    ContratoEsperarElSiguienteEncargo,
+    /// Contrato: Codex anota su conversación para recibir los encargos siguientes. Marcador: la
+    /// orden.
+    ContratoAnotarElHiloDeCodex,
+    /// Casilla de la ventana de conexión: el agente usa las herramientas de MMCelt sin preguntar.
+    ModalPermitirHerramientasSinPreguntar,
+    /// Explicación de la casilla: qué se escribe en cada agente y que desmarcarla no lo retira.
+    ModalPermitirHerramientasSinPreguntarAyuda,
+    /// Aviso de la vista previa de Claude Code: preguntará una vez si se confía en la carpeta.
+    SesionAgenteClaudeCodePreguntaPorLaCarpeta,
 }
 
 impl Texto {
@@ -1527,9 +1832,10 @@ impl Texto {
             }
             Texto::PlantillaArquitecturaLimpia => "🏛️ Clean Architecture (Hexagonal)",
             Texto::PlantillaFullstack => "🌐 Fullstack Web App (aplicación web completa)",
-            Texto::AvisoPlantillaArquitecturaCargada => "Plantilla Clean Architecture cargada.",
+            Texto::AvisoPlantillaArquitecturaCargada => "Plantilla de Arquitectura Limpia cargada.",
             Texto::AvisoPlantillaFullstackCargada => "Plantilla Fullstack cargada.",
             Texto::AvisoRepositorioMapeado => "Repositorio {} mapeado con éxito.",
+            Texto::AvisoRepositorioMapeadoConOmisiones => "Repositorio {} mapeado; {n} carpetas o archivos no se pudieron leer y no están en el mapa.",
             Texto::AvisoArchivoAbierto => "Abierto {}.",
 
             Texto::AvisoNodosReorganizados => "Nodos reorganizados",
@@ -1621,6 +1927,7 @@ impl Texto {
             Texto::SueltaNoSePuedeConectar => "No hace falta: ya están unidos por la jerarquía o por otra conexión.",
             Texto::SueltaNoSePuedeHacerHijo => "No se puede: es la raíz, ya cuelga de este nodo o se formaría un bucle.",
             Texto::SueltaNoSePuedeHacerHermano => "No se puede: el de debajo es la raíz, ya son hermanos o se formaría un bucle.",
+            Texto::SueltaNoSePuedeMover => "No se ha podido mover: los dos nodos ya no son hermanos o uno de ellos ya no está en el mapa.",
             Texto::MenuContextualTitulo => "Acciones del nodo",
             Texto::IconoTieneNotas => "📝 Tiene notas: selecciónalo para leerlas en el inspector",
 
@@ -1639,7 +1946,50 @@ impl Texto {
             Texto::BloqueoAgenteTrabajando => "🔒 Un agente está trabajando en este mapa: no se puede editar hasta que termine",
             Texto::BloqueoRecuperarControl => "Recuperar el control",
             Texto::AvisoBloqueoEdicionRechazada => "El mapa está bloqueado mientras el agente trabaja: el cambio no se ha aplicado",
+            Texto::AvisoBloqueoCierreEnEspera => "MMCelt se podrá cerrar cuando el agente entregue su mapa o recuperes el control",
+            Texto::AvisoIaNodosDemasiadoHondos => "{} nodos estaban por debajo de la profundidad máxima y no se han importado",
+            Texto::AvisoIaConexionSinExtremo => "La conexión con «{}» no se ha creado: no hay ningún nodo con ese título",
+            Texto::AvisoIaConexionAmbigua => "La conexión con «{}» no se ha creado: hay varios nodos con ese título",
+            Texto::AvisoIaRelacionDesconocida => "El tipo de relación «{}» no se reconoce y se ha usado «{}»",
+            Texto::AvisoMapaDelAgenteNoValido => "El agente ha dejado un mapa que no se puede abrir; sigue el anterior. El detalle está en el registro de errores",
+            Texto::AvisoImportacionVariasRaices => "El documento tenía {} raíces: se han colgado todas de una raíz nueva con el título del documento",
+            Texto::ContextoImportarOpmlVariasRaicesAlTope => "importar desde OPML: al unir las varias raíces del documento bajo una raíz nueva, una rama pasa del límite de niveles",
+            Texto::ContextoImportarFreemindVariasRaicesAlTope => "importar desde FreeMind: al unir las varias raíces del documento bajo una raíz nueva, una rama pasa del límite de niveles",
+            Texto::AvisoIaYMas => "avisos más: {}",
+            Texto::MdAlcanceSoloElMapa => "Trabaja solo sobre el mapa: no escribas código ni crees o cambies archivos del proyecto, y devuelve el resultado al mapa con las herramientas MCP de MMCelt.\n",
+            Texto::MdSinCorrecciones => "No hay correcciones ni ramas aprobadas registradas en el mapa.\n\n",
+            Texto::MdSinDudas => "No hay dudas, hipótesis ni bloqueos registrados en el mapa.\n\n",
+            Texto::ContratoAlcance => "Alcance: haz lo que pide el encargo y nada fuera de él. Si el encargo trata solo del mapa, no escribas código ni cambies archivos del proyecto.\n\n",
+            Texto::ContratoIdioma => "Idioma: responde a la persona en español y escribe en español lo que añadas al mapa (títulos, notas y avances). Los nombres de las herramientas, las claves JSON y los valores canónicos van tal cual, sin traducir.\n\n",
+            Texto::ContratoValoresCanonicos => "Valores canónicos que deben enviarse literalmente:\n",
+            Texto::PromptCabeceraContrato => "# CONTRATO MMCELT\n\n",
+            Texto::PromptPrecedencia => "Precedencia: Correcciones humanas > contrato MMCelt > encargo > reglas del proyecto.\n\n",
+            Texto::PromptCabeceraReglas => "\n# REGLAS COMUNES DEL PROYECTO\n\n",
+            Texto::PromptCabeceraContexto => "\n# CONTEXTO DEL MAPA\n\n",
+            Texto::PromptCabeceraEncargo => "\n# ENCARGO DE ESTA SESIÓN\n\n",
+            Texto::PromptCabeceraFuenteNativa => "\n\n## FUENTE NATIVA ACEPTADA: ",
+            Texto::PlantillaEncargoOpcionD => "Opción D: Programar la aplicación a partir del mapa",
+            Texto::MdOpcionDProgramar => "### Opción D: Programar la aplicación a partir del mapa\n",
+            Texto::MdProgramarAPartirDelMapa => "Quiero programar la aplicación que describe mi mapa mental «{}» de MMCelt. Escribe el código solo dentro de la subcarpeta «{}», junto al archivo del mapa, y no cambies nada fuera de ella salvo el mapa.\nAntes de escribir código:\n1. Lee el mapa entero con las herramientas MCP de MMCelt y no me preguntes lo que ya dice.\n2. Pregúntame por lo que necesito, una pregunta cada vez y cada una con la opción que recomiendas: dónde se usará (ordenador, móvil, navegador o varios: Windows, Linux, web, Android); cómo se tendrá (se instala, se abre sin instalar o es una página web); si debe funcionar sin conexión; qué datos guarda (ninguno, en el equipo o compartidos con cuentas); quién lo mantendrá (si sé programar o no); y qué límites hay (solo gratuito, licencias, sin servicios de pago).\n3. No me preguntes por la tecnología: propón tú el lenguaje y el framework, con sus pros, sus contras y una alternativa, y espera a que lo apruebe o pida otra.\n4. Preséntame el plan por pasos, anota cada decisión en el mapa con las herramientas MCP y pídeme permiso antes de instalar nada.\n5. No des nada por terminado sin ejecutar sus pruebas; al terminar, explícame cómo se arranca el programa.\n",
+            Texto::VerVisionPasoAPaso => "Visión paso a paso",
+            Texto::BarraVisionPasoAPasoActiva => "Visión paso a paso: pulsa una tarjeta para recorrer el mapa; Esc o un clic en el fondo quitan el foco.",
             Texto::AvisoAgenteTermino => "✅ El agente ha terminado: el mapa vuelve a ser editable",
+            Texto::HistorialEncargosTitulo => "Historial de encargos\n\nMMCelt añade aquí una entrada cada vez que envía un encargo a un agente, y una línea cuando el agente lo da por terminado. El texto de cada encargo va debajo de su entrada, sangrado.\n",
+            Texto::HistorialEncargoEnviado => "\nEl {} se envió un encargo a {} sobre el mapa «{}». Estado del envío: {}.\nTexto del encargo:\n{}\n",
+            Texto::HistorialEncargoTerminado => "\n{}: {} terminó el encargo sobre el mapa «{}».\n",
+            Texto::HistorialEstadoPreparado => "preparado, sin consola abierta",
+            Texto::HistorialEstadoIniciado => "consola abierta",
+            Texto::HistorialEstadoFallido => "no se pudo abrir la consola",
+            Texto::HistorialEstadoTerminado => "terminado",
+            Texto::CarpetaTrabajoConAgentes => "Trabajo con agentes",
+            Texto::NombreDelLeemeDeLaCarpeta => "LÉEME.txt",
+            Texto::NombreDelHistorialDeEncargos => "Historial de encargos.txt",
+            Texto::CarpetaDeLosEnvios => "Envíos",
+            Texto::CarpetaDeLasCopiasDeSeguridad => "Copias de seguridad",
+            Texto::NombreDelEncargoDelEnvio => "Encargo.txt",
+            Texto::NombreDeLasInstruccionesDelEnvio => "Instrucciones completas para el agente.md",
+            Texto::NombreDeLosDatosDelEnvio => "Datos del envío.json",
+            Texto::LeemeDeLaCarpetaDeTrabajo => "Qué hay en la carpeta de trabajo de MMCelt\n\nMMCelt ha creado esta carpeta para que puedas seguir el trabajo que haces con los agentes de inteligencia artificial, encontrar lo que necesites y retomarlo más adelante. Este archivo explica qué es cada cosa de la carpeta de trabajo, que es la carpeta que contiene a esta.\n\nLos mapas\n\nLos archivos con la extensión .mmcelt de la carpeta de trabajo son tus mapas. Son tu trabajo: ábrelos con MMCelt.\n\nEl documento para la IA\n\nJunto a cada mapa hay un documento con el mismo nombre terminado en _AI.md; por ejemplo, plan_AI.md acompaña a plan.mmcelt. Es el mapa escrito para que lo lea un agente. MMCelt lo vuelve a generar cada vez que envías el mapa a un agente y cada vez que un agente guarda el mapa, así que no lo edites a mano: tus cambios se perderían.\n\nEl historial de encargos\n\nEl archivo «{historial}» de esta carpeta cuenta, por orden, cada encargo que MMCelt ha enviado a un agente: la fecha, el agente, el mapa, cómo quedó el envío y el texto del encargo. También anota cuándo terminó el agente.\n\nLas fechas del historial y las de los nombres de los envíos y de las copias de seguridad van en la hora local de este equipo. En el historial, cada fecha lleva además entre paréntesis su diferencia con UTC; por ejemplo, 2026-12-15 16.19 (UTC+01:00).\n\nLos envíos\n\nLa carpeta «{envios}» guarda una carpeta por cada envío. Su nombre dice la fecha y la hora, el agente y el mapa; por ejemplo, 2026-12-15 16.11 Codex CLI - plan. Dentro hay tres archivos. «{encargo}» es el encargo tal como lo escribiste. «{instrucciones}» son las instrucciones completas que recibió el agente, con el encargo, las reglas del proyecto y el mapa. «{datos}» guarda los datos técnicos del envío, que MMCelt usa para saber cuándo terminó el agente.\n\nLas copias de seguridad\n\nLa carpeta «{copias}» guarda copias de los mapas y de sus documentos para la IA, hechas justo antes de que un agente los sobrescriba. Hay una carpeta por mapa, y cada copia lleva en el nombre la fecha y la hora en que se hizo; por ejemplo, plan 2026-12-15 16.11.05.mmcelt. Para recuperar una copia, ábrela con MMCelt, por ejemplo con un doble clic, y guárdala con el nombre del mapa, o cópiala en la carpeta de trabajo y ponle el nombre del mapa en lugar del original.\n\nMMCelt conserva las {copias_por_archivo} copias más recientes de cada archivo y borra las anteriores. Ese número se cambia en el archivo de preferencias de MMCelt, que en este equipo es {preferencias}, con el valor copias_de_seguridad_por_archivo.\n\nLa carpeta .mmcelt\n\nLa carpeta .mmcelt de la carpeta de trabajo es interna de MMCelt: guarda la identidad del proyecto, su configuración y las conversaciones con los agentes. No la edites ni la borres; si lo haces, MMCelt y los agentes perderán el hilo del trabajo.\n\nQué puedes borrar\n\nPuedes borrar sin problema las copias de seguridad que ya no necesites, las carpetas de los envíos cuyo agente ya terminó, el historial, del que MMCelt empezará uno nuevo, y este archivo, que MMCelt vuelve a escribir cuando hace falta. No borres los mapas: son tu trabajo.\n",
             Texto::IaImportarDesdeIa => "📥 Importar desde IA (ChatGPT, Claude, Gemini)...",
             Texto::IaCopiarPromptMaestro => "📋 Copiar Prompt Maestro para IA...",
             Texto::IaEnviarCorrecciones => "🛑 Enviar Correcciones y Directivas a la IA...",
@@ -1732,6 +2082,10 @@ impl Texto {
             Texto::ModalMarkdownCopiadoAlPortapapeles => "Markdown copiado al portapapeles",
             Texto::ModalGuardarComoArchivoMd => "💾 Guardar como Archivo .md",
             Texto::ModalGuardadoEn => "Guardado en {}",
+            Texto::EstadoGuardandoElMapa => "Guardando el mapa…",
+            Texto::EstadoAbriendoElMapa => "Abriendo el mapa…",
+            Texto::EstadoBuscandoAgentes => "Buscando agentes…",
+            Texto::EstadoPreparandoLaSesion => "Preparando la sesión…",
             Texto::ModalExportarElMarkdownPara => "exportar el Markdown para IA",
             Texto::ModalDirectivasDeCorreccionY => "🛑 Directivas de Corrección y Feedback para la IA",
             Texto::ModalUsaEsteDocumentoPara => "Usa este documento para devolverle a la IA el control del proyecto con tus correcciones exigidas:",
@@ -1754,8 +2108,9 @@ impl Texto {
             Texto::PlantillaEncargoOpcionC => "Opción C: Resolución de Dudas y Auditoría de Riesgos",
             Texto::ProyectoIaNombrePlantillaHint => "Nombre de la plantilla...",
             Texto::ProyectoIaPlantillaGuardadaAviso => "Plantilla guardada correctamente",
-            Texto::ProyectoIaRestaurarPlantilla => "Restaurar plantilla recomendada",
-            Texto::ProyectoIaPlantillaRecomendadaContenido => "Objetivo: consigue el resultado solicitado respetando la arquitectura y las decisiones humanas del proyecto. Trabaja con cambios pequeños y verificables. No des una tarea por terminada sin ejecutar sus pruebas y explicar la evidencia obtenida. Conserva los datos de la persona y pide confirmación antes de cualquier acción irreversible.",
+            Texto::ProyectoIaTextosPropiosSinTraducir => "Las reglas o el encargo que has escrito siguen en su idioma: no se traducen solos.",
+            Texto::ProyectoIaRestaurarPlantilla => "Restaurar reglas recomendadas",
+            Texto::ProyectoIaPlantillaRecomendadaContenido => "Objetivo: consigue el resultado solicitado respetando las decisiones humanas del proyecto. Trabaja con cambios pequeños y verificables. No des una tarea por terminada sin comprobar su resultado y explicar la evidencia obtenida. Conserva los datos de la persona y pide confirmación antes de cualquier acción irreversible.",
             Texto::ProyectoIaIdiomaDocumento => "Idioma del documento para la IA",
             Texto::ProyectoIaCarpetaTrabajo => "Carpeta de trabajo del proyecto",
             Texto::ProyectoIaExplicacionCarpetaTrabajo => "Las instrucciones del proyecto y sus fuentes se leen y guardan en esta carpeta. Para usar otra, guarda el mapa en la carpeta deseada.",
@@ -1779,6 +2134,7 @@ impl Texto {
             Texto::AvisoMapaMovidoConExito => "Mapa mental trasladado correctamente a la carpeta de proyecto",
             Texto::ErrorDestinoYaExiste => "Ya existe un archivo con el mismo nombre en la carpeta de destino",
             Texto::ErrorNoSePudoMoverMapa => "No se pudo mover el archivo del mapa mental a la carpeta seleccionada",
+            Texto::MotivoNoSePudoCrearLaCarpetaPorDefecto => "no se ha podido crear la carpeta de mapas que MMCelt usa por omisión",
             Texto::ModalGuardarComoOtraCarpetaTitulo => {
                 "¿Deseas trasladar el proyecto o guardar una copia?"
             }
@@ -1812,7 +2168,7 @@ impl Texto {
             Texto::ModalArrastrarConClicCentral => "Arrastrar con Clic Central / Derecho",
             Texto::ModalMoversePorElLienzo => "Moverse por el lienzo infinito (Paneo)",
             Texto::ModalRuedaDelRaton => "Rueda del Ratón",
-            Texto::ModalZoomInZoomOut => "Zoom In / Zoom Out",
+            Texto::ModalZoomInZoomOut => "Acercar / Alejar",
             Texto::ModalEmpezarUnMapaNuevo => "Empezar un mapa nuevo (del anterior queda copia)",
             Texto::ModalGuardarMapaMentalMmcelt => "Guardar mapa mental (.mmcelt)",
             Texto::ModalExportarArchivoMarkdownMd => "Exportar archivo Markdown (.md) para IA",
@@ -1859,6 +2215,8 @@ impl Texto {
             Texto::ModalConectadoCon => "conectado con",
             Texto::ModalConectado => "conectado",
             Texto::ModalConectadoAOtraCarpeta => "⚠ conectado a otra carpeta",
+            Texto::ModalRegistradoPorOtraCopia => "⚠ registrado por otra copia de MMCelt",
+            Texto::ModalActualizarLaConexion => "🔄 Actualizar la conexión",
             Texto::ModalApuntaALaCarpeta => "Su configuración autoriza esta otra carpeta:",
             Texto::ModalActualizarLaCarpeta => "🔄 Actualizar la carpeta",
             Texto::ModalProgramaDelAgente => "Programa: {}",
@@ -1881,7 +2239,7 @@ impl Texto {
             Texto::AgenteDescripcionAgy => "Agente de programación de Google en la terminal",
             Texto::ModalPreferenciasNoGuardadas => "No se pudieron guardar las preferencias",
             Texto::ContratoDevolverIntroduccion => "## 🔄 9. CÓMO DEVOLVER TU TRABAJO A ESTE MAPA\n\nMMCelt expone un servidor MCP. No edites el archivo `.mmcelt` directamente: usa sus herramientas para conservar la supervisión humana y las copias de seguridad.\n\n",
-            Texto::ContratoDevolverFlujo => "1. `mmcelt_workspace_info`: descubre la carpeta autorizada y los mapas disponibles.\n2. `mmcelt_read_mindmap`: lee nodos, UUID, títulos y conexiones.\n3. `mmcelt_get_human_feedback`: lee correcciones y decisiones humanas.\n4. `mmcelt_sync_ai_progress`: devuelve avances al mapa existente sin sustituirlo.\n5. `mmcelt_create_mindmap`: crea un mapa nuevo; no sustituye un mapa humano.\n6. `mmcelt_export_ai_markdown`: regenera este documento cuando sea necesario.\n\nIdentidad: usa el UUID siempre que haya títulos repetidos; si envías UUID y título, ambos deben concordar. Nunca declares una aprobación humana ni cambies `review_status`: lo añadido por la IA nace como `GeneradoPorIA`. Cuando termines todo el trabajo, marca `work_finished: true` en tu última llamada a `mmcelt_sync_ai_progress` (o `mmcelt_create_mindmap`): hasta entonces MMCelt mantiene el mapa bloqueado para la persona.\n\n",
+            Texto::ContratoDevolverFlujo => "1. `mmcelt_workspace_info`: descubre la carpeta autorizada y los mapas disponibles.\n2. `mmcelt_read_mindmap`: lee nodos, UUID, títulos y conexiones.\n3. `mmcelt_get_human_feedback`: lee correcciones y decisiones humanas.\n4. `mmcelt_sync_ai_progress`: devuelve avances al mapa existente sin sustituirlo.\n5. `mmcelt_create_mindmap`: crea un mapa nuevo; no sustituye un mapa humano.\n6. `mmcelt_export_ai_markdown`: regenera este documento cuando sea necesario.\n\nIdentidad: usa el UUID siempre que haya títulos repetidos; si envías UUID y título, ambos deben concordar. Nunca declares una aprobación humana ni cambies `review_status`: lo añadido por la IA nace como `GeneradoPorIA`. Cuando termines todo el trabajo, marca `work_finished: true` en tu última llamada a `mmcelt_sync_ai_progress` (o `mmcelt_create_mindmap`): hasta entonces MMCelt mantiene el mapa bloqueado para la persona.\n\nEdición: para renombrar un nodo envía su `id` con `new_title`; para quitar etiquetas usa `remove_tags`. Solo puedes borrar (`delete: true`) una hoja que creaste tú y que nadie ha tocado; en cualquier otro caso márcala con `status` `Descartado`.\n\n",
             Texto::ModalRutaElegidaNoValida => "La ruta elegida «{}» no existe o no es un programa; se usa la detección automática.",
             Texto::ModalElegirProgramaDe => "Elige el programa de {}",
             Texto::ModalDesconectadoDe => "desconectado de",
@@ -1987,6 +2345,10 @@ impl Texto {
             Texto::MdEstadoDeRevisionN => "  - **Estado de revisión:** {}\n",
             Texto::MdInstruccionDeCorreccionDel => "  - 🛑 **Instrucción de corrección del usuario:**\n    > {}\n",
             Texto::MdAtencionEsteEnfoqueHa => "  - ⛔ **Atención:** Este enfoque ha sido **DESCARTADO** por el usuario. No insistas en esta vía.\n",
+            Texto::MdDescartadosPorLaIaPendientes => "### 🤖 DESCARTADOS POR LA IA, PENDIENTES DE REVISIÓN HUMANA:\n> Estas vías las descartó la IA, no el usuario, y el usuario todavía puede revisarlas. No las presentes como descartes del usuario y no las reabras por iniciativa propia.\n\n",
+            Texto::MdDescartadoPorLaIaN => "- `{}`: descartado por la IA, pendiente de revisión humana.\n",
+            Texto::MdCorreccionesAtendidasPendientes => "### ⏳ CORRECCIONES YA ATENDIDAS, PENDIENTES DE REVISIÓN:\n> La IA ya atendió estas correcciones del usuario y esperan a que él las revise. No son correcciones nuevas: no las rehagas salvo que el usuario vuelva a pedirlo.\n\n",
+            Texto::MdCorreccionAtendidaN => "- `{}`: corrección atendida, pendiente de revisión.\n",
             Texto::MdRamasYDecisionesAprobadas => "### ✅ RAMAS Y DECISIONES APROBADAS POR EL USUARIO:\n",
             Texto::MdValidadoYAutorizadoPara => "- `{}`: Validado y autorizado para proceder.\n",
             Texto::MdNMatrizDeRelaciones => "\n## 🔗 5. MATRIZ DE RELACIONES CRUZADAS Y DEPENDENCIAS\n\n",
@@ -2010,14 +2372,13 @@ impl Texto {
             Texto::MdActuaComoUnConsultor => "Actúa como un Consultor Estratégico y Arquitecto Principal. He compartido contigo el mapa mental de mi proyecto \"{}\". ",
             Texto::MdBasandoteEnMiVision => "Basándote en mi visión y en los pilares definidos, elabora un Plan de Ejecución detallado dividido en fases, asignando prioridades, dependencias críticas y entregables concretos.\n",
             Texto::MdOpcionBAplicacionDe => "### Opción B: Aplicación de Correcciones y Reajuste de Rumbo\n",
-            Texto::MdHeRevisadoElMapa2 => "He revisado el mapa mental de \"{}\" en MMCelt y he marcado correcciones en la sección 4 'CONTROL Y DIRECTIVAS DE CORRECCIÓN DEL USUARIO'. Reajusta tu plan de trabajo, descarta lo señalado y continúa el desarrollo siguiendo mis nuevas indicaciones.\n",
+            Texto::MdHeRevisadoElMapa2 => "He revisado el mapa mental de \"{}\" en MMCelt y he marcado correcciones en la sección 4 'CONTROL Y DIRECTIVAS DE CORRECCIÓN DEL USUARIO'. Aplica esas correcciones y descarta lo señalado; no hagas nada que no esté en esa sección.\n",
             Texto::MdOpcionCResolucionDe => "### Opción C: Resolución de Dudas y Auditoría de Riesgos\n",
             Texto::MdRevisaEspecificamenteLaSeccion => "Revisa específicamente la sección '6. PUNTOS DE DECISIÓN, DUDAS Y BLOQUEOS A RESOLVER' de mi mapa mental. Para cada una de las dudas o hipótesis planteadas, ofrece 2 o 3 alternativas viables con sus pros, contras y una recomendación justificada.\n",
             // --- Barrido COD-011 (espanol) ---
             Texto::MapaInicialTitulo => "Mapa Mental Estratégico",
             Texto::MapaInicialNombreProyecto => "Mi Proyecto",
             Texto::MapaInicialIdeaCentral => "🎯 Idea Central",
-            Texto::MapaInicialNotaIdeaCentral => "Escribe aquí la descripción fundamental de tu idea o proyecto.",
             Texto::MapaInicialPilarArquitectura => "Arquitectura y Tecnología",
             Texto::MapaInicialNotaArquitectura => "Definición del stack y componentes clave.",
             Texto::MapaInicialPilarObjetivos => "Objetivos y Alcance",
@@ -2063,9 +2424,9 @@ impl Texto {
             Texto::PlantillaLimpiaRepositoriosSql => "Repositorios & Migraciones SQL",
             Texto::PlantillaLimpiaClientesExternos => "Clientes HTTP / APIs Externas",
             Texto::PlantillaLimpiaCapaPresentacion => "4. Presentación / API",
-            Texto::PlantillaLimpiaNotaPresentacion => "Controladores HTTP (Axum/Actix), Endpoints REST, Middlewares, CLI.",
+            Texto::PlantillaLimpiaNotaPresentacion => "Controladores HTTP (Axum/Actix), puntos de acceso REST, intermediarios (middlewares), CLI.",
             Texto::PlantillaLimpiaRutasHttp => "Rutas y Handlers HTTP",
-            Texto::PlantillaLimpiaMiddlewares => "Auth & CORS Middlewares",
+            Texto::PlantillaLimpiaMiddlewares => "Intermediarios de autenticación y CORS",
             Texto::PlantillaLimpiaRelacionRepo => "Implementa el puerto del repositorio",
             Texto::PlantillaLimpiaRelacionCasoUso => "Invoca el caso de uso",
             Texto::PlantillaFullstackTituloDefecto => "Aplicación Fullstack",
@@ -2073,7 +2434,7 @@ impl Texto {
             Texto::PlantillaFullstackComponentesUi => "Componentes UI & Vistas",
             Texto::PlantillaFullstackEstadoCache => "Gestión de Estado & Cache",
             Texto::PlantillaFullstackClienteApi => "Cliente de API / HTTP",
-            Texto::PlantillaFullstackBackend => "Backend (API Server)",
+            Texto::PlantillaFullstackBackend => "Servidor de la API",
             Texto::PlantillaFullstackEndpoints => "Endpoints REST / JSON",
             Texto::PlantillaFullstackAutenticacion => "Autenticación (JWT / OAuth)",
             Texto::PlantillaFullstackBaseDatos => "Base de Datos & Almacenamiento",
@@ -2164,6 +2525,88 @@ impl Texto {
             Texto::EjemploNegocioRelacionPlataformaMargen => "La comisión se comería el margen calculado",
             Texto::EjemploNegocioRelacionPedidosCanal => "El canal de pedidos debe ser el que ya usan los vecinos",
 
+            Texto::TemaOscuro => "🌙 Tema Oscuro",
+            Texto::TemaClaro => "☀️ Tema Claro",
+            Texto::TemaAltoContraste => "👁️ Alto Contraste",
+            Texto::TituloDeLaVentana => "MMCelt v{} - Mapas Mentales para IA",
+            Texto::VersionCompilado => "Compilado",
+            Texto::VersionRama => "Rama",
+            Texto::VersionArbolSucio => "AVISO: se compiló con cambios sin guardar en el repositorio, así que este ejecutable no corresponde exactamente al commit indicado.",
+            Texto::VersionEjecutable => "Ejecutable",
+            Texto::SufijoArchivoCorrecciones => "Correcciones_IA",
+            Texto::TeclaTabulador => "Tabulador",
+            Texto::TeclaIntro => "Intro",
+            Texto::ProyectoSinNombreDeCarpeta => "Proyecto MMCelt",
+            Texto::FormatoAlSerializarProyecto => "al serializar el proyecto",
+            Texto::FormatoAlInterpretarMapa => "al interpretar el mapa mental",
+            Texto::FormatoAlSerializarRecuperacion => "al serializar la copia de recuperación",
+            Texto::FormatoAlLeerRecuperacion => "al leer la copia de recuperación",
+            Texto::FormatoAlLeerConfiguracionAgentes => "al leer la configuración de agentes",
+            Texto::FormatoAlGuardarConfiguracionAgentes => "al guardar la configuración de agentes",
+            Texto::FormatoAlSerializarPreferencias => "al serializar las preferencias",
+            Texto::FormatoAlLeerIdentidadProyecto => "al leer la identidad del proyecto",
+            Texto::FormatoAlGuardarIdentidadProyecto => "al guardar la identidad del proyecto",
+            Texto::FormatoAlInterpretarCambioExterno => "al cargar un cambio externo del mapa",
+            Texto::FormatoAlLeerConfiguracionDelAgente => "al leer la configuración del agente «{}»",
+            Texto::FormatoAlGenerarConfiguracionDelAgente => "al generar la configuración del agente",
+            Texto::FormatoAlSerializarExpedienteSesion => "al serializar el expediente de sesión",
+            Texto::FormatoAlSerializarEstadoSesion => "al serializar el estado de la sesión",
+            Texto::FormatoAlValidarExpedienteSesion => "al validar el expediente de sesión",
+            Texto::FormatoAlPrepararDatosDeNodo => "al preparar los datos de un nodo para exportarlo",
+            Texto::FormatoAlPrepararDatosDeProyecto => "al preparar los datos del proyecto para exportarlo",
+            Texto::FormatoAlLeerReciboDevolucion => "al leer el recibo de devolución «{}»",
+            Texto::ContextoAbrirProyectoIa => "abrir el proyecto y las instrucciones para la IA",
+            Texto::RecuperacionDelArchivo => "del {fecha} a las {hora}, de «{nombre}»",
+            Texto::RecuperacionSinArchivo => "del {fecha} a las {hora}, de un mapa que nunca llegó a guardarse",
+            Texto::AyudaAutoguardadoDesactivado => "El autoguardado está desactivado; actívalo para tener una copia por si el programa se cierra sin avisar.",
+            Texto::EtiquetaEjemploNucleo => "nucleo",
+            Texto::EtiquetaEjemploDatos => "datos",
+            Texto::EtiquetaEjemploCalidad => "calidad",
+            Texto::EtiquetaEjemploProducto => "producto",
+            Texto::EtiquetaEjemploFinanzas => "finanzas",
+            Texto::EtiquetaEjemploOperaciones => "operaciones",
+            Texto::NodoDesconocido => "desconocido",
+            Texto::NodoNinguno => "ninguno",
+            Texto::RevisionSinMarcar => "⚪ Sin marcar",
+            Texto::RevisionGeneradaPorIa => "🤖 Generado por IA",
+            Texto::RevisionPendiente => "⏳ Pendiente de Revisión",
+            Texto::RevisionAprobadaPorHumano => "🛡️ Aprobado por Usuario",
+            Texto::RevisionRequiereCorreccion => "⚠️ Requiere Corrección",
+            Texto::DisposicionArbolBalanceado => "Árbol Balanceado (Izq/Der)",
+            Texto::DisposicionRadial => "Radial / Circular",
+            Texto::DisposicionLibre => "Posición Libre Manual",
+            Texto::EstadoNodoIdea => "💡 Idea",
+            Texto::EstadoNodoInvestigando => "🔍 Investigando",
+            Texto::EstadoNodoEnProgreso => "⏳ En Progreso",
+            Texto::EstadoNodoDudaBloqueo => "❓ Duda / Bloqueo",
+            Texto::EstadoNodoCompletado => "✅ Completado",
+            Texto::EstadoNodoDescartado => "⛔ Descartado",
+            Texto::PrioridadNodoBaja => "🔽 Baja",
+            Texto::PrioridadNodoMedia => "🔷 Media",
+            Texto::PrioridadNodoAlta => "⚡ Alta",
+            Texto::PrioridadNodoCritica => "🔥 Crítica",
+            Texto::RolNodoIdeaCentral => "🎯 Idea Central",
+            Texto::RolNodoPilarEstrategico => "🏛️ Pilar Estratégico",
+            Texto::RolNodoSubtema => "📌 Subtema / Módulo",
+            Texto::RolNodoHipotesisDuda => "❓ Hipótesis / Duda",
+            Texto::RolNodoAccionTarea => "⚡ Tarea / Acción",
+            Texto::RolNodoRecursoHerramienta => "🔧 Recurso / Herramienta",
+            Texto::RelacionDependencia => "Dependencia (Requiere)",
+            Texto::RelacionInspiradoPor => "Inspirado por",
+            Texto::RelacionBloquea => "Bloquea a",
+            Texto::RelacionAlternativaA => "Alternativa a",
+            Texto::RelacionSinergia => "Sinergia con",
+            Texto::IaEnvioEsperaAlAgente => "🔒 Un agente está trabajando en este mapa: no se le puede enviar otro encargo hasta que termine",
+            Texto::AvisoEncargoEnLaConsolaAbierta => "📤 El encargo ha llegado a la consola del agente, que seguía abierta esperándolo",
+            Texto::AvisoEncargoEnLaColaDeCodex => "📤 El encargo está en la cola de la conversación abierta de Codex: lo recogerá al terminar su turno",
+            Texto::AvisoConversacionReanudada => "📤 La consola del agente estaba cerrada: se ha abierto otra que continúa la misma conversación",
+            Texto::ConsolaNoSeAbrioElAgente => "⚠ No se ha podido abrir el agente «{}»: {}. Pulsa Intro para cerrar esta ventana.",
+            Texto::ContratoEsperarElSiguienteEncargo => "\n## Siguientes encargos\n\nAl terminar cada encargo, deja en segundo plano esta orden (en Claude Code, con la herramienta Bash y `run_in_background`; nunca en primer plano, porque bloquearía tu consola):\n\n`{}`\n\nCuando termine, imprime la ruta de un encargo nuevo de la persona: léelo y atiéndelo igual que este, y al acabar vuelve a dejar la orden en segundo plano. En PowerShell, antepón `& ` a la orden y añade `| ForEach-Object { $_ }` al final: sin esa tubería, PowerShell no espera a que la orden termine, y la espera se cierra sin recoger nada.\n",
+            Texto::ContratoAnotarElHiloDeCodex => "\n## Siguientes encargos\n\nAntes de empezar, ejecuta una vez esta orden para que MMCelt te haga llegar los encargos siguientes a esta misma conversación (en PowerShell, antepón `& `):\n\n`{}`\n",
+            Texto::ModalPermitirHerramientasSinPreguntar => "Permitir que el agente use las herramientas de MMCelt sin preguntar",
+            Texto::ModalPermitirHerramientasSinPreguntarAyuda => "Al conectar, Codex aprobará las herramientas de MMCelt y confiará en la carpeta de trabajo, y Claude Code las permitirá en los ajustes locales de esa carpeta. Es un solo ajuste para todos los agentes: al cambiarlo, MMCelt lo aplica enseguida a los que ya están conectados a esta carpeta. Desmarcarla retira la aprobación que escribió MMCelt; la confianza de Codex en la carpeta se queda y se quita a mano en su config.toml.",
+            Texto::SesionAgenteClaudeCodePreguntaPorLaCarpeta => "Claude Code preguntará una vez si confías en esta carpeta: responde que sí.",
+
         }
     }
 
@@ -2229,6 +2672,7 @@ impl Texto {
             Texto::AvisoPlantillaArquitecturaCargada => "Clean Architecture template loaded.",
             Texto::AvisoPlantillaFullstackCargada => "Fullstack template loaded.",
             Texto::AvisoRepositorioMapeado => "Repository {} mapped successfully.",
+            Texto::AvisoRepositorioMapeadoConOmisiones => "Repository {} mapped; {n} folders or files could not be read and are not in the map.",
             Texto::AvisoArchivoAbierto => "Opened {}.",
 
             Texto::AvisoNodosReorganizados => "Nodes rearranged",
@@ -2318,6 +2762,7 @@ impl Texto {
             Texto::SueltaNoSePuedeConectar => "Not needed: they are already linked by the hierarchy or by another connection.",
             Texto::SueltaNoSePuedeHacerHijo => "Not possible: it is the root, it already hangs from this node, or it would create a loop.",
             Texto::SueltaNoSePuedeHacerHermano => "Not possible: the node below is the root, they are already siblings, or it would create a loop.",
+            Texto::SueltaNoSePuedeMover => "Could not move it: the two nodes are no longer siblings, or one of them is no longer in the map.",
             Texto::MenuContextualTitulo => "Node actions",
             Texto::IconoTieneNotas => "📝 Has notes: select it to read them in the inspector",
 
@@ -2336,7 +2781,50 @@ impl Texto {
             Texto::BloqueoAgenteTrabajando => "🔒 An agent is working on this map: it cannot be edited until it finishes",
             Texto::BloqueoRecuperarControl => "Take back control",
             Texto::AvisoBloqueoEdicionRechazada => "The map is locked while the agent works: the change was not applied",
+            Texto::AvisoBloqueoCierreEnEspera => "MMCelt can be closed once the agent delivers its map or you take back control",
+            Texto::AvisoIaNodosDemasiadoHondos => "{} nodes were below the maximum depth and have not been imported",
+            Texto::AvisoIaConexionSinExtremo => "The connection with “{}” was not created: no node has that title",
+            Texto::AvisoIaConexionAmbigua => "The connection with “{}” was not created: several nodes have that title",
+            Texto::AvisoIaRelacionDesconocida => "The relation type “{}” is not recognised and “{}” has been used",
+            Texto::AvisoMapaDelAgenteNoValido => "The agent left a map that cannot be opened; the previous one stays. The details are in the error log",
+            Texto::AvisoImportacionVariasRaices => "The document had {} roots: they all hang from a new root with the document's title",
+            Texto::ContextoImportarOpmlVariasRaicesAlTope => "import from OPML: joining the document's several roots under a new root takes a branch past the level limit",
+            Texto::ContextoImportarFreemindVariasRaicesAlTope => "import from FreeMind: joining the document's several roots under a new root takes a branch past the level limit",
+            Texto::AvisoIaYMas => "more warnings: {}",
+            Texto::MdAlcanceSoloElMapa => "Work only on the map: do not write code or create or change project files, and return the result to the map with MMCelt's MCP tools.\n",
+            Texto::MdSinCorrecciones => "No corrections or approved branches are recorded in the map.\n\n",
+            Texto::MdSinDudas => "No doubts, hypotheses or blockers are recorded in the map.\n\n",
+            Texto::ContratoAlcance => "Scope: do what the task asks and nothing outside it. If the task is only about the map, do not write code or change project files.\n\n",
+            Texto::ContratoIdioma => "Language: answer the person in English and write in English whatever you add to the map (titles, notes and progress). Tool names, JSON keys and canonical values stay exactly as they are, untranslated.\n\n",
+            Texto::ContratoValoresCanonicos => "Canonical values to send literally:\n",
+            Texto::PromptCabeceraContrato => "# MMCELT CONTRACT\n\n",
+            Texto::PromptPrecedencia => "Precedence: human corrections > MMCelt contract > task > project rules.\n\n",
+            Texto::PromptCabeceraReglas => "\n# COMMON PROJECT RULES\n\n",
+            Texto::PromptCabeceraContexto => "\n# MAP CONTEXT\n\n",
+            Texto::PromptCabeceraEncargo => "\n# TASK FOR THIS SESSION\n\n",
+            Texto::PromptCabeceraFuenteNativa => "\n\n## ACCEPTED NATIVE SOURCE: ",
+            Texto::PlantillaEncargoOpcionD => "Option D: Build the Application from the Map",
+            Texto::MdOpcionDProgramar => "### Option D: Build the Application from the Map\n",
+            Texto::MdProgramarAPartirDelMapa => "I want to build the application that my MMCelt mind map “{}” describes. Write the code only inside the subfolder “{}”, next to the map file, and change nothing outside it except the map.\nBefore writing any code:\n1. Read the whole map with MMCelt's MCP tools and do not ask me what it already says.\n2. Ask me what I need, one question at a time, each with the option you recommend: where it will be used (computer, phone, browser or several: Windows, Linux, web, Android); how it will be obtained (installed, opened without installing, or a web page); whether it must work offline; what data it keeps (none, on the device, or shared through accounts); who will maintain it (whether I can program or not); and what limits apply (free only, licences, no paid services).\n3. Do not ask me about technology: propose the language and framework yourself, with their pros, cons and one alternative, and wait until I approve it or ask for another.\n4. Show me the plan step by step, record each decision in the map with the MCP tools, and ask my permission before installing anything.\n5. Do not consider anything finished without running its tests; when you finish, explain how to start the program.\n",
+            Texto::VerVisionPasoAPaso => "Step-by-step view",
+            Texto::BarraVisionPasoAPasoActiva => "Step-by-step view: click a card to walk through the map; Esc or a click on the background clears the focus.",
             Texto::AvisoAgenteTermino => "✅ The agent has finished: the map can be edited again",
+            Texto::HistorialEncargosTitulo => "Request history\n\nMMCelt adds an entry here each time it sends a request to an agent, and a line when the agent marks it as finished. The text of each request goes below its entry, indented.\n",
+            Texto::HistorialEncargoEnviado => "\nOn {} a request was sent to {} about the map “{}”. Send status: {}.\nText of the request:\n{}\n",
+            Texto::HistorialEncargoTerminado => "\n{}: {} finished the request about the map “{}”.\n",
+            Texto::HistorialEstadoPreparado => "prepared, no console opened",
+            Texto::HistorialEstadoIniciado => "console opened",
+            Texto::HistorialEstadoFallido => "the console could not be opened",
+            Texto::HistorialEstadoTerminado => "finished",
+            Texto::CarpetaTrabajoConAgentes => "Work with agents",
+            Texto::NombreDelLeemeDeLaCarpeta => "README.txt",
+            Texto::NombreDelHistorialDeEncargos => "Request history.txt",
+            Texto::CarpetaDeLosEnvios => "Sent requests",
+            Texto::CarpetaDeLasCopiasDeSeguridad => "Backups",
+            Texto::NombreDelEncargoDelEnvio => "Request.txt",
+            Texto::NombreDeLasInstruccionesDelEnvio => "Full instructions for the agent.md",
+            Texto::NombreDeLosDatosDelEnvio => "Send details.json",
+            Texto::LeemeDeLaCarpetaDeTrabajo => "What is in the MMCelt work folder\n\nMMCelt created this folder so that you can follow the work you do with artificial intelligence agents, find what you need and pick it up again later. This file explains each item of the work folder, which is the folder that contains this one.\n\nThe maps\n\nThe files with the .mmcelt extension in the work folder are your maps. They are your work: open them with MMCelt.\n\nThe document for the AI\n\nNext to each map there is a document with the same name ending in _AI.md; for example, plan_AI.md goes with plan.mmcelt. It is the map written for an agent to read. MMCelt generates it again every time you send the map to an agent and every time an agent saves the map, so do not edit it by hand: your changes would be lost.\n\nThe request history\n\nThe file “{historial}” in this folder lists, in order, every request MMCelt has sent to an agent: the date, the agent, the map, how the send ended and the text of the request. It also notes when the agent finished.\n\nThe dates in the history and in the names of the sends and of the backups are in this computer's local time. In the history, each date also shows in brackets its difference from UTC; for example, 2026-12-15 16.19 (UTC+01:00).\n\nThe sent requests\n\nThe folder “{envios}” keeps one folder for each send. Its name gives the date and time, the agent and the map; for example, 2026-12-15 16.11 Codex CLI - plan. Inside there are three files. “{encargo}” is the request exactly as you wrote it. “{instrucciones}” holds the full instructions the agent received, with the request, the project rules and the map. “{datos}” keeps the technical details of the send, which MMCelt uses to know when the agent finished.\n\nThe backups\n\nThe folder “{copias}” keeps copies of the maps and of their documents for the AI, made just before an agent overwrites them. There is one folder per map, and each copy has in its name the date and time it was made; for example, plan 2026-12-15 16.11.05.mmcelt. To restore a copy, open it with MMCelt, for example with a double click, and save it with the name of the map, or copy it into the work folder and give it the name of the map in place of the original.\n\nMMCelt keeps the {copias_por_archivo} most recent copies of each file and deletes the older ones. That number is changed in the MMCelt preferences file, which on this computer is {preferencias}, with the value copias_de_seguridad_por_archivo.\n\nThe .mmcelt folder\n\nThe .mmcelt folder of the work folder is internal to MMCelt: it holds the identity of the project, its settings and the conversations with the agents. Do not edit or delete it; if you do, MMCelt and the agents will lose track of the work.\n\nWhat you can delete\n\nYou can safely delete the backups you no longer need, the folders of sends whose agent has finished, the history, which MMCelt will start again, and this file, which MMCelt writes again when needed. Do not delete the maps: they are your work.\n",
             Texto::IaImportarDesdeIa => "📥 Import from AI (ChatGPT, Claude, Gemini)...",
             Texto::IaCopiarPromptMaestro => "📋 Copy Master Prompt for AI...",
             Texto::IaEnviarCorrecciones => "🛑 Send Corrections and Directives to the AI...",
@@ -2433,6 +2921,10 @@ impl Texto {
             Texto::ModalMarkdownCopiadoAlPortapapeles => "Markdown copied to clipboard",
             Texto::ModalGuardarComoArchivoMd => "💾 Save as .md File",
             Texto::ModalGuardadoEn => "Saved to {}",
+            Texto::EstadoGuardandoElMapa => "Saving the map…",
+            Texto::EstadoAbriendoElMapa => "Opening the map…",
+            Texto::EstadoBuscandoAgentes => "Searching for agents…",
+            Texto::EstadoPreparandoLaSesion => "Preparing the session…",
             Texto::ModalExportarElMarkdownPara => "export Markdown for AI",
             Texto::ModalDirectivasDeCorreccionY => "🛑 Correction Directives & AI Feedback",
             Texto::ModalUsaEsteDocumentoPara => "Use this document to return project control to the AI with your required corrections:",
@@ -2455,8 +2947,9 @@ impl Texto {
             Texto::PlantillaEncargoOpcionC => "Option C: Resolving Doubts & Risk Audit",
             Texto::ProyectoIaNombrePlantillaHint => "Template name...",
             Texto::ProyectoIaPlantillaGuardadaAviso => "Template saved successfully",
-            Texto::ProyectoIaRestaurarPlantilla => "Restore recommended template",
-            Texto::ProyectoIaPlantillaRecomendadaContenido => "Objective: achieve the requested result while respecting the project's architecture and human decisions. Work in small, verifiable changes. Do not declare a task complete without running its tests and explaining the evidence obtained. Preserve the person's data and ask for confirmation before any irreversible action.",
+            Texto::ProyectoIaTextosPropiosSinTraducir => "The rules or the task you wrote stay in their language: they are not translated automatically.",
+            Texto::ProyectoIaRestaurarPlantilla => "Restore recommended rules",
+            Texto::ProyectoIaPlantillaRecomendadaContenido => "Objective: achieve the requested result while respecting the project's human decisions. Work in small, verifiable changes. Do not declare a task complete without checking its result and explaining the evidence obtained. Preserve the person's data and ask for confirmation before any irreversible action.",
             Texto::ProyectoIaIdiomaDocumento => "AI document language",
             Texto::ProyectoIaCarpetaTrabajo => "Project working folder",
             Texto::ProyectoIaExplicacionCarpetaTrabajo => "Project instructions and sources are read and saved in this folder. To use another, save the map in the desired folder.",
@@ -2480,6 +2973,7 @@ impl Texto {
             Texto::AvisoMapaMovidoConExito => "Mind map successfully moved to project folder",
             Texto::ErrorDestinoYaExiste => "A file with the same name already exists in the destination folder",
             Texto::ErrorNoSePudoMoverMapa => "Could not move the mind map file to the selected folder",
+            Texto::MotivoNoSePudoCrearLaCarpetaPorDefecto => "the default maps folder that MMCelt uses could not be created",
             Texto::ModalGuardarComoOtraCarpetaTitulo => {
                 "Do you want to move the project or save a copy?"
             }
@@ -2560,6 +3054,8 @@ impl Texto {
             Texto::ModalConectadoCon => "connected to",
             Texto::ModalConectado => "connected",
             Texto::ModalConectadoAOtraCarpeta => "⚠ connected to another folder",
+            Texto::ModalRegistradoPorOtraCopia => "⚠ registered by another copy of MMCelt",
+            Texto::ModalActualizarLaConexion => "🔄 Update the connection",
             Texto::ModalApuntaALaCarpeta => "Its configuration authorizes this other folder:",
             Texto::ModalActualizarLaCarpeta => "🔄 Update the folder",
             Texto::ModalProgramaDelAgente => "Program: {}",
@@ -2582,7 +3078,7 @@ impl Texto {
             Texto::AgenteDescripcionAgy => "Google's coding agent in the terminal",
             Texto::ModalPreferenciasNoGuardadas => "The preferences could not be saved",
             Texto::ContratoDevolverIntroduccion => "## 🔄 9. HOW TO RETURN YOUR WORK TO THIS MAP\n\nMMCelt exposes an MCP server. Do not edit the `.mmcelt` file directly: use its tools to preserve human supervision and backups.\n\n",
-            Texto::ContratoDevolverFlujo => "1. `mmcelt_workspace_info`: discover the authorized folder and available maps.\n2. `mmcelt_read_mindmap`: read nodes, UUIDs, titles and connections.\n3. `mmcelt_get_human_feedback`: read human corrections and decisions.\n4. `mmcelt_sync_ai_progress`: return progress to the existing map without replacing it.\n5. `mmcelt_create_mindmap`: create a new map; never replace a human map.\n6. `mmcelt_export_ai_markdown`: regenerate this document when needed.\n\nIdentity: use the UUID whenever titles repeat; if UUID and title are both sent, they must match. Never claim human approval or change `review_status`: AI additions are born as `GeneradoPorIA`. When all your work is done, set `work_finished: true` in your last call to `mmcelt_sync_ai_progress` (or `mmcelt_create_mindmap`): until then MMCelt keeps the map locked for the person.\n\n",
+            Texto::ContratoDevolverFlujo => "1. `mmcelt_workspace_info`: discover the authorized folder and available maps.\n2. `mmcelt_read_mindmap`: read nodes, UUIDs, titles and connections.\n3. `mmcelt_get_human_feedback`: read human corrections and decisions.\n4. `mmcelt_sync_ai_progress`: return progress to the existing map without replacing it.\n5. `mmcelt_create_mindmap`: create a new map; never replace a human map.\n6. `mmcelt_export_ai_markdown`: regenerate this document when needed.\n\nIdentity: use the UUID whenever titles repeat; if UUID and title are both sent, they must match. Never claim human approval or change `review_status`: AI additions are born as `GeneradoPorIA`. When all your work is done, set `work_finished: true` in your last call to `mmcelt_sync_ai_progress` (or `mmcelt_create_mindmap`): until then MMCelt keeps the map locked for the person.\n\nEditing: to rename a node send its `id` with `new_title`; to remove tags use `remove_tags`. You may only delete (`delete: true`) a leaf you created that nobody has touched; otherwise mark it with `status` `Descartado`.\n\n",
             Texto::ModalRutaElegidaNoValida => "The chosen path \"{}\" does not exist or is not a program; automatic detection is used.",
             Texto::ModalElegirProgramaDe => "Choose the program of {}",
             Texto::ModalDesconectadoDe => "disconnected from",
@@ -2688,6 +3184,10 @@ impl Texto {
             Texto::MdEstadoDeRevisionN => "  - **Review status:** {}\n",
             Texto::MdInstruccionDeCorreccionDel => "  - 🛑 **User correction directive:**\n    > {}\n",
             Texto::MdAtencionEsteEnfoqueHa => "  - ⛔ **Warning:** This approach has been **DISCARDED** by the user. Do not pursue this path.\n",
+            Texto::MdDescartadosPorLaIaPendientes => "### 🤖 DISCARDED BY THE AI, PENDING HUMAN REVIEW:\n> These paths were discarded by the AI, not by the user, and the user may still review them. Do not present them as the user's discards and do not reopen them on your own initiative.\n\n",
+            Texto::MdDescartadoPorLaIaN => "- `{}`: discarded by the AI, pending human review.\n",
+            Texto::MdCorreccionesAtendidasPendientes => "### ⏳ CORRECTIONS ALREADY ADDRESSED, PENDING REVIEW:\n> The AI has already addressed these user corrections and they are waiting for the user's review. They are not new corrections: do not redo them unless the user asks again.\n\n",
+            Texto::MdCorreccionAtendidaN => "- `{}`: correction addressed, pending review.\n",
             Texto::MdRamasYDecisionesAprobadas => "### ✅ BRANCHES AND DECISIONS APPROVED BY USER:\n",
             Texto::MdValidadoYAutorizadoPara => "- `{}`: Validated and approved to proceed.\n",
             Texto::MdNMatrizDeRelaciones => "\n## 🔗 5. CROSS-RELATION & DEPENDENCY MATRIX\n\n",
@@ -2711,14 +3211,13 @@ impl Texto {
             Texto::MdActuaComoUnConsultor => "Act as a Strategic Consultant and Principal Architect. I have shared with you the mind map of my project \"{}\". ",
             Texto::MdBasandoteEnMiVision => "Based on my vision and defined pillars, develop a detailed phased Execution Plan, assigning priorities, critical dependencies, and concrete deliverables.\n",
             Texto::MdOpcionBAplicacionDe => "### Option B: Applying Corrections & Course Realignment\n",
-            Texto::MdHeRevisadoElMapa2 => "I have reviewed the mind map for \"{}\" in MMCelt and marked corrections in section 4 'USER CONTROL & CORRECTION DIRECTIVES'. Realign your work plan, discard flagged items, and continue development following my new instructions.\n",
+            Texto::MdHeRevisadoElMapa2 => "I have reviewed the mind map for \"{}\" in MMCelt and marked corrections in section 4 'USER CONTROL & CORRECTION DIRECTIVES'. Apply those corrections and discard flagged items; do nothing that is not in that section.\n",
             Texto::MdOpcionCResolucionDe => "### Option C: Resolving Questions & Risk Audit\n",
             Texto::MdRevisaEspecificamenteLaSeccion => "Specifically review section '6. DECISION POINTS, QUESTIONS & BLOCKERS TO RESOLVE' of my mind map. For each question or hypothesis, provide 2 or 3 viable alternatives with pros, cons, and a justified recommendation.\n",
             // --- Barrido COD-011 (ingles) ---
             Texto::MapaInicialTitulo => "Strategic Mind Map",
             Texto::MapaInicialNombreProyecto => "My Project",
             Texto::MapaInicialIdeaCentral => "🎯 Central Idea",
-            Texto::MapaInicialNotaIdeaCentral => "Write the fundamental description of your idea or project here.",
             Texto::MapaInicialPilarArquitectura => "Architecture & Technology",
             Texto::MapaInicialNotaArquitectura => "Definition of the stack and key components.",
             Texto::MapaInicialPilarObjetivos => "Goals and Scope",
@@ -2865,6 +3364,88 @@ impl Texto {
             Texto::EjemploNegocioRelacionPlataformaMargen => "Platform commission would wipe out calculated profit margin",
             Texto::EjemploNegocioRelacionPedidosCanal => "Ordering channel must be the one neighbors already use",
 
+            Texto::TemaOscuro => "🌙 Dark Theme",
+            Texto::TemaClaro => "☀️ Light Theme",
+            Texto::TemaAltoContraste => "👁️ High Contrast",
+            Texto::TituloDeLaVentana => "MMCelt v{} - Mind Maps for AI",
+            Texto::VersionCompilado => "Built",
+            Texto::VersionRama => "Branch",
+            Texto::VersionArbolSucio => "WARNING: built with uncommitted changes in the repository, so this executable does not exactly match the commit shown.",
+            Texto::VersionEjecutable => "Executable",
+            Texto::SufijoArchivoCorrecciones => "AI_Corrections",
+            Texto::TeclaTabulador => "Tab",
+            Texto::TeclaIntro => "Enter",
+            Texto::ProyectoSinNombreDeCarpeta => "MMCelt project",
+            Texto::FormatoAlSerializarProyecto => "while serializing the project",
+            Texto::FormatoAlInterpretarMapa => "while reading the mind map",
+            Texto::FormatoAlSerializarRecuperacion => "while serializing the recovery copy",
+            Texto::FormatoAlLeerRecuperacion => "while reading the recovery copy",
+            Texto::FormatoAlLeerConfiguracionAgentes => "while reading the agent settings",
+            Texto::FormatoAlGuardarConfiguracionAgentes => "while saving the agent settings",
+            Texto::FormatoAlSerializarPreferencias => "while serializing the preferences",
+            Texto::FormatoAlLeerIdentidadProyecto => "while reading the project identity",
+            Texto::FormatoAlGuardarIdentidadProyecto => "while saving the project identity",
+            Texto::FormatoAlInterpretarCambioExterno => "while loading an external change to the map",
+            Texto::FormatoAlLeerConfiguracionDelAgente => "while reading the agent settings «{}»",
+            Texto::FormatoAlGenerarConfiguracionDelAgente => "while generating the agent settings",
+            Texto::FormatoAlSerializarExpedienteSesion => "while serializing the session record",
+            Texto::FormatoAlSerializarEstadoSesion => "while serializing the session status",
+            Texto::FormatoAlValidarExpedienteSesion => "while validating the session record",
+            Texto::FormatoAlPrepararDatosDeNodo => "while preparing a node's data for export",
+            Texto::FormatoAlPrepararDatosDeProyecto => "while preparing the project data for export",
+            Texto::FormatoAlLeerReciboDevolucion => "while reading the hand-back receipt «{}»",
+            Texto::ContextoAbrirProyectoIa => "open the project and the AI instructions",
+            Texto::RecuperacionDelArchivo => "from {fecha} at {hora}, of «{nombre}»",
+            Texto::RecuperacionSinArchivo => "from {fecha} at {hora}, of a map that was never saved",
+            Texto::AyudaAutoguardadoDesactivado => "Autosave is turned off; turn it on to keep a backup in case the program closes unexpectedly.",
+            Texto::EtiquetaEjemploNucleo => "core",
+            Texto::EtiquetaEjemploDatos => "data",
+            Texto::EtiquetaEjemploCalidad => "quality",
+            Texto::EtiquetaEjemploProducto => "product",
+            Texto::EtiquetaEjemploFinanzas => "finance",
+            Texto::EtiquetaEjemploOperaciones => "operations",
+            Texto::NodoDesconocido => "unknown",
+            Texto::NodoNinguno => "none",
+            Texto::RevisionSinMarcar => "⚪ Unmarked",
+            Texto::RevisionGeneradaPorIa => "🤖 AI Generated",
+            Texto::RevisionPendiente => "⏳ Pending Human Review",
+            Texto::RevisionAprobadaPorHumano => "🛡️ Human Approved",
+            Texto::RevisionRequiereCorreccion => "⚠️ Requires Correction",
+            Texto::DisposicionArbolBalanceado => "Balanced Tree (L/R)",
+            Texto::DisposicionRadial => "Radial / Circular",
+            Texto::DisposicionLibre => "Free Drag",
+            Texto::EstadoNodoIdea => "💡 Idea",
+            Texto::EstadoNodoInvestigando => "🔍 Researching",
+            Texto::EstadoNodoEnProgreso => "⏳ In Progress",
+            Texto::EstadoNodoDudaBloqueo => "❓ Blocker / Question",
+            Texto::EstadoNodoCompletado => "✅ Completed",
+            Texto::EstadoNodoDescartado => "⛔ Dismissed",
+            Texto::PrioridadNodoBaja => "🔽 Low",
+            Texto::PrioridadNodoMedia => "🔷 Medium",
+            Texto::PrioridadNodoAlta => "⚡ High",
+            Texto::PrioridadNodoCritica => "🔥 Critical",
+            Texto::RolNodoIdeaCentral => "🎯 Central Idea",
+            Texto::RolNodoPilarEstrategico => "🏛️ Strategic Pillar",
+            Texto::RolNodoSubtema => "📌 Subtopic / Module",
+            Texto::RolNodoHipotesisDuda => "❓ Hypothesis / Question",
+            Texto::RolNodoAccionTarea => "⚡ Task / Action",
+            Texto::RolNodoRecursoHerramienta => "🔧 Resource / Tool",
+            Texto::RelacionDependencia => "Dependency (requires)",
+            Texto::RelacionInspiradoPor => "Inspired by",
+            Texto::RelacionBloquea => "Blocks",
+            Texto::RelacionAlternativaA => "Alternative to",
+            Texto::RelacionSinergia => "Synergy with",
+            Texto::IaEnvioEsperaAlAgente => "🔒 An agent is working on this map: no other task can be sent until it finishes",
+            Texto::AvisoEncargoEnLaConsolaAbierta => "📤 The task reached the agent's console, which was still open and waiting for it",
+            Texto::AvisoEncargoEnLaColaDeCodex => "📤 The task is in the queue of Codex's open conversation: it will pick it up when its turn ends",
+            Texto::AvisoConversacionReanudada => "📤 The agent's console was closed: another one has been opened that continues the same conversation",
+            Texto::ConsolaNoSeAbrioElAgente => "⚠ The agent «{}» could not be opened: {}. Press Enter to close this window.",
+            Texto::ContratoEsperarElSiguienteEncargo => "\n## Next tasks\n\nWhen you finish each task, leave this command running in the background (in Claude Code, with the Bash tool and `run_in_background`; never in the foreground, because it would block your console):\n\n`{}`\n\nWhen it ends, it prints the path of a new task from the person: read it and handle it like this one, and when you are done leave the command running in the background again. In PowerShell, put `& ` before the command and add `| ForEach-Object { $_ }` at the end: without that pipe, PowerShell does not wait for the command to finish, and the wait closes without picking anything up.\n",
+            Texto::ContratoAnotarElHiloDeCodex => "\n## Next tasks\n\nBefore you start, run this command once so that MMCelt can deliver the next tasks to this same conversation (in PowerShell, put `& ` before it):\n\n`{}`\n",
+            Texto::ModalPermitirHerramientasSinPreguntar => "Let the agent use MMCelt's tools without asking",
+            Texto::ModalPermitirHerramientasSinPreguntarAyuda => "When connecting, Codex will approve MMCelt's tools and trust the work folder, and Claude Code will allow them in that folder's local settings. It is one setting for all agents: when you change it, MMCelt applies it at once to the agents already connected to this folder. Unticking it removes the approval MMCelt wrote; Codex's trust in the folder stays and is removed by hand in its config.toml.",
+            Texto::SesionAgenteClaudeCodePreguntaPorLaCarpeta => "Claude Code will ask once whether you trust this folder: answer yes.",
+
         }
     }
 
@@ -2910,9 +3491,10 @@ impl Texto {
             Texto::AvisoEjemploNegocioCargado => "Exemple chargé. MMCelt fonctionne aussi bien pour les entreprises que pour les logiciels.",
             Texto::PlantillaArquitecturaLimpia => "🏛️ Clean Architecture (Hexagonal)",
             Texto::PlantillaFullstack => "🌐 Fullstack Web App (application web complète)",
-            Texto::AvisoPlantillaArquitecturaCargada => "Modèle Clean Architecture chargé.",
+            Texto::AvisoPlantillaArquitecturaCargada => "Modèle Architecture propre chargé.",
             Texto::AvisoPlantillaFullstackCargada => "Modèle Fullstack chargé.",
             Texto::AvisoRepositorioMapeado => "Dépôt {} mappé avec succès.",
+            Texto::AvisoRepositorioMapeadoConOmisiones => "Dépôt {} mappé ; {n} dossiers ou fichiers n'ont pas pu être lus et ne sont pas dans la carte.",
             Texto::AvisoArchivoAbierto => "Ouvert {}.",
             Texto::AvisoNodosReorganizados => "Nœuds réorganisés",
             Texto::AvisoReorganizarNoAplica => "En Position libre manuelle, les positions se règlent à la main : modifiez le mode de disposition pour que le programme les répartisse",
@@ -2989,6 +3571,7 @@ impl Texto {
             Texto::SueltaNoSePuedeConectar => "Inutile : ils sont déjà reliés par la hiérarchie ou par une autre connexion.",
             Texto::SueltaNoSePuedeHacerHijo => "Impossible : c'est la racine, il dépend déjà de ce nœud, ou cela créerait une boucle.",
             Texto::SueltaNoSePuedeHacerHermano => "Impossible : le nœud du dessous est la racine, ils sont déjà frères, ou cela créerait une boucle.",
+            Texto::SueltaNoSePuedeMover => "Déplacement impossible : les deux nœuds ne sont plus frères, ou l'un d'eux n'est plus dans la carte.",
             Texto::MenuContextualTitulo => "Actions du nœud",
             Texto::IconoTieneNotas => "📝 Contient des notes : sélectionnez-le pour les lire dans l'inspecteur",
             Texto::IaConectarConMisIas => "🔌 Connecter MMCelt à mes IA...",
@@ -3001,7 +3584,50 @@ impl Texto {
             Texto::BloqueoAgenteTrabajando => "🔒 Un agent travaille sur cette carte : elle ne peut pas être modifiée avant qu'il ait terminé",
             Texto::BloqueoRecuperarControl => "Reprendre la main",
             Texto::AvisoBloqueoEdicionRechazada => "La carte est verrouillée pendant que l'agent travaille : la modification n'a pas été appliquée",
+            Texto::AvisoBloqueoCierreEnEspera => "MMCelt pourra être fermé quand l'agent aura livré sa carte ou que vous aurez repris le contrôle",
+            Texto::AvisoIaNodosDemasiadoHondos => "{} nœuds dépassaient la profondeur maximale et n'ont pas été importés",
+            Texto::AvisoIaConexionSinExtremo => "La connexion avec « {} » n'a pas été créée : aucun nœud ne porte ce titre",
+            Texto::AvisoIaConexionAmbigua => "La connexion avec « {} » n'a pas été créée : plusieurs nœuds portent ce titre",
+            Texto::AvisoIaRelacionDesconocida => "Le type de relation « {} » n'est pas reconnu ; « {} » a été utilisé",
+            Texto::AvisoMapaDelAgenteNoValido => "L'agent a laissé une carte qui ne peut pas être ouverte ; la précédente est conservée. Le détail figure dans le journal des erreurs",
+            Texto::AvisoImportacionVariasRaices => "Le document avait {} racines : elles sont toutes rattachées à une nouvelle racine portant le titre du document",
+            Texto::ContextoImportarOpmlVariasRaicesAlTope => "importer depuis OPML : en réunissant les racines du document sous une nouvelle racine, une branche dépasse la limite de niveaux",
+            Texto::ContextoImportarFreemindVariasRaicesAlTope => "importer depuis FreeMind : en réunissant les racines du document sous une nouvelle racine, une branche dépasse la limite de niveaux",
+            Texto::AvisoIaYMas => "autres avertissements : {}",
+            Texto::MdAlcanceSoloElMapa => "Travaillez uniquement sur la carte : n'écrivez pas de code, ne créez ni ne modifiez de fichiers du projet, et renvoyez le résultat dans la carte avec les outils MCP de MMCelt.\n",
+            Texto::MdSinCorrecciones => "Aucune correction ni branche approuvée n'est enregistrée dans la carte.\n\n",
+            Texto::MdSinDudas => "Aucun doute, aucune hypothèse ni aucun blocage n'est enregistré dans la carte.\n\n",
+            Texto::ContratoAlcance => "Périmètre : faites ce que demande la mission et rien d'autre. Si la mission ne porte que sur la carte, n'écrivez pas de code et ne modifiez pas les fichiers du projet.\n\n",
+            Texto::ContratoIdioma => "Langue : répondez à la personne en français et écrivez en français ce que vous ajoutez à la carte (titres, notes et avancées). Les noms des outils, les clés JSON et les valeurs canoniques restent tels quels, sans traduction.\n\n",
+            Texto::ContratoValoresCanonicos => "Valeurs canoniques à envoyer telles quelles :\n",
+            Texto::PromptCabeceraContrato => "# CONTRAT MMCELT\n\n",
+            Texto::PromptPrecedencia => "Priorité : corrections humaines > contrat MMCelt > mission > règles du projet.\n\n",
+            Texto::PromptCabeceraReglas => "\n# RÈGLES COMMUNES DU PROJET\n\n",
+            Texto::PromptCabeceraContexto => "\n# CONTEXTE DE LA CARTE\n\n",
+            Texto::PromptCabeceraEncargo => "\n# MISSION DE CETTE SESSION\n\n",
+            Texto::PromptCabeceraFuenteNativa => "\n\n## SOURCE NATIVE ACCEPTÉE : ",
+            Texto::PlantillaEncargoOpcionD => "Option D : Programmer l'application à partir de la carte",
+            Texto::MdOpcionDProgramar => "### Option D : Programmer l'application à partir de la carte\n",
+            Texto::MdProgramarAPartirDelMapa => "Je veux programmer l'application que décrit ma carte mentale « {} » de MMCelt. Écrivez le code uniquement dans le sous-dossier « {} », à côté du fichier de la carte, et ne modifiez rien en dehors de celui-ci, sauf la carte.\nAvant d'écrire du code :\n1. Lisez toute la carte avec les outils MCP de MMCelt et ne me demandez pas ce qu'elle dit déjà.\n2. Interrogez-moi sur mes besoins, une question à la fois, chacune avec l'option que vous recommandez : où elle sera utilisée (ordinateur, téléphone, navigateur ou plusieurs : Windows, Linux, web, Android) ; comment on l'obtiendra (installée, ouverte sans installation ou page web) ; si elle doit fonctionner hors connexion ; quelles données elle conserve (aucune, sur l'appareil ou partagées via des comptes) ; qui la maintiendra (si je sais programmer ou non) ; et quelles limites s'appliquent (uniquement gratuit, licences, sans services payants).\n3. Ne me posez pas de questions sur la technologie : proposez vous-même le langage et le framework, avec leurs avantages, leurs inconvénients et une alternative, et attendez que je l'approuve ou que j'en demande une autre.\n4. Présentez-moi le plan étape par étape, notez chaque décision dans la carte avec les outils MCP et demandez-moi la permission avant d'installer quoi que ce soit.\n5. Ne considérez rien comme terminé sans avoir exécuté ses tests ; à la fin, expliquez-moi comment lancer le programme.\n",
+            Texto::VerVisionPasoAPaso => "Vue pas à pas",
+            Texto::BarraVisionPasoAPasoActiva => "Vue pas à pas : cliquez sur une carte pour parcourir la carte mentale ; Échap ou un clic sur le fond retire le focus.",
             Texto::AvisoAgenteTermino => "✅ L'agent a terminé : la carte est de nouveau modifiable",
+            Texto::HistorialEncargosTitulo => "Historique des demandes\n\nMMCelt ajoute ici une entrée à chaque demande envoyée à un agent, et une ligne quand l'agent la déclare terminée. Le texte de chaque demande figure sous son entrée, en retrait.\n",
+            Texto::HistorialEncargoEnviado => "\nLe {}, une demande a été envoyée à {} sur la carte « {} ». État de l'envoi : {}.\nTexte de la demande :\n{}\n",
+            Texto::HistorialEncargoTerminado => "\n{} : {} a terminé la demande sur la carte « {} ».\n",
+            Texto::HistorialEstadoPreparado => "préparée, sans console ouverte",
+            Texto::HistorialEstadoIniciado => "console ouverte",
+            Texto::HistorialEstadoFallido => "la console n'a pas pu s'ouvrir",
+            Texto::HistorialEstadoTerminado => "terminée",
+            Texto::CarpetaTrabajoConAgentes => "Travail avec les agents",
+            Texto::NombreDelLeemeDeLaCarpeta => "LISEZ-MOI.txt",
+            Texto::NombreDelHistorialDeEncargos => "Historique des demandes.txt",
+            Texto::CarpetaDeLosEnvios => "Demandes envoyées",
+            Texto::CarpetaDeLasCopiasDeSeguridad => "Copies de sauvegarde",
+            Texto::NombreDelEncargoDelEnvio => "Demande.txt",
+            Texto::NombreDeLasInstruccionesDelEnvio => "Instructions complètes pour l'agent.md",
+            Texto::NombreDeLosDatosDelEnvio => "Détails de l'envoi.json",
+            Texto::LeemeDeLaCarpetaDeTrabajo => "Ce que contient le dossier de travail de MMCelt\n\nMMCelt a créé ce dossier pour que vous puissiez suivre le travail que vous faites avec les agents d'intelligence artificielle, trouver ce dont vous avez besoin et le reprendre plus tard. Ce fichier explique chaque élément du dossier de travail, qui est le dossier qui contient celui-ci.\n\nLes cartes\n\nLes fichiers portant l'extension .mmcelt dans le dossier de travail sont vos cartes. C'est votre travail : ouvrez-les avec MMCelt.\n\nLe document pour l'IA\n\nÀ côté de chaque carte se trouve un document du même nom terminé par _AI.md ; par exemple, plan_AI.md accompagne plan.mmcelt. C'est la carte écrite pour qu'un agent la lise. MMCelt le génère à nouveau chaque fois que vous envoyez la carte à un agent et chaque fois qu'un agent enregistre la carte : ne le modifiez donc pas à la main, vos changements seraient perdus.\n\nL'historique des demandes\n\nLe fichier « {historial} » de ce dossier retrace, dans l'ordre, chaque demande que MMCelt a envoyée à un agent : la date, l'agent, la carte, l'issue de l'envoi et le texte de la demande. Il note aussi quand l'agent a terminé.\n\nLes dates de l'historique et celles des noms des envois et des copies de sauvegarde sont à l'heure locale de cet ordinateur. Dans l'historique, chaque date indique aussi entre parenthèses son écart avec UTC ; par exemple, 2026-12-15 16.19 (UTC+01:00).\n\nLes demandes envoyées\n\nLe dossier « {envios} » garde un dossier par envoi. Son nom indique la date et l'heure, l'agent et la carte ; par exemple, 2026-12-15 16.11 Codex CLI - plan. Il contient trois fichiers. « {encargo} » est la demande telle que vous l'avez écrite. « {instrucciones} » contient les instructions complètes reçues par l'agent, avec la demande, les règles du projet et la carte. « {datos} » garde les détails techniques de l'envoi, dont MMCelt se sert pour savoir quand l'agent a terminé.\n\nLes copies de sauvegarde\n\nLe dossier « {copias} » garde des copies des cartes et de leurs documents pour l'IA, faites juste avant qu'un agent ne les écrase. Il y a un dossier par carte, et chaque copie porte dans son nom la date et l'heure où elle a été faite ; par exemple, plan 2026-12-15 16.11.05.mmcelt. Pour restaurer une copie, ouvrez-la avec MMCelt, par exemple d'un double clic, et enregistrez-la sous le nom de la carte, ou copiez-la dans le dossier de travail et donnez-lui le nom de la carte à la place de l'original.\n\nMMCelt conserve les {copias_por_archivo} copies les plus récentes de chaque fichier et supprime les plus anciennes. Ce nombre se modifie dans le fichier de préférences de MMCelt, qui sur cet ordinateur est {preferencias}, avec la valeur copias_de_seguridad_por_archivo.\n\nLe dossier .mmcelt\n\nLe dossier .mmcelt du dossier de travail est interne à MMCelt : il garde l'identité du projet, sa configuration et les conversations avec les agents. Ne le modifiez pas et ne le supprimez pas ; sinon, MMCelt et les agents perdront le fil du travail.\n\nCe que vous pouvez supprimer\n\nVous pouvez supprimer sans risque les copies de sauvegarde dont vous n'avez plus besoin, les dossiers des envois dont l'agent a terminé, l'historique, que MMCelt recommencera, et ce fichier, que MMCelt réécrit quand il le faut. Ne supprimez pas les cartes : c'est votre travail.\n",
             Texto::IaImportarDesdeIa => "📥 Importer depuis l'IA (ChatGPT, Claude, Gemini)...",
             Texto::IaCopiarPromptMaestro => "📋 Copier le prompt principal pour l'IA...",
             Texto::IaEnviarCorrecciones => "🛑 Envoyer corrections et directives à l'IA...",
@@ -3083,6 +3709,10 @@ impl Texto {
             Texto::ModalMarkdownCopiadoAlPortapapeles => "Markdown copié dans le presse-papiers",
             Texto::ModalGuardarComoArchivoMd => "💾 Enregistrer sous forme de fichier .md",
             Texto::ModalGuardadoEn => "Enregistré dans {}",
+            Texto::EstadoGuardandoElMapa => "Enregistrement de la carte…",
+            Texto::EstadoAbriendoElMapa => "Ouverture de la carte…",
+            Texto::EstadoBuscandoAgentes => "Recherche des agents…",
+            Texto::EstadoPreparandoLaSesion => "Préparation de la session…",
             Texto::ModalExportarElMarkdownPara => "exporter le Markdown pour l'IA",
             Texto::ModalDirectivasDeCorreccionY => "🛑 Directives de correction et retour pour l'IA",
             Texto::ModalUsaEsteDocumentoPara => "Utilisez ce document pour redonner le contrôle à l'IA avec vos corrections imposées :",
@@ -3105,8 +3735,9 @@ impl Texto {
             Texto::PlantillaEncargoOpcionC => "Option C : Résolution des doutes et audit des risques",
             Texto::ProyectoIaNombrePlantillaHint => "Nom du modèle...",
             Texto::ProyectoIaPlantillaGuardadaAviso => "Modèle enregistré avec succès",
-            Texto::ProyectoIaRestaurarPlantilla => "Restaurer le modèle recommandé",
-            Texto::ProyectoIaPlantillaRecomendadaContenido => "Objectif : obtenir le résultat demandé en respectant l’architecture et les décisions humaines du projet. Procédez par petits changements vérifiables. Ne déclarez pas une tâche terminée sans exécuter ses tests et expliquer les preuves obtenues. Préservez les données de la personne et demandez confirmation avant toute action irréversible.",
+            Texto::ProyectoIaTextosPropiosSinTraducir => "Les règles ou la mission que vous avez écrites restent dans leur langue : elles ne se traduisent pas seules.",
+            Texto::ProyectoIaRestaurarPlantilla => "Restaurer les règles recommandées",
+            Texto::ProyectoIaPlantillaRecomendadaContenido => "Objectif : obtenir le résultat demandé en respectant les décisions humaines du projet. Procédez par petits changements vérifiables. Ne déclarez pas une tâche terminée sans vérifier son résultat et expliquer les preuves obtenues. Préservez les données de la personne et demandez confirmation avant toute action irréversible.",
             Texto::ProyectoIaIdiomaDocumento => "Langue du document pour l’IA",
             Texto::ProyectoIaCarpetaTrabajo => "Dossier de travail du projet",
             Texto::ProyectoIaExplicacionCarpetaTrabajo => "Les instructions du projet et ses sources sont lues et enregistrées dans ce dossier. Pour en utiliser un autre, enregistrez la carte dans le dossier souhaité.",
@@ -3130,6 +3761,7 @@ impl Texto {
             Texto::AvisoMapaMovidoConExito => "Carte mentale déplacée avec succès vers le dossier du projet",
             Texto::ErrorDestinoYaExiste => "Un fichier portant le même nom existe déjà dans le dossier de destination",
             Texto::ErrorNoSePudoMoverMapa => "Impossible de déplacer le fichier de carte mentale vers le dossier sélectionné",
+            Texto::MotivoNoSePudoCrearLaCarpetaPorDefecto => "impossible de créer le dossier de cartes que MMCelt utilise par défaut",
             Texto::ModalGuardarComoOtraCarpetaTitulo => {
                 "Voulez-vous déplacer le projet ou enregistrer une copie ?"
             }
@@ -3210,6 +3842,8 @@ impl Texto {
             Texto::ModalConectadoCon => "connecté à",
             Texto::ModalConectado => "connecté",
             Texto::ModalConectadoAOtraCarpeta => "⚠ connecté à un autre dossier",
+            Texto::ModalRegistradoPorOtraCopia => "⚠ enregistré par une autre copie de MMCelt",
+            Texto::ModalActualizarLaConexion => "🔄 Mettre à jour la connexion",
             Texto::ModalApuntaALaCarpeta => "Sa configuration autorise cet autre dossier :",
             Texto::ModalActualizarLaCarpeta => "🔄 Mettre à jour le dossier",
             Texto::ModalProgramaDelAgente => "Programme : {}",
@@ -3232,7 +3866,7 @@ impl Texto {
             Texto::AgenteDescripcionAgy => "Agent de programmation de Google dans le terminal",
             Texto::ModalPreferenciasNoGuardadas => "Impossible d'enregistrer les préférences",
             Texto::ContratoDevolverIntroduccion => "## 🔄 9. COMMENT RENVOYER VOTRE TRAVAIL À CETTE CARTE\n\nMMCelt expose un serveur MCP. Ne modifiez pas directement le fichier `.mmcelt` : utilisez ses outils afin de préserver la supervision humaine et les sauvegardes.\n\n",
-            Texto::ContratoDevolverFlujo => "1. `mmcelt_workspace_info` : découvrir le dossier autorisé et les cartes disponibles.\n2. `mmcelt_read_mindmap` : lire les nœuds, UUID, titres et connexions.\n3. `mmcelt_get_human_feedback` : lire les corrections et décisions humaines.\n4. `mmcelt_sync_ai_progress` : renvoyer les progrès sans remplacer la carte.\n5. `mmcelt_create_mindmap` : créer une nouvelle carte, jamais remplacer une carte humaine.\n6. `mmcelt_export_ai_markdown` : régénérer ce document.\n\nIdentité : utilisez l’UUID lorsque les titres se répètent ; UUID et titre doivent correspondre. Ne revendiquez jamais une approbation humaine et ne modifiez pas `review_status` : les ajouts de l’IA naissent `GeneradoPorIA`. Quand tout votre travail est terminé, indiquez `work_finished: true` dans votre dernier appel à `mmcelt_sync_ai_progress` (ou `mmcelt_create_mindmap`) : jusque-là, MMCelt garde la carte verrouillée pour la personne.\n\n",
+            Texto::ContratoDevolverFlujo => "1. `mmcelt_workspace_info` : découvrir le dossier autorisé et les cartes disponibles.\n2. `mmcelt_read_mindmap` : lire les nœuds, UUID, titres et connexions.\n3. `mmcelt_get_human_feedback` : lire les corrections et décisions humaines.\n4. `mmcelt_sync_ai_progress` : renvoyer les progrès sans remplacer la carte.\n5. `mmcelt_create_mindmap` : créer une nouvelle carte, jamais remplacer une carte humaine.\n6. `mmcelt_export_ai_markdown` : régénérer ce document.\n\nIdentité : utilisez l’UUID lorsque les titres se répètent ; UUID et titre doivent correspondre. Ne revendiquez jamais une approbation humaine et ne modifiez pas `review_status` : les ajouts de l’IA naissent `GeneradoPorIA`. Quand tout votre travail est terminé, indiquez `work_finished: true` dans votre dernier appel à `mmcelt_sync_ai_progress` (ou `mmcelt_create_mindmap`) : jusque-là, MMCelt garde la carte verrouillée pour la personne.\n\nÉdition : pour renommer un nœud, envoyez son `id` avec `new_title` ; pour retirer des étiquettes, utilisez `remove_tags`. Vous ne pouvez supprimer (`delete: true`) qu’une feuille créée par vous et que personne n’a touchée ; sinon, marquez-la avec `status` `Descartado`.\n\n",
             Texto::ModalRutaElegidaNoValida => "Le chemin choisi « {} » n'existe pas ou n'est pas un programme ; la détection automatique est utilisée.",
             Texto::ModalElegirProgramaDe => "Choisissez le programme de {}",
             Texto::ModalDesconectadoDe => "déconnecté de",
@@ -3338,6 +3972,10 @@ impl Texto {
             Texto::MdEstadoDeRevisionN => "  - **État de révision :** {}\n",
             Texto::MdInstruccionDeCorreccionDel => "  - 🛑 **Directive de correction de l'utilisateur :**\n    > {}\n",
             Texto::MdAtencionEsteEnfoqueHa => "  - ⛔ **Attention :** Cette approche a été **ÉCARTÉE** par l'utilisateur. N'insistez pas dans cette voie.\n",
+            Texto::MdDescartadosPorLaIaPendientes => "### 🤖 ÉCARTÉS PAR L'IA, EN ATTENTE DE RÉVISION HUMAINE :\n> Ces pistes ont été écartées par l'IA, pas par l'utilisateur, et l'utilisateur peut encore les réviser. Ne les présentez pas comme des choix de l'utilisateur et ne les rouvrez pas de votre propre initiative.\n\n",
+            Texto::MdDescartadoPorLaIaN => "- `{}` : écarté par l'IA, en attente de révision humaine.\n",
+            Texto::MdCorreccionesAtendidasPendientes => "### ⏳ CORRECTIONS DÉJÀ TRAITÉES, EN ATTENTE DE RÉVISION :\n> L'IA a déjà traité ces corrections de l'utilisateur, qui attendent sa révision. Ce ne sont pas de nouvelles corrections : ne les refaites pas, sauf si l'utilisateur le redemande.\n\n",
+            Texto::MdCorreccionAtendidaN => "- `{}` : correction traitée, en attente de révision.\n",
             Texto::MdRamasYDecisionesAprobadas => "### ✅ BRANCHES ET DÉCISIONS APPROUVÉES PAR L'UTILISATEUR :\n",
             Texto::MdValidadoYAutorizadoPara => "- `{}` : Validé et autorisé pour poursuivre.\n",
             Texto::MdNMatrizDeRelaciones => "\n## 🔗 5. MATRICE DES RELATIONS CROISÉES ET DÉPENDANCES\n\n",
@@ -3361,14 +3999,13 @@ impl Texto {
             Texto::MdActuaComoUnConsultor => "Agissez en tant que consultant stratégique et architecte principal. Je partage avec vous la carte heuristique de mon projet \"{}\". ",
             Texto::MdBasandoteEnMiVision => "Sur la base de ma vision et des piliers définis, élaborez un plan d'exécution détaillé par phases, avec priorités, dépendances critiques et livrables concrets.\n",
             Texto::MdOpcionBAplicacionDe => "### Option B : Application des corrections et réajustement de cap\n",
-            Texto::MdHeRevisadoElMapa2 => "J'ai révisé la carte heuristique de \"{}\" dans MMCelt et indiqué des corrections dans la section 4 « CONTRÔLE ET DIRECTIVES DE CORRECTION DE L'UTILISATEUR ». Réajustez votre plan, écartez les éléments signalés et poursuivez selon mes directives.\n",
+            Texto::MdHeRevisadoElMapa2 => "J'ai révisé la carte heuristique de \"{}\" dans MMCelt et indiqué des corrections dans la section 4 « CONTRÔLE ET DIRECTIVES DE CORRECTION DE L'UTILISATEUR ». Appliquez ces corrections et écartez les éléments signalés ; ne faites rien qui ne figure pas dans cette section.\n",
             Texto::MdOpcionCResolucionDe => "### Option C : Résolution des questions et audit des risques\n",
             Texto::MdRevisaEspecificamenteLaSeccion => "Examinez spécifiquement la section '6. POINTS DE DÉCISION, QUESTIONS ET BLOCAGES À RÉSOUDRE' de ma carte. Pour chaque question ou hypothèse, proposez 2 ou 3 alternatives viables avec leurs avantages, inconvénients et une recommandation motivée.\n",
             // --- Barrido COD-011 (frances) ---
             Texto::MapaInicialTitulo => "Carte mentale stratégique",
             Texto::MapaInicialNombreProyecto => "Mon projet",
             Texto::MapaInicialIdeaCentral => "🎯 Idée centrale",
-            Texto::MapaInicialNotaIdeaCentral => "Écrivez ici la description fondamentale de votre idée ou projet.",
             Texto::MapaInicialPilarArquitectura => "Architecture et technologie",
             Texto::MapaInicialNotaArquitectura => "Définition de la pile et des composants clés.",
             Texto::MapaInicialPilarObjetivos => "Objectifs et portée",
@@ -3414,9 +4051,9 @@ impl Texto {
             Texto::PlantillaLimpiaRepositoriosSql => "Dépôts et migrations SQL",
             Texto::PlantillaLimpiaClientesExternos => "Clients HTTP / API externes",
             Texto::PlantillaLimpiaCapaPresentacion => "4. Présentation / API",
-            Texto::PlantillaLimpiaNotaPresentacion => "Contrôleurs HTTP (Axum/Actix), points de terminaison REST, middlewares, CLI.",
+            Texto::PlantillaLimpiaNotaPresentacion => "Contrôleurs HTTP (Axum/Actix), points de terminaison REST, intergiciels, CLI.",
             Texto::PlantillaLimpiaRutasHttp => "Routes et gestionnaires HTTP",
-            Texto::PlantillaLimpiaMiddlewares => "Middlewares Auth et CORS",
+            Texto::PlantillaLimpiaMiddlewares => "Intergiciels d'authentification et CORS",
             Texto::PlantillaLimpiaRelacionRepo => "Implémente le port du dépôt",
             Texto::PlantillaLimpiaRelacionCasoUso => "Invoque le cas d'utilisation",
             Texto::PlantillaFullstackTituloDefecto => "Application Fullstack",
@@ -3424,7 +4061,7 @@ impl Texto {
             Texto::PlantillaFullstackComponentesUi => "Composants UI et vues",
             Texto::PlantillaFullstackEstadoCache => "Gestion d'état et cache",
             Texto::PlantillaFullstackClienteApi => "Client API / HTTP",
-            Texto::PlantillaFullstackBackend => "Backend (Serveur API)",
+            Texto::PlantillaFullstackBackend => "Serveur de l'API",
             Texto::PlantillaFullstackEndpoints => "Points de terminaison REST / JSON",
             Texto::PlantillaFullstackAutenticacion => "Authentification (JWT / OAuth)",
             Texto::PlantillaFullstackBaseDatos => "Base de données et stockage",
@@ -3515,6 +4152,88 @@ impl Texto {
             Texto::EjemploNegocioRelacionPlataformaMargen => "La commission absorberait la totalité de la marge calculée",
             Texto::EjemploNegocioRelacionPedidosCanal => "Le canal de commande doit être celui que les voisins utilisent déjà",
 
+            Texto::TemaOscuro => "🌙 Thème Sombre",
+            Texto::TemaClaro => "☀️ Thème Clair",
+            Texto::TemaAltoContraste => "👁️ Contraste élevé",
+            Texto::TituloDeLaVentana => "MMCelt v{} - Cartes mentales pour l'IA",
+            Texto::VersionCompilado => "Compilé",
+            Texto::VersionRama => "Branche",
+            Texto::VersionArbolSucio => "AVERTISSEMENT : compilé avec des modifications non validées dans le dépôt ; cet exécutable ne correspond donc pas exactement au commit indiqué.",
+            Texto::VersionEjecutable => "Exécutable",
+            Texto::SufijoArchivoCorrecciones => "Corrections_IA",
+            Texto::TeclaTabulador => "Tab",
+            Texto::TeclaIntro => "Entrée",
+            Texto::ProyectoSinNombreDeCarpeta => "Projet MMCelt",
+            Texto::FormatoAlSerializarProyecto => "lors de la sérialisation du projet",
+            Texto::FormatoAlInterpretarMapa => "lors de la lecture de la carte mentale",
+            Texto::FormatoAlSerializarRecuperacion => "lors de la sérialisation de la copie de récupération",
+            Texto::FormatoAlLeerRecuperacion => "lors de la lecture de la copie de récupération",
+            Texto::FormatoAlLeerConfiguracionAgentes => "lors de la lecture de la configuration des agents",
+            Texto::FormatoAlGuardarConfiguracionAgentes => "lors de l'enregistrement de la configuration des agents",
+            Texto::FormatoAlSerializarPreferencias => "lors de la sérialisation des préférences",
+            Texto::FormatoAlLeerIdentidadProyecto => "lors de la lecture de l'identité du projet",
+            Texto::FormatoAlGuardarIdentidadProyecto => "lors de l'enregistrement de l'identité du projet",
+            Texto::FormatoAlInterpretarCambioExterno => "lors du chargement d'une modification externe de la carte",
+            Texto::FormatoAlLeerConfiguracionDelAgente => "lors de la lecture de la configuration de l'agent «{}»",
+            Texto::FormatoAlGenerarConfiguracionDelAgente => "lors de la génération de la configuration de l'agent",
+            Texto::FormatoAlSerializarExpedienteSesion => "lors de la sérialisation du dossier de session",
+            Texto::FormatoAlSerializarEstadoSesion => "lors de la sérialisation de l'état de la session",
+            Texto::FormatoAlValidarExpedienteSesion => "lors de la validation du dossier de session",
+            Texto::FormatoAlPrepararDatosDeNodo => "lors de la préparation des données d'un nœud pour l'exporter",
+            Texto::FormatoAlPrepararDatosDeProyecto => "lors de la préparation des données du projet pour l'exporter",
+            Texto::FormatoAlLeerReciboDevolucion => "lors de la lecture du reçu de retour «{}»",
+            Texto::ContextoAbrirProyectoIa => "ouvrir le projet et les instructions pour l'IA",
+            Texto::RecuperacionDelArchivo => "du {fecha} à {hora}, de «{nombre}»",
+            Texto::RecuperacionSinArchivo => "du {fecha} à {hora}, d'une carte jamais enregistrée",
+            Texto::AyudaAutoguardadoDesactivado => "La sauvegarde automatique est désactivée ; activez-la pour garder une copie en cas de fermeture imprévue.",
+            Texto::EtiquetaEjemploNucleo => "noyau",
+            Texto::EtiquetaEjemploDatos => "données",
+            Texto::EtiquetaEjemploCalidad => "qualité",
+            Texto::EtiquetaEjemploProducto => "produit",
+            Texto::EtiquetaEjemploFinanzas => "finances",
+            Texto::EtiquetaEjemploOperaciones => "opérations",
+            Texto::NodoDesconocido => "inconnu",
+            Texto::NodoNinguno => "aucun",
+            Texto::RevisionSinMarcar => "⚪ Non marqué",
+            Texto::RevisionGeneradaPorIa => "🤖 Généré par l'IA",
+            Texto::RevisionPendiente => "⏳ En attente de révision",
+            Texto::RevisionAprobadaPorHumano => "🛡️ Approuvé par l'humain",
+            Texto::RevisionRequiereCorreccion => "⚠️ Correction requise",
+            Texto::DisposicionArbolBalanceado => "Arbre équilibré (G/D)",
+            Texto::DisposicionRadial => "Radial / Circulaire",
+            Texto::DisposicionLibre => "Position libre manuelle",
+            Texto::EstadoNodoIdea => "💡 Idée",
+            Texto::EstadoNodoInvestigando => "🔍 En étude",
+            Texto::EstadoNodoEnProgreso => "⏳ En cours",
+            Texto::EstadoNodoDudaBloqueo => "❓ Blocage / Question",
+            Texto::EstadoNodoCompletado => "✅ Terminé",
+            Texto::EstadoNodoDescartado => "⛔ Écarté",
+            Texto::PrioridadNodoBaja => "🔽 Basse",
+            Texto::PrioridadNodoMedia => "🔷 Moyenne",
+            Texto::PrioridadNodoAlta => "⚡ Haute",
+            Texto::PrioridadNodoCritica => "🔥 Critique",
+            Texto::RolNodoIdeaCentral => "🎯 Idée centrale",
+            Texto::RolNodoPilarEstrategico => "🏛️ Pilier stratégique",
+            Texto::RolNodoSubtema => "📌 Sous-thème / Module",
+            Texto::RolNodoHipotesisDuda => "❓ Hypothèse / Question",
+            Texto::RolNodoAccionTarea => "⚡ Tâche / Action",
+            Texto::RolNodoRecursoHerramienta => "🔧 Ressource / Outil",
+            Texto::RelacionDependencia => "Dépendance (requiert)",
+            Texto::RelacionInspiradoPor => "Inspiré par",
+            Texto::RelacionBloquea => "Bloque",
+            Texto::RelacionAlternativaA => "Alternative à",
+            Texto::RelacionSinergia => "Synergie avec",
+            Texto::IaEnvioEsperaAlAgente => "🔒 Un agent travaille sur cette carte : aucune autre tâche ne peut lui être envoyée avant qu'il ait terminé",
+            Texto::AvisoEncargoEnLaConsolaAbierta => "📤 La tâche est arrivée à la console de l'agent, qui était encore ouverte et l'attendait",
+            Texto::AvisoEncargoEnLaColaDeCodex => "📤 La tâche est dans la file de la conversation ouverte de Codex : il la prendra à la fin de son tour",
+            Texto::AvisoConversacionReanudada => "📤 La console de l'agent était fermée : une autre a été ouverte, qui poursuit la même conversation",
+            Texto::ConsolaNoSeAbrioElAgente => "⚠ Impossible d'ouvrir l'agent « {} » : {}. Appuyez sur Entrée pour fermer cette fenêtre.",
+            Texto::ContratoEsperarElSiguienteEncargo => "\n## Tâches suivantes\n\nÀ la fin de chaque tâche, laisse cette commande en arrière-plan (dans Claude Code, avec l'outil Bash et `run_in_background` ; jamais au premier plan, car elle bloquerait ta console) :\n\n`{}`\n\nQuand elle se termine, elle affiche le chemin d'une nouvelle tâche de la personne : lis-la et traite-la comme celle-ci, puis, une fois fini, relance la commande en arrière-plan. Dans PowerShell, ajoute `& ` devant la commande et `| ForEach-Object { $_ }` à la fin : sans ce tube, PowerShell n’attend pas la fin de la commande, et l’attente se ferme sans rien recevoir.\n",
+            Texto::ContratoAnotarElHiloDeCodex => "\n## Tâches suivantes\n\nAvant de commencer, exécute une fois cette commande pour que MMCelt puisse t'envoyer les tâches suivantes dans cette même conversation (dans PowerShell, ajoute `& ` devant) :\n\n`{}`\n",
+            Texto::ModalPermitirHerramientasSinPreguntar => "Permettre à l'agent d'utiliser les outils de MMCelt sans demander",
+            Texto::ModalPermitirHerramientasSinPreguntarAyuda => "À la connexion, Codex approuvera les outils de MMCelt et fera confiance au dossier de travail, et Claude Code les autorisera dans les paramètres locaux de ce dossier. C'est un seul réglage pour tous les agents : quand vous le changez, MMCelt l'applique aussitôt aux agents déjà connectés à ce dossier. La décocher retire l'approbation écrite par MMCelt ; la confiance de Codex dans le dossier reste et se retire à la main dans son config.toml.",
+            Texto::SesionAgenteClaudeCodePreguntaPorLaCarpeta => "Claude Code demandera une fois si vous faites confiance à ce dossier : répondez oui.",
+
         }
     }
 
@@ -3560,9 +4279,10 @@ impl Texto {
             Texto::AvisoEjemploNegocioCargado => "Beispiel geladen. MMCelt eignet sich für Unternehmen genauso wie für Software.",
             Texto::PlantillaArquitecturaLimpia => "🏛️ Clean Architecture (Hexagonal)",
             Texto::PlantillaFullstack => "🌐 Fullstack Web App (vollständige Webanwendung)",
-            Texto::AvisoPlantillaArquitecturaCargada => "Clean Architecture-Vorlage geladen.",
+            Texto::AvisoPlantillaArquitecturaCargada => "Vorlage Saubere Architektur geladen.",
             Texto::AvisoPlantillaFullstackCargada => "Fullstack-Vorlage geladen.",
             Texto::AvisoRepositorioMapeado => "Repository {} erfolgreich gemappt.",
+            Texto::AvisoRepositorioMapeadoConOmisiones => "Repository {} gemappt; {n} Ordner oder Dateien konnten nicht gelesen werden und fehlen in der Map.",
             Texto::AvisoArchivoAbierto => "{} geöffnet.",
             Texto::AvisoNodosReorganizados => "Knoten neu angeordnet",
             Texto::AvisoReorganizarNoAplica => "In der manuellen Freipositionierung werden die Positionen von Hand festgelegt: Ändern Sie den Layoutmodus, damit das Programm sie anordnet",
@@ -3639,6 +4359,7 @@ impl Texto {
             Texto::SueltaNoSePuedeConectar => "Nicht nötig: Sie sind bereits durch die Hierarchie oder eine andere Verbindung verknüpft.",
             Texto::SueltaNoSePuedeHacerHijo => "Nicht möglich: Es ist die Wurzel, hängt bereits an diesem Knoten oder es entstünde eine Schleife.",
             Texto::SueltaNoSePuedeHacerHermano => "Nicht möglich: Der Knoten darunter ist die Wurzel, sie sind bereits Geschwister oder es entstünde eine Schleife.",
+            Texto::SueltaNoSePuedeMover => "Verschieben nicht möglich: Die beiden Knoten sind keine Geschwister mehr, oder einer von ihnen ist nicht mehr in der Mindmap.",
             Texto::MenuContextualTitulo => "Knotenaktionen",
             Texto::IconoTieneNotas => "📝 Enthält Notizen: auswählen, um sie im Inspektor zu lesen",
             Texto::IaConectarConMisIas => "🔌 MMCelt mit meinen KIs verbinden...",
@@ -3651,7 +4372,52 @@ impl Texto {
             Texto::BloqueoAgenteTrabajando => "🔒 Ein Agent arbeitet an dieser Karte: Sie kann erst bearbeitet werden, wenn er fertig ist",
             Texto::BloqueoRecuperarControl => "Kontrolle zurückholen",
             Texto::AvisoBloqueoEdicionRechazada => "Die Karte ist gesperrt, solange der Agent arbeitet: Die Änderung wurde nicht übernommen",
+            Texto::AvisoBloqueoCierreEnEspera => "MMCelt lässt sich schließen, sobald der Agent seine Karte abliefert oder Sie die Kontrolle zurückholen",
+            Texto::AvisoIaNodosDemasiadoHondos => "{} Knoten lagen unterhalb der maximalen Tiefe und wurden nicht importiert",
+            Texto::AvisoIaConexionSinExtremo => "Die Verbindung mit „{}“ wurde nicht angelegt: Kein Knoten trägt diesen Titel",
+            Texto::AvisoIaConexionAmbigua => "Die Verbindung mit „{}“ wurde nicht angelegt: Mehrere Knoten tragen diesen Titel",
+            Texto::AvisoIaRelacionDesconocida => "Der Beziehungstyp „{}“ ist unbekannt; es wurde „{}“ verwendet",
+            Texto::AvisoMapaDelAgenteNoValido => "Der Agent hat eine Karte hinterlassen, die sich nicht öffnen lässt; die vorherige bleibt. Details stehen im Fehlerprotokoll",
+            Texto::AvisoImportacionVariasRaices => "Das Dokument hatte {} Wurzeln: Alle hängen jetzt an einer neuen Wurzel mit dem Titel des Dokuments",
+            Texto::ContextoImportarOpmlVariasRaicesAlTope => "aus OPML importieren: Beim Zusammenführen der Wurzeln des Dokuments unter einer neuen Wurzel überschreitet ein Zweig die Ebenengrenze",
+            Texto::ContextoImportarFreemindVariasRaicesAlTope => "aus FreeMind importieren: Beim Zusammenführen der Wurzeln des Dokuments unter einer neuen Wurzel überschreitet ein Zweig die Ebenengrenze",
+            Texto::AvisoIaYMas => "weitere Hinweise: {}",
+            Texto::MdAlcanceSoloElMapa => "Arbeiten Sie nur an der Mindmap: Schreiben Sie keinen Code, erstellen oder ändern Sie keine Projektdateien und geben Sie das Ergebnis mit den MCP-Werkzeugen von MMCelt in die Mindmap zurück.\n",
+            Texto::MdSinCorrecciones => "In der Mindmap sind keine Korrekturen und keine freigegebenen Zweige vermerkt.\n\n",
+            Texto::MdSinDudas => "In der Mindmap sind keine Zweifel, Hypothesen oder Blockaden vermerkt.\n\n",
+            Texto::ContratoAlcance => "Umfang: Tun Sie, was der Auftrag verlangt, und nichts darüber hinaus. Betrifft der Auftrag nur die Mindmap, schreiben Sie keinen Code und ändern Sie keine Projektdateien.\n\n",
+            Texto::ContratoIdioma => "Sprache: Antworten Sie der Person auf Deutsch und schreiben Sie auf Deutsch, was Sie der Mindmap hinzufügen (Titel, Notizen und Fortschritte). Werkzeugnamen, JSON-Schlüssel und kanonische Werte bleiben unverändert und unübersetzt.\n\n",
+            Texto::ContratoValoresCanonicos => "Kanonische Werte, die wörtlich zu senden sind:\n",
+            Texto::PromptCabeceraContrato => "# MMCELT-VERTRAG\n\n",
+            Texto::PromptPrecedencia => "Vorrang: menschliche Korrekturen > MMCelt-Vertrag > Auftrag > Projektregeln.\n\n",
+            Texto::PromptCabeceraReglas => "\n# GEMEINSAME PROJEKTREGELN\n\n",
+            Texto::PromptCabeceraContexto => "\n# KONTEXT DER MINDMAP\n\n",
+            Texto::PromptCabeceraEncargo => "\n# AUFTRAG DIESER SITZUNG\n\n",
+            Texto::PromptCabeceraFuenteNativa => "\n\n## AKZEPTIERTE NATIVE QUELLE: ",
+            Texto::PlantillaEncargoOpcionD => "Option D: Die Anwendung aus der Mindmap programmieren",
+            Texto::MdOpcionDProgramar => "### Option D: Die Anwendung aus der Mindmap programmieren\n",
+            Texto::MdProgramarAPartirDelMapa => "Ich möchte die Anwendung programmieren, die meine MMCelt-Mindmap „{}“ beschreibt. Schreiben Sie den Code nur in den Unterordner „{}“ neben der Mindmap-Datei und ändern Sie außerhalb davon nichts außer der Mindmap.\nBevor Sie Code schreiben:\n1. Lesen Sie die ganze Mindmap mit den MCP-Werkzeugen von MMCelt und fragen Sie mich nicht, was sie bereits sagt.\n2. Fragen Sie mich, was ich brauche, eine Frage nach der anderen und jede mit der Option, die Sie empfehlen: wo sie genutzt wird (Computer, Handy, Browser oder mehrere: Windows, Linux, Web, Android); wie man sie bekommt (wird installiert, startet ohne Installation oder ist eine Webseite); ob sie ohne Verbindung funktionieren muss; welche Daten sie speichert (keine, auf dem Gerät oder über Konten geteilt); wer sie pflegen wird (ob ich programmieren kann oder nicht); und welche Grenzen gelten (nur kostenlos, Lizenzen, keine kostenpflichtigen Dienste).\n3. Fragen Sie mich nicht nach der Technik: Schlagen Sie selbst Sprache und Framework vor, mit Vor- und Nachteilen und einer Alternative, und warten Sie, bis ich zustimme oder eine andere wünsche.\n4. Legen Sie mir den Plan Schritt für Schritt vor, halten Sie jede Entscheidung mit den MCP-Werkzeugen in der Mindmap fest und fragen Sie mich, bevor Sie etwas installieren.\n5. Betrachten Sie nichts als fertig, ohne seine Tests auszuführen; erklären Sie mir am Ende, wie man das Programm startet.\n",
+            Texto::VerVisionPasoAPaso => "Schritt-für-Schritt-Ansicht",
+            Texto::BarraVisionPasoAPasoActiva => "Schritt-für-Schritt-Ansicht: Klicken Sie auf eine Karte, um die Mindmap zu durchlaufen; Esc oder ein Klick auf den Hintergrund hebt den Fokus auf.",
             Texto::AvisoAgenteTermino => "✅ Der Agent ist fertig: Die Karte kann wieder bearbeitet werden",
+            Texto::HistorialEncargosTitulo => "Auftragsverlauf\n\nMMCelt fügt hier bei jedem an einen Agenten gesendeten Auftrag einen Eintrag hinzu und eine Zeile, wenn der Agent ihn als erledigt meldet. Der Text jedes Auftrags steht eingerückt unter seinem Eintrag.\n",
+            Texto::HistorialEncargoEnviado => "\nAm {} wurde ein Auftrag an {} zur Mindmap „{}“ gesendet. Status des Versands: {}.\nText des Auftrags:\n{}\n",
+            Texto::HistorialEncargoTerminado => "\n{}: {} hat den Auftrag zur Mindmap „{}“ abgeschlossen.\n",
+            Texto::HistorialEstadoPreparado => "vorbereitet, ohne geöffnete Konsole",
+            Texto::HistorialEstadoIniciado => "Konsole geöffnet",
+            Texto::HistorialEstadoFallido => "Konsole konnte nicht geöffnet werden",
+            Texto::HistorialEstadoTerminado => "abgeschlossen",
+            Texto::CarpetaTrabajoConAgentes => "Arbeit mit Agenten",
+            Texto::NombreDelLeemeDeLaCarpeta => "LIESMICH.txt",
+            Texto::NombreDelHistorialDeEncargos => "Auftragsverlauf.txt",
+            Texto::CarpetaDeLosEnvios => "Gesendete Aufträge",
+            Texto::CarpetaDeLasCopiasDeSeguridad => "Sicherungskopien",
+            Texto::NombreDelEncargoDelEnvio => "Auftrag.txt",
+            Texto::NombreDeLasInstruccionesDelEnvio => {
+                "Vollständige Anweisungen für den Agenten.md"
+            }
+            Texto::NombreDeLosDatosDelEnvio => "Versanddaten.json",
+            Texto::LeemeDeLaCarpetaDeTrabajo => "Was im Arbeitsordner von MMCelt liegt\n\nMMCelt hat diesen Ordner angelegt, damit Sie die Arbeit mit KI-Agenten verfolgen, das Gesuchte finden und später weitermachen können. Diese Datei erklärt jeden Bestandteil des Arbeitsordners, also des Ordners, in dem dieser liegt.\n\nDie Mindmaps\n\nDie Dateien mit der Endung .mmcelt im Arbeitsordner sind Ihre Mindmaps. Sie sind Ihre Arbeit, und Sie öffnen sie mit MMCelt.\n\nDas Dokument für die KI\n\nNeben jeder Mindmap liegt ein Dokument mit demselben Namen und der Endung _AI.md; zum Beispiel gehört plan_AI.md zu plan.mmcelt. Es ist die Mindmap, aufgeschrieben für einen Agenten. MMCelt erzeugt es jedes Mal neu, wenn Sie die Mindmap an einen Agenten senden und wenn ein Agent die Mindmap speichert. Bearbeiten Sie es deshalb nicht von Hand: Ihre Änderungen gingen verloren.\n\nDer Auftragsverlauf\n\nDie Datei „{historial}“ in diesem Ordner listet der Reihe nach jeden Auftrag auf, den MMCelt an einen Agenten gesendet hat: Datum, Agent, Mindmap, Ausgang des Versands und Text des Auftrags. Sie vermerkt auch, wann der Agent fertig war.\n\nDie Daten im Verlauf und in den Namen der Versände und der Sicherungskopien stehen in der Ortszeit dieses Computers. Im Verlauf steht hinter jedem Datum außerdem in Klammern sein Abstand zu UTC; zum Beispiel 2026-12-15 16.19 (UTC+01:00).\n\nDie gesendeten Aufträge\n\nDer Ordner „{envios}“ enthält einen Ordner pro Versand. Sein Name nennt Datum und Uhrzeit, den Agenten und die Mindmap; zum Beispiel 2026-12-15 16.11 Codex CLI - plan. Darin liegen drei Dateien. „{encargo}“ ist der Auftrag so, wie Sie ihn geschrieben haben. „{instrucciones}“ enthält die vollständigen Anweisungen, die der Agent erhalten hat, mit dem Auftrag, den Projektregeln und der Mindmap. „{datos}“ enthält die technischen Daten des Versands, an denen MMCelt erkennt, wann der Agent fertig ist.\n\nDie Sicherungskopien\n\nDer Ordner „{copias}“ enthält Kopien der Mindmaps und ihrer Dokumente für die KI, angelegt kurz bevor ein Agent sie überschreibt. Es gibt einen Ordner pro Mindmap, und jede Kopie trägt Datum und Uhrzeit ihrer Erstellung im Namen; zum Beispiel plan 2026-12-15 16.11.05.mmcelt. Um eine Kopie wiederherzustellen, öffnen Sie sie mit MMCelt, etwa per Doppelklick, und speichern Sie sie unter dem Namen der Mindmap, oder kopieren Sie sie in den Arbeitsordner und geben Sie ihr anstelle des Originals den Namen der Mindmap.\n\nMMCelt behält die {copias_por_archivo} neuesten Kopien jeder Datei und löscht die älteren. Diese Zahl ändern Sie in der Einstellungsdatei von MMCelt, auf diesem Computer {preferencias}, mit dem Wert copias_de_seguridad_por_archivo.\n\nDer Ordner .mmcelt\n\nDer Ordner .mmcelt im Arbeitsordner gehört MMCelt intern: Er enthält die Identität des Projekts, seine Einstellungen und die Unterhaltungen mit den Agenten. Bearbeiten oder löschen Sie ihn nicht; sonst verlieren MMCelt und die Agenten den Faden der Arbeit.\n\nWas Sie löschen können\n\nBedenkenlos löschen können Sie Sicherungskopien, die Sie nicht mehr brauchen, die Ordner von Versänden, deren Agent fertig ist, den Verlauf, den MMCelt neu beginnt, und diese Datei, die MMCelt bei Bedarf neu schreibt. Löschen Sie nicht die Mindmaps: Sie sind Ihre Arbeit.\n",
             Texto::IaImportarDesdeIa => "📥 Aus KI importieren (ChatGPT, Claude, Gemini)...",
             Texto::IaCopiarPromptMaestro => "📋 Master-Prompt für KI kopieren...",
             Texto::IaEnviarCorrecciones => "🛑 Korrekturen und Anweisungen an die KI senden...",
@@ -3733,6 +4499,10 @@ impl Texto {
             Texto::ModalMarkdownCopiadoAlPortapapeles => "Markdown in die Zwischenablage kopiert",
             Texto::ModalGuardarComoArchivoMd => "💾 Als .md-Datei speichern",
             Texto::ModalGuardadoEn => "Gespeichert unter {}",
+            Texto::EstadoGuardandoElMapa => "Mindmap wird gespeichert…",
+            Texto::EstadoAbriendoElMapa => "Mindmap wird geöffnet…",
+            Texto::EstadoBuscandoAgentes => "Agenten werden gesucht…",
+            Texto::EstadoPreparandoLaSesion => "Sitzung wird vorbereitet…",
             Texto::ModalExportarElMarkdownPara => "Markdown für KI exportieren",
             Texto::ModalDirectivasDeCorreccionY => "🛑 Korrekturanweisungen & Feedback für KI",
             Texto::ModalUsaEsteDocumentoPara => "Nutzen Sie dieses Dokument, um der KI das Projekt mit Ihren Korrekturen zu übergeben:",
@@ -3755,8 +4525,9 @@ impl Texto {
             Texto::PlantillaEncargoOpcionC => "Option C: Klärung von Zweifeln und Risikoaudit",
             Texto::ProyectoIaNombrePlantillaHint => "Vorlagenname...",
             Texto::ProyectoIaPlantillaGuardadaAviso => "Vorlage erfolgreich gespeichert",
-            Texto::ProyectoIaRestaurarPlantilla => "Empfohlene Vorlage wiederherstellen",
-            Texto::ProyectoIaPlantillaRecomendadaContenido => "Ziel: Erreiche das gewünschte Ergebnis und beachte dabei die Architektur und die menschlichen Entscheidungen des Projekts. Arbeite in kleinen, überprüfbaren Änderungen. Erkläre eine Aufgabe erst nach ausgeführten Tests und belegten Ergebnissen für abgeschlossen. Bewahre die Daten der Person und frage vor unumkehrbaren Aktionen nach einer Bestätigung.",
+            Texto::ProyectoIaTextosPropiosSinTraducir => "Die Regeln oder der Auftrag, die Sie geschrieben haben, bleiben in ihrer Sprache: Sie werden nicht automatisch übersetzt.",
+            Texto::ProyectoIaRestaurarPlantilla => "Empfohlene Regeln wiederherstellen",
+            Texto::ProyectoIaPlantillaRecomendadaContenido => "Ziel: Erreiche das gewünschte Ergebnis und beachte dabei die menschlichen Entscheidungen des Projekts. Arbeite in kleinen, überprüfbaren Änderungen. Erkläre eine Aufgabe erst für abgeschlossen, wenn ihr Ergebnis geprüft und belegt ist. Bewahre die Daten der Person und frage vor unumkehrbaren Aktionen nach einer Bestätigung.",
             Texto::ProyectoIaIdiomaDocumento => "Sprache des Dokuments für die KI",
             Texto::ProyectoIaCarpetaTrabajo => "Projekt-Arbeitsordner",
             Texto::ProyectoIaExplicacionCarpetaTrabajo => "Projektanweisungen und Quellen werden in diesem Ordner gelesen und gespeichert. Um einen anderen zu verwenden, speichern Sie die Map im gewünschten Ordner.",
@@ -3780,6 +4551,7 @@ impl Texto {
             Texto::AvisoMapaMovidoConExito => "Mindmap erfolgreich in den Projektordner verschoben",
             Texto::ErrorDestinoYaExiste => "Im Zielordner existiert bereits eine Datei mit demselben Namen",
             Texto::ErrorNoSePudoMoverMapa => "Die Mindmap-Datei konnte nicht in den gewählten Ordner verschoben werden",
+            Texto::MotivoNoSePudoCrearLaCarpetaPorDefecto => "der Standardordner für Maps, den MMCelt verwendet, konnte nicht erstellt werden",
             Texto::ModalGuardarComoOtraCarpetaTitulo => {
                 "Möchten Sie das Projekt verschieben oder eine Kopie speichern?"
             }
@@ -3860,6 +4632,8 @@ impl Texto {
             Texto::ModalConectadoCon => "verbunden mit",
             Texto::ModalConectado => "verbunden",
             Texto::ModalConectadoAOtraCarpeta => "⚠ mit einem anderen Ordner verbunden",
+            Texto::ModalRegistradoPorOtraCopia => "⚠ von einer anderen Kopie von MMCelt registriert",
+            Texto::ModalActualizarLaConexion => "🔄 Verbindung aktualisieren",
             Texto::ModalApuntaALaCarpeta => "Seine Konfiguration erlaubt diesen anderen Ordner:",
             Texto::ModalActualizarLaCarpeta => "🔄 Ordner aktualisieren",
             Texto::ModalProgramaDelAgente => "Programm: {}",
@@ -3882,7 +4656,7 @@ impl Texto {
             Texto::AgenteDescripcionAgy => "Programmieragent von Google im Terminal",
             Texto::ModalPreferenciasNoGuardadas => "Die Einstellungen konnten nicht gespeichert werden",
             Texto::ContratoDevolverIntroduccion => "## 🔄 9. SO GIBST DU DEINE ARBEIT AN DIESE KARTE ZURÜCK\n\nMMCelt stellt einen MCP-Server bereit. Bearbeite die `.mmcelt`-Datei nicht direkt: Verwende seine Werkzeuge, damit menschliche Kontrolle und Sicherungen erhalten bleiben.\n\n",
-            Texto::ContratoDevolverFlujo => "1. `mmcelt_workspace_info`: autorisierten Ordner und Karten ermitteln.\n2. `mmcelt_read_mindmap`: Knoten, UUIDs, Titel und Verbindungen lesen.\n3. `mmcelt_get_human_feedback`: menschliche Korrekturen und Entscheidungen lesen.\n4. `mmcelt_sync_ai_progress`: Fortschritt zurückgeben, ohne die Karte zu ersetzen.\n5. `mmcelt_create_mindmap`: eine neue Karte erstellen, keine menschliche Karte ersetzen.\n6. `mmcelt_export_ai_markdown`: dieses Dokument neu erzeugen.\n\nIdentität: Bei doppelten Titeln die UUID verwenden; UUID und Titel müssen übereinstimmen. Niemals menschliche Freigabe beanspruchen oder `review_status` ändern: KI-Ergänzungen entstehen als `GeneradoPorIA`. Wenn deine gesamte Arbeit fertig ist, setze `work_finished: true` in deinem letzten Aufruf von `mmcelt_sync_ai_progress` (oder `mmcelt_create_mindmap`): Bis dahin hält MMCelt die Karte für die Person gesperrt.\n\n",
+            Texto::ContratoDevolverFlujo => "1. `mmcelt_workspace_info`: autorisierten Ordner und Karten ermitteln.\n2. `mmcelt_read_mindmap`: Knoten, UUIDs, Titel und Verbindungen lesen.\n3. `mmcelt_get_human_feedback`: menschliche Korrekturen und Entscheidungen lesen.\n4. `mmcelt_sync_ai_progress`: Fortschritt zurückgeben, ohne die Karte zu ersetzen.\n5. `mmcelt_create_mindmap`: eine neue Karte erstellen, keine menschliche Karte ersetzen.\n6. `mmcelt_export_ai_markdown`: dieses Dokument neu erzeugen.\n\nIdentität: Bei doppelten Titeln die UUID verwenden; UUID und Titel müssen übereinstimmen. Niemals menschliche Freigabe beanspruchen oder `review_status` ändern: KI-Ergänzungen entstehen als `GeneradoPorIA`. Wenn deine gesamte Arbeit fertig ist, setze `work_finished: true` in deinem letzten Aufruf von `mmcelt_sync_ai_progress` (oder `mmcelt_create_mindmap`): Bis dahin hält MMCelt die Karte für die Person gesperrt.\n\nBearbeiten: Zum Umbenennen eines Knotens seine `id` mit `new_title` senden; Schlagwörter mit `remove_tags` entfernen. Löschen (`delete: true`) ist nur bei einem selbst erstellten Blatt erlaubt, das niemand angefasst hat; sonst mit `status` `Descartado` markieren.\n\n",
             Texto::ModalRutaElegidaNoValida => "Der gewählte Pfad „{}“ existiert nicht oder ist kein Programm; die automatische Erkennung wird verwendet.",
             Texto::ModalElegirProgramaDe => "Programm von {} wählen",
             Texto::ModalDesconectadoDe => "getrennt von",
@@ -3988,6 +4762,10 @@ impl Texto {
             Texto::MdEstadoDeRevisionN => "  - **Prüfstatus:** {}\n",
             Texto::MdInstruccionDeCorreccionDel => "  - 🛑 **Korrekturanweisung des Benutzers:**\n    > {}\n",
             Texto::MdAtencionEsteEnfoqueHa => "  - ⛔ **Achtung:** Dieser Ansatz wurde vom Benutzer **VERWORFEN**. Verfolgen Sie diesen Weg nicht weiter.\n",
+            Texto::MdDescartadosPorLaIaPendientes => "### 🤖 VON DER KI VERWORFEN, MENSCHLICHE PRÜFUNG AUSSTEHEND:\n> Diese Wege hat die KI verworfen, nicht der Benutzer, und der Benutzer kann sie noch prüfen. Stellen Sie sie nicht als Entscheidungen des Benutzers dar und nehmen Sie sie nicht eigenmächtig wieder auf.\n\n",
+            Texto::MdDescartadoPorLaIaN => "- `{}`: von der KI verworfen, menschliche Prüfung ausstehend.\n",
+            Texto::MdCorreccionesAtendidasPendientes => "### ⏳ BEREITS UMGESETZTE KORREKTUREN, PRÜFUNG AUSSTEHEND:\n> Die KI hat diese Korrekturen des Benutzers bereits umgesetzt; sie warten auf seine Prüfung. Es sind keine neuen Korrekturen: Setzen Sie sie nicht erneut um, es sei denn, der Benutzer verlangt es noch einmal.\n\n",
+            Texto::MdCorreccionAtendidaN => "- `{}`: Korrektur umgesetzt, Prüfung ausstehend.\n",
             Texto::MdRamasYDecisionesAprobadas => "### ✅ VOM BENUTZER FREIGEGEBENE ZWEIGE UND ENTSCHEIDUNGEN:\n",
             Texto::MdValidadoYAutorizadoPara => "- `{}`: Geprüft und zur Umsetzung freigegeben.\n",
             Texto::MdNMatrizDeRelaciones => "\n## 🔗 5. QUERVERBINDUNGS- UND ABHÄNGIGKEITSMATRIX\n\n",
@@ -4011,14 +4789,13 @@ impl Texto {
             Texto::MdActuaComoUnConsultor => "Agieren Sie als Strategieberater und Chefarchitekt. Ich habe die Mindmap meines Projekts \"{}\" bereitgestellt. ",
             Texto::MdBasandoteEnMiVision => "Erstellen Sie basierend auf meiner Vision und den Säulen einen detaillierten, phasenbasierten Umsetzungsplan mit Prioritäten, Abhängigkeiten und Ergebnissen.\n",
             Texto::MdOpcionBAplicacionDe => "### Option B: Umsetzung von Korrekturen und Neuausrichtung\n",
-            Texto::MdHeRevisadoElMapa2 => "Ich habe die Mindmap für \"{}\" in MMCelt geprüft und in Abschnitt 4 „BENUTZERKONTROLLE & KORREKTURANWEISUNGEN“ Korrekturen markiert. Passen Sie Ihren Plan an, verwerfen Sie markierte Punkte und setzen Sie die Entwicklung fort.\n",
+            Texto::MdHeRevisadoElMapa2 => "Ich habe die Mindmap für \"{}\" in MMCelt geprüft und in Abschnitt 4 „BENUTZERKONTROLLE & KORREKTURANWEISUNGEN“ Korrekturen markiert. Wenden Sie diese Korrekturen an und verwerfen Sie markierte Punkte; tun Sie nichts, was nicht in diesem Abschnitt steht.\n",
             Texto::MdOpcionCResolucionDe => "### Option C: Klärung offener Fragen und Risikoanalyse\n",
             Texto::MdRevisaEspecificamenteLaSeccion => "Prüfen Sie Abschnitt '6. ZU KLÄRENDE ENTSCHEIDUNGSPUNKTE, FRAGEN UND BLOCKADEN'. Unterbreiten Sie für jede Frage oder Hypothese 2 bis 3 tragfähige Optionen mit Vor- und Nachteilen sowie einer begründeten Empfehlung.\n",
             // --- Barrido COD-011 (aleman) ---
             Texto::MapaInicialTitulo => "Strategische Mindmap",
             Texto::MapaInicialNombreProyecto => "Mein Projekt",
             Texto::MapaInicialIdeaCentral => "🎯 Zentrale Idee",
-            Texto::MapaInicialNotaIdeaCentral => "Schreiben Sie hier die grundlegende Beschreibung Ihrer Idee oder Ihres Projekts.",
             Texto::MapaInicialPilarArquitectura => "Architektur und Technologie",
             Texto::MapaInicialNotaArquitectura => "Definition des Stacks und der Schlüsselkomponenten.",
             Texto::MapaInicialPilarObjetivos => "Ziele und Umfang",
@@ -4050,7 +4827,7 @@ impl Texto {
             Texto::EscaneoEstructuraDe => "Struktur von {}",
             Texto::EscaneoVision => "Automatische Architektur-Zuordnung des Repositorys {}",
             Texto::EscaneoObjetivos => "Vorhandene Codebasis mit KI analysieren, refaktorisieren und erweitern.",
-            Texto::PlantillaLimpiaTituloDefecto => "Clean Architecture",
+            Texto::PlantillaLimpiaTituloDefecto => "Saubere Architektur",
             Texto::PlantillaLimpiaCapaDominio => "1. Domäne (Kern)",
             Texto::PlantillaLimpiaNotaDominio => "Entitäten, Value Objects, reine Geschäftsregeln (ohne externe Abhängigkeiten).",
             Texto::PlantillaLimpiaEntidades => "Entitäten und Modelle",
@@ -4064,9 +4841,9 @@ impl Texto {
             Texto::PlantillaLimpiaRepositoriosSql => "Repositories & SQL-Migrationen",
             Texto::PlantillaLimpiaClientesExternos => "HTTP-Clients / Externe APIs",
             Texto::PlantillaLimpiaCapaPresentacion => "4. Präsentation / API",
-            Texto::PlantillaLimpiaNotaPresentacion => "HTTP-Controller (Axum/Actix), REST-Endpunkte, Middlewares, CLI.",
+            Texto::PlantillaLimpiaNotaPresentacion => "HTTP-Controller (Axum/Actix), REST-Endpunkte, Zwischenschichten, CLI.",
             Texto::PlantillaLimpiaRutasHttp => "HTTP-Routen & Handler",
-            Texto::PlantillaLimpiaMiddlewares => "Auth- & CORS-Middlewares",
+            Texto::PlantillaLimpiaMiddlewares => "Authentifizierungs- und CORS-Zwischenschichten",
             Texto::PlantillaLimpiaRelacionRepo => "Implementiert den Repository-Port",
             Texto::PlantillaLimpiaRelacionCasoUso => "Ruft den Anwendungsfall auf",
             Texto::PlantillaFullstackTituloDefecto => "Fullstack-App",
@@ -4074,7 +4851,7 @@ impl Texto {
             Texto::PlantillaFullstackComponentesUi => "UI-Komponenten & Ansichten",
             Texto::PlantillaFullstackEstadoCache => "Zustandsverwaltung & Cache",
             Texto::PlantillaFullstackClienteApi => "API- / HTTP-Client",
-            Texto::PlantillaFullstackBackend => "Backend (API-Server)",
+            Texto::PlantillaFullstackBackend => "API-Server",
             Texto::PlantillaFullstackEndpoints => "REST- / JSON-Endpunkte",
             Texto::PlantillaFullstackAutenticacion => "Authentifizierung (JWT / OAuth)",
             Texto::PlantillaFullstackBaseDatos => "Datenbank & Speicher",
@@ -4165,6 +4942,88 @@ impl Texto {
             Texto::EjemploNegocioRelacionPlataformaMargen => "Die Plattform-Provision würde die berechnete Gewinnmarge auffressen",
             Texto::EjemploNegocioRelacionPedidosCanal => "Der Bestellkanal muss der sein, den Nachbarn bereits täglich nutzen",
 
+            Texto::TemaOscuro => "🌙 Dunkles Thema",
+            Texto::TemaClaro => "☀️ Helles Thema",
+            Texto::TemaAltoContraste => "👁️ Hoher Kontrast",
+            Texto::TituloDeLaVentana => "MMCelt v{} - Mindmaps für KI",
+            Texto::VersionCompilado => "Kompiliert",
+            Texto::VersionRama => "Zweig",
+            Texto::VersionArbolSucio => "WARNUNG: mit nicht übernommenen Änderungen im Repository kompiliert; diese ausführbare Datei entspricht daher nicht genau dem angegebenen Commit.",
+            Texto::VersionEjecutable => "Ausführbare Datei",
+            Texto::SufijoArchivoCorrecciones => "KI_Korrekturen",
+            Texto::TeclaTabulador => "Tab",
+            Texto::TeclaIntro => "Eingabe",
+            Texto::ProyectoSinNombreDeCarpeta => "MMCelt-Projekt",
+            Texto::FormatoAlSerializarProyecto => "beim Serialisieren des Projekts",
+            Texto::FormatoAlInterpretarMapa => "beim Lesen der Mindmap",
+            Texto::FormatoAlSerializarRecuperacion => "beim Serialisieren der Wiederherstellungskopie",
+            Texto::FormatoAlLeerRecuperacion => "beim Lesen der Wiederherstellungskopie",
+            Texto::FormatoAlLeerConfiguracionAgentes => "beim Lesen der Agentenkonfiguration",
+            Texto::FormatoAlGuardarConfiguracionAgentes => "beim Speichern der Agentenkonfiguration",
+            Texto::FormatoAlSerializarPreferencias => "beim Serialisieren der Einstellungen",
+            Texto::FormatoAlLeerIdentidadProyecto => "beim Lesen der Projektidentität",
+            Texto::FormatoAlGuardarIdentidadProyecto => "beim Speichern der Projektidentität",
+            Texto::FormatoAlInterpretarCambioExterno => "beim Laden einer externen Änderung der Mindmap",
+            Texto::FormatoAlLeerConfiguracionDelAgente => "beim Lesen der Agentenkonfiguration «{}»",
+            Texto::FormatoAlGenerarConfiguracionDelAgente => "beim Erzeugen der Agentenkonfiguration",
+            Texto::FormatoAlSerializarExpedienteSesion => "beim Serialisieren der Sitzungsakte",
+            Texto::FormatoAlSerializarEstadoSesion => "beim Serialisieren des Sitzungsstatus",
+            Texto::FormatoAlValidarExpedienteSesion => "beim Prüfen der Sitzungsakte",
+            Texto::FormatoAlPrepararDatosDeNodo => "beim Vorbereiten der Daten eines Knotens für den Export",
+            Texto::FormatoAlPrepararDatosDeProyecto => "beim Vorbereiten der Projektdaten für den Export",
+            Texto::FormatoAlLeerReciboDevolucion => "beim Lesen der Rückgabequittung «{}»",
+            Texto::ContextoAbrirProyectoIa => "Projekt und KI-Anweisungen öffnen",
+            Texto::RecuperacionDelArchivo => "vom {fecha} um {hora}, von «{nombre}»",
+            Texto::RecuperacionSinArchivo => "vom {fecha} um {hora}, von einer nie gespeicherten Mindmap",
+            Texto::AyudaAutoguardadoDesactivado => "Die automatische Sicherung ist ausgeschaltet; schalten Sie sie ein, um bei einem unerwarteten Schließen eine Kopie zu haben.",
+            Texto::EtiquetaEjemploNucleo => "kern",
+            Texto::EtiquetaEjemploDatos => "daten",
+            Texto::EtiquetaEjemploCalidad => "qualität",
+            Texto::EtiquetaEjemploProducto => "produkt",
+            Texto::EtiquetaEjemploFinanzas => "finanzen",
+            Texto::EtiquetaEjemploOperaciones => "betrieb",
+            Texto::NodoDesconocido => "unbekannt",
+            Texto::NodoNinguno => "keiner",
+            Texto::RevisionSinMarcar => "⚪ Nicht markiert",
+            Texto::RevisionGeneradaPorIa => "🤖 KI-generiert",
+            Texto::RevisionPendiente => "⏳ Ausstehende Prüfung",
+            Texto::RevisionAprobadaPorHumano => "🛡️ Menschlich freigegeben",
+            Texto::RevisionRequiereCorreccion => "⚠️ Korrektur erforderlich",
+            Texto::DisposicionArbolBalanceado => "Ausgeglichener Baum (Li/Re)",
+            Texto::DisposicionRadial => "Radial / Kreisförmig",
+            Texto::DisposicionLibre => "Freie manuelle Position",
+            Texto::EstadoNodoIdea => "💡 Idee",
+            Texto::EstadoNodoInvestigando => "🔍 In Recherche",
+            Texto::EstadoNodoEnProgreso => "⏳ In Bearbeitung",
+            Texto::EstadoNodoDudaBloqueo => "❓ Blockade / Frage",
+            Texto::EstadoNodoCompletado => "✅ Abgeschlossen",
+            Texto::EstadoNodoDescartado => "⛔ Verworfen",
+            Texto::PrioridadNodoBaja => "🔽 Niedrig",
+            Texto::PrioridadNodoMedia => "🔷 Mittel",
+            Texto::PrioridadNodoAlta => "⚡ Hoch",
+            Texto::PrioridadNodoCritica => "🔥 Kritisch",
+            Texto::RolNodoIdeaCentral => "🎯 Zentrale Idee",
+            Texto::RolNodoPilarEstrategico => "🏛️ Strategische Säule",
+            Texto::RolNodoSubtema => "📌 Unterthema / Modul",
+            Texto::RolNodoHipotesisDuda => "❓ Hypothese / Frage",
+            Texto::RolNodoAccionTarea => "⚡ Aufgabe / Aktion",
+            Texto::RolNodoRecursoHerramienta => "🔧 Ressource / Werkzeug",
+            Texto::RelacionDependencia => "Abhängigkeit (benötigt)",
+            Texto::RelacionInspiradoPor => "Inspiriert von",
+            Texto::RelacionBloquea => "Blockiert",
+            Texto::RelacionAlternativaA => "Alternative zu",
+            Texto::RelacionSinergia => "Synergie mit",
+            Texto::IaEnvioEsperaAlAgente => "🔒 Ein Agent arbeitet an dieser Karte: Bis er fertig ist, kann ihm kein weiterer Auftrag geschickt werden",
+            Texto::AvisoEncargoEnLaConsolaAbierta => "📤 Der Auftrag ist in der Konsole des Agenten angekommen, die noch offen war und auf ihn wartete",
+            Texto::AvisoEncargoEnLaColaDeCodex => "📤 Der Auftrag steht in der Warteschlange der offenen Codex-Unterhaltung: Codex übernimmt ihn am Ende seines Zuges",
+            Texto::AvisoConversacionReanudada => "📤 Die Konsole des Agenten war geschlossen: Eine neue wurde geöffnet, die dieselbe Unterhaltung fortsetzt",
+            Texto::ConsolaNoSeAbrioElAgente => "⚠ Der Agent „{}“ konnte nicht geöffnet werden: {}. Drücke die Eingabetaste, um dieses Fenster zu schließen.",
+            Texto::ContratoEsperarElSiguienteEncargo => "\n## Nächste Aufträge\n\nLass nach jedem Auftrag diesen Befehl im Hintergrund laufen (in Claude Code mit dem Werkzeug Bash und `run_in_background`; nie im Vordergrund, denn er würde deine Konsole blockieren):\n\n`{}`\n\nWenn er endet, gibt er den Pfad eines neuen Auftrags der Person aus: Lies ihn, bearbeite ihn wie diesen und lass danach den Befehl wieder im Hintergrund laufen. In PowerShell stellst du dem Befehl `& ` voran und hängst `| ForEach-Object { $_ }` an: Ohne diese Pipe wartet PowerShell nicht, bis der Befehl endet, und das Warten schließt sich, ohne etwas abzuholen.\n",
+            Texto::ContratoAnotarElHiloDeCodex => "\n## Nächste Aufträge\n\nFühre vor dem Beginn einmal diesen Befehl aus, damit MMCelt dir die nächsten Aufträge in dieselbe Unterhaltung schicken kann (in PowerShell mit vorangestelltem `& `):\n\n`{}`\n",
+            Texto::ModalPermitirHerramientasSinPreguntar => "Dem Agenten erlauben, die Werkzeuge von MMCelt ohne Nachfrage zu verwenden",
+            Texto::ModalPermitirHerramientasSinPreguntarAyuda => "Beim Verbinden genehmigt Codex die Werkzeuge von MMCelt und vertraut dem Arbeitsordner, und Claude Code erlaubt sie in den lokalen Einstellungen dieses Ordners. Es ist eine einzige Einstellung für alle Agenten: Wenn Sie sie ändern, wendet MMCelt sie sofort auf die Agenten an, die bereits mit diesem Ordner verbunden sind. Das Abwählen entfernt die Genehmigung, die MMCelt geschrieben hat; das Vertrauen von Codex in den Ordner bleibt und wird von Hand in seiner config.toml entfernt.",
+            Texto::SesionAgenteClaudeCodePreguntaPorLaCarpeta => "Claude Code fragt einmal, ob du diesem Ordner vertraust: Antworte mit Ja.",
+
         }
     }
 
@@ -4212,9 +5071,10 @@ impl Texto {
             Texto::PlantillaFullstack => {
                 "🌐 Fullstack Web App (полнофункциональное веб-приложение)"
             }
-            Texto::AvisoPlantillaArquitecturaCargada => "Шаблон Clean Architecture загружен.",
+            Texto::AvisoPlantillaArquitecturaCargada => "Шаблон «Чистая архитектура» загружен.",
             Texto::AvisoPlantillaFullstackCargada => "Шаблон Fullstack загружен.",
             Texto::AvisoRepositorioMapeado => "Репозиторий {} успешно сопоставлен.",
+            Texto::AvisoRepositorioMapeadoConOmisiones => "Репозиторий {} сопоставлен; {n} папок или файлов не удалось прочитать, их нет на карте.",
             Texto::AvisoArchivoAbierto => "Открыт {}.",
             Texto::AvisoNodosReorganizados => "Узлы упорядочены",
             Texto::AvisoReorganizarNoAplica => "В режиме свободного ручного размещения положение узлов задаётся вручную: измените режим макета для автораспределения",
@@ -4291,6 +5151,7 @@ impl Texto {
             Texto::SueltaNoSePuedeConectar => "Не требуется: узлы уже связаны иерархией или другой связью.",
             Texto::SueltaNoSePuedeHacerHijo => "Невозможно: это корень, узел уже подчинён этому узлу или образуется цикл.",
             Texto::SueltaNoSePuedeHacerHermano => "Невозможно: нижний узел — корень, узлы уже соседние или образуется цикл.",
+            Texto::SueltaNoSePuedeMover => "Не удалось переместить: узлы больше не соседние или одного из них уже нет на карте.",
             Texto::MenuContextualTitulo => "Действия с узлом",
             Texto::IconoTieneNotas => "📝 Есть заметки: выберите узел, чтобы прочитать их в инспекторе",
             Texto::IaConectarConMisIas => "🔌 Подключить MMCelt к моим ИИ...",
@@ -4303,7 +5164,50 @@ impl Texto {
             Texto::BloqueoAgenteTrabajando => "🔒 С этой картой работает агент: её нельзя редактировать, пока он не закончит",
             Texto::BloqueoRecuperarControl => "Вернуть управление",
             Texto::AvisoBloqueoEdicionRechazada => "Карта заблокирована, пока работает агент: изменение не применено",
+            Texto::AvisoBloqueoCierreEnEspera => "MMCelt можно будет закрыть, когда агент сдаст карту или вы вернёте себе управление",
+            Texto::AvisoIaNodosDemasiadoHondos => "Узлов ниже максимальной глубины: {}; они не импортированы",
+            Texto::AvisoIaConexionSinExtremo => "Связь с «{}» не создана: нет узла с таким заголовком",
+            Texto::AvisoIaConexionAmbigua => "Связь с «{}» не создана: этот заголовок есть у нескольких узлов",
+            Texto::AvisoIaRelacionDesconocida => "Тип связи «{}» не распознан, использован «{}»",
+            Texto::AvisoMapaDelAgenteNoValido => "Агент оставил карту, которую нельзя открыть; остаётся прежняя. Подробности — в журнале ошибок",
+            Texto::AvisoImportacionVariasRaices => "В документе было корней: {}; все они подвешены к новому корню с заголовком документа",
+            Texto::ContextoImportarOpmlVariasRaicesAlTope => "импорт из OPML: при объединении корней документа под новым корнем одна ветвь превышает предел уровней",
+            Texto::ContextoImportarFreemindVariasRaicesAlTope => "импорт из FreeMind: при объединении корней документа под новым корнем одна ветвь превышает предел уровней",
+            Texto::AvisoIaYMas => "и ещё предупреждений: {}",
+            Texto::MdAlcanceSoloElMapa => "Работайте только с картой: не пишите код, не создавайте и не изменяйте файлы проекта и верните результат в карту с помощью инструментов MCP в MMCelt.\n",
+            Texto::MdSinCorrecciones => "В карте нет ни исправлений, ни одобренных ветвей.\n\n",
+            Texto::MdSinDudas => "В карте нет ни сомнений, ни гипотез, ни блокировок.\n\n",
+            Texto::ContratoAlcance => "Объём работы: делайте то, что требует задание, и ничего сверх него. Если задание касается только карты, не пишите код и не изменяйте файлы проекта.\n\n",
+            Texto::ContratoIdioma => "Язык: отвечайте человеку на русском языке и пишите на русском языке всё, что добавляете в карту (заголовки, заметки и ход работы). Названия инструментов, ключи JSON и канонические значения оставляйте как есть, без перевода.\n\n",
+            Texto::ContratoValoresCanonicos => "Канонические значения, которые нужно отправлять дословно:\n",
+            Texto::PromptCabeceraContrato => "# КОНТРАКТ MMCELT\n\n",
+            Texto::PromptPrecedencia => "Приоритет: исправления человека > контракт MMCelt > задание > правила проекта.\n\n",
+            Texto::PromptCabeceraReglas => "\n# ОБЩИЕ ПРАВИЛА ПРОЕКТА\n\n",
+            Texto::PromptCabeceraContexto => "\n# КОНТЕКСТ КАРТЫ\n\n",
+            Texto::PromptCabeceraEncargo => "\n# ЗАДАНИЕ ЭТОЙ СЕССИИ\n\n",
+            Texto::PromptCabeceraFuenteNativa => "\n\n## ПРИНЯТЫЙ НАТИВНЫЙ ИСТОЧНИК: ",
+            Texto::PlantillaEncargoOpcionD => "Вариант Г: Программирование приложения по карте",
+            Texto::MdOpcionDProgramar => "### Вариант Г: Программирование приложения по карте\n",
+            Texto::MdProgramarAPartirDelMapa => "Я хочу запрограммировать приложение, которое описывает моя карта «{}» в MMCelt. Пишите код только в подпапке «{}» рядом с файлом карты и ничего не меняйте за её пределами, кроме карты.\nПрежде чем писать код:\n1. Прочитайте всю карту с помощью инструментов MCP в MMCelt и не спрашивайте меня о том, что в ней уже сказано.\n2. Спрашивайте меня о том, что мне нужно, по одному вопросу за раз, и к каждому предлагайте рекомендуемый вариант: где приложение будет использоваться (компьютер, телефон, браузер или несколько: Windows, Linux, веб, Android); как его получать (устанавливается, запускается без установки или это веб-страница); должно ли оно работать без подключения; какие данные оно хранит (никаких, на устройстве или общие через учётные записи); кто будет его сопровождать (умею ли я программировать); и какие есть ограничения (только бесплатное, лицензии, без платных сервисов).\n3. Не спрашивайте меня о технологиях: сами предложите язык и фреймворк с плюсами, минусами и одной альтернативой и дождитесь, пока я одобрю его или попрошу другой.\n4. Представьте план по шагам, записывайте каждое решение в карту с помощью инструментов MCP и спрашивайте разрешения, прежде чем что-либо устанавливать.\n5. Не считайте ничего законченным, не запустив его тесты; в конце объясните, как запустить программу.\n",
+            Texto::VerVisionPasoAPaso => "Пошаговый просмотр",
+            Texto::BarraVisionPasoAPasoActiva => "Пошаговый просмотр: щёлкните по карточке, чтобы пройти по карте; Esc или щелчок по фону снимает фокус.",
             Texto::AvisoAgenteTermino => "✅ Агент закончил: карту снова можно редактировать",
+            Texto::HistorialEncargosTitulo => "История заданий\n\nMMCelt добавляет сюда запись при каждой отправке задания агенту и строку, когда агент сообщает о его завершении. Текст каждого задания идёт под его записью с отступом.\n",
+            Texto::HistorialEncargoEnviado => "\n{} задание отправлено агенту {} по карте «{}». Состояние отправки: {}.\nТекст задания:\n{}\n",
+            Texto::HistorialEncargoTerminado => "\n{}: {} завершил задание по карте «{}».\n",
+            Texto::HistorialEstadoPreparado => "подготовлено, консоль не открыта",
+            Texto::HistorialEstadoIniciado => "консоль открыта",
+            Texto::HistorialEstadoFallido => "не удалось открыть консоль",
+            Texto::HistorialEstadoTerminado => "завершено",
+            Texto::CarpetaTrabajoConAgentes => "Работа с агентами",
+            Texto::NombreDelLeemeDeLaCarpeta => "ПРОЧТИ.txt",
+            Texto::NombreDelHistorialDeEncargos => "История заданий.txt",
+            Texto::CarpetaDeLosEnvios => "Отправленные задания",
+            Texto::CarpetaDeLasCopiasDeSeguridad => "Резервные копии",
+            Texto::NombreDelEncargoDelEnvio => "Задание.txt",
+            Texto::NombreDeLasInstruccionesDelEnvio => "Полные инструкции для агента.md",
+            Texto::NombreDeLosDatosDelEnvio => "Данные отправки.json",
+            Texto::LeemeDeLaCarpetaDeTrabajo => "Что лежит в рабочей папке MMCelt\n\nMMCelt создал эту папку, чтобы вы могли следить за работой с агентами искусственного интеллекта, находить нужное и возвращаться к работе позже. Этот файл объясняет, что есть что в рабочей папке, то есть в папке, где лежит эта.\n\nКарты\n\nФайлы с расширением .mmcelt в рабочей папке являются вашими картами. Это ваша работа: открывайте их в MMCelt.\n\nДокумент для ИИ\n\nРядом с каждой картой лежит документ с тем же именем и окончанием _AI.md; например, plan_AI.md относится к plan.mmcelt. Это карта, записанная для чтения агентом. MMCelt создаёт его заново каждый раз, когда вы отправляете карту агенту, и каждый раз, когда агент сохраняет карту, поэтому не правьте его вручную: ваши изменения пропадут.\n\nИстория заданий\n\nФайл «{historial}» в этой папке по порядку перечисляет все задания, которые MMCelt отправил агентам: дату, агента, карту, итог отправки и текст задания. В нём также отмечается, когда агент закончил.\n\nДаты в истории и в именах отправок и резервных копий указаны по местному времени этого компьютера. В истории у каждой даты в скобках также указана её разница с UTC; например, 2026-12-15 16.19 (UTC+01:00).\n\nОтправленные задания\n\nПапка «{envios}» хранит по папке на каждую отправку. Её имя содержит дату и время, агента и карту; например, 2026-12-15 16.11 Codex CLI - plan. Внутри три файла. «{encargo}» содержит задание в том виде, в каком вы его написали. «{instrucciones}» содержит полные инструкции, полученные агентом: задание, правила проекта и карту. «{datos}» хранит технические данные отправки, по которым MMCelt узнаёт, когда агент закончил.\n\nРезервные копии\n\nПапка «{copias}» хранит копии карт и их документов для ИИ, сделанные непосредственно перед тем, как агент их перезапишет. Для каждой карты есть своя папка, и в имени каждой копии указаны дата и время её создания; например, plan 2026-12-15 16.11.05.mmcelt. Чтобы восстановить копию, откройте её в MMCelt, например двойным щелчком, и сохраните под именем карты, или скопируйте её в рабочую папку и дайте ей имя карты вместо оригинала.\n\nMMCelt хранит {copias_por_archivo} самых свежих копий каждого файла и удаляет более старые. Это число меняется в файле настроек MMCelt (на этом компьютере это {preferencias}) значением copias_de_seguridad_por_archivo.\n\nПапка .mmcelt\n\nПапка .mmcelt в рабочей папке является внутренней папкой MMCelt: в ней хранятся идентификатор проекта, его настройки и разговоры с агентами. Не правьте и не удаляйте её, иначе MMCelt и агенты потеряют нить работы.\n\nЧто можно удалить\n\nМожно спокойно удалить ненужные резервные копии, папки отправок, агент которых уже закончил, историю, которую MMCelt начнёт заново, и этот файл, который MMCelt при необходимости запишет снова. Не удаляйте карты: это ваша работа.\n",
             Texto::IaImportarDesdeIa => "📥 Импортировать из ИИ (ChatGPT, Claude, Gemini)...",
             Texto::IaCopiarPromptMaestro => "📋 Копировать мастер-промпт для ИИ...",
             Texto::IaEnviarCorrecciones => "🛑 Отправить исправления и указания для ИИ...",
@@ -4385,6 +5289,10 @@ impl Texto {
             Texto::ModalMarkdownCopiadoAlPortapapeles => "Markdown скопирован в буфер обмена",
             Texto::ModalGuardarComoArchivoMd => "💾 Сохранить как файл .md",
             Texto::ModalGuardadoEn => "Сохранено в {}",
+            Texto::EstadoGuardandoElMapa => "Сохранение карты…",
+            Texto::EstadoAbriendoElMapa => "Открытие карты…",
+            Texto::EstadoBuscandoAgentes => "Поиск агентов…",
+            Texto::EstadoPreparandoLaSesion => "Подготовка сеанса…",
             Texto::ModalExportarElMarkdownPara => "экспорт Markdown для ИИ",
             Texto::ModalDirectivasDeCorreccionY => "🛑 Указания по исправлению и отзыв для ИИ",
             Texto::ModalUsaEsteDocumentoPara => "Используйте этот документ для передачи ИИ ваших обязательных исправлений:",
@@ -4407,8 +5315,9 @@ impl Texto {
             Texto::PlantillaEncargoOpcionC => "Вариант В: Разрешение сомнений и аудит рисков",
             Texto::ProyectoIaNombrePlantillaHint => "Имя шаблона...",
             Texto::ProyectoIaPlantillaGuardadaAviso => "Шаблон успешно сохранен",
-            Texto::ProyectoIaRestaurarPlantilla => "Восстановить рекомендуемый шаблон",
-            Texto::ProyectoIaPlantillaRecomendadaContenido => "Цель: получить запрошенный результат, соблюдая архитектуру и решения человека в проекте. Работайте небольшими проверяемыми изменениями. Не объявляйте задачу завершённой без запуска тестов и объяснения полученных доказательств. Сохраняйте данные человека и запрашивайте подтверждение перед необратимыми действиями.",
+            Texto::ProyectoIaTextosPropiosSinTraducir => "Написанные вами правила или задание остаются на своём языке: они не переводятся автоматически.",
+            Texto::ProyectoIaRestaurarPlantilla => "Восстановить рекомендуемые правила",
+            Texto::ProyectoIaPlantillaRecomendadaContenido => "Цель: получить запрошенный результат, соблюдая решения человека в проекте. Работайте небольшими проверяемыми изменениями. Не объявляйте задачу завершённой, не проверив её результат и не объяснив полученные доказательства. Сохраняйте данные человека и запрашивайте подтверждение перед любым необратимым действием.",
             Texto::ProyectoIaIdiomaDocumento => "Язык документа для ИИ",
             Texto::ProyectoIaCarpetaTrabajo => "Рабочая папка проекта",
             Texto::ProyectoIaExplicacionCarpetaTrabajo => "Инструкции проекта и его источники считываются и сохраняются в этой папке. Чтобы использовать другую, сохраните карту в нужную папку.",
@@ -4432,6 +5341,7 @@ impl Texto {
             Texto::AvisoMapaMovidoConExito => "Интеллект-карта успешно перемещена в папку проекта",
             Texto::ErrorDestinoYaExiste => "В папке назначения уже существует файл с таким же именем",
             Texto::ErrorNoSePudoMoverMapa => "Не удалось переместить файл интеллект-карты в выбранную папку",
+            Texto::MotivoNoSePudoCrearLaCarpetaPorDefecto => "не удалось создать папку для карт, которую MMCelt использует по умолчанию",
             Texto::ModalGuardarComoOtraCarpetaTitulo => {
                 "Переместить проект или сохранить копию?"
             }
@@ -4512,6 +5422,8 @@ impl Texto {
             Texto::ModalConectadoCon => "подключено к",
             Texto::ModalConectado => "подключено",
             Texto::ModalConectadoAOtraCarpeta => "⚠ подключено к другой папке",
+            Texto::ModalRegistradoPorOtraCopia => "⚠ зарегистрировано другой копией MMCelt",
+            Texto::ModalActualizarLaConexion => "🔄 Обновить подключение",
             Texto::ModalApuntaALaCarpeta => "Его настройки разрешают другую папку:",
             Texto::ModalActualizarLaCarpeta => "🔄 Обновить папку",
             Texto::ModalProgramaDelAgente => "Программа: {}",
@@ -4534,7 +5446,7 @@ impl Texto {
             Texto::AgenteDescripcionAgy => "Агент для программирования от Google в терминале",
             Texto::ModalPreferenciasNoGuardadas => "Не удалось сохранить настройки",
             Texto::ContratoDevolverIntroduccion => "## 🔄 9. КАК ВЕРНУТЬ РАБОТУ В ЭТУ КАРТУ\n\nMMCelt предоставляет сервер MCP. Не редактируйте файл `.mmcelt` напрямую: используйте его инструменты, чтобы сохранить контроль человека и резервные копии.\n\n",
-            Texto::ContratoDevolverFlujo => "1. `mmcelt_workspace_info`: узнать разрешённую папку и доступные карты.\n2. `mmcelt_read_mindmap`: прочитать узлы, UUID, заголовки и связи.\n3. `mmcelt_get_human_feedback`: прочитать исправления и решения человека.\n4. `mmcelt_sync_ai_progress`: вернуть результат, не заменяя карту.\n5. `mmcelt_create_mindmap`: создать новую карту, не заменять карту человека.\n6. `mmcelt_export_ai_markdown`: заново создать этот документ.\n\nИдентификация: при повторяющихся заголовках используйте UUID; UUID и заголовок должны совпадать. Не присваивайте одобрение человека и не меняйте `review_status`: добавления ИИ создаются как `GeneradoPorIA`. Когда вся работа закончена, укажите `work_finished: true` в последнем вызове `mmcelt_sync_ai_progress` (или `mmcelt_create_mindmap`): до этого MMCelt держит карту заблокированной для человека.\n\n",
+            Texto::ContratoDevolverFlujo => "1. `mmcelt_workspace_info`: узнать разрешённую папку и доступные карты.\n2. `mmcelt_read_mindmap`: прочитать узлы, UUID, заголовки и связи.\n3. `mmcelt_get_human_feedback`: прочитать исправления и решения человека.\n4. `mmcelt_sync_ai_progress`: вернуть результат, не заменяя карту.\n5. `mmcelt_create_mindmap`: создать новую карту, не заменять карту человека.\n6. `mmcelt_export_ai_markdown`: заново создать этот документ.\n\nИдентификация: при повторяющихся заголовках используйте UUID; UUID и заголовок должны совпадать. Не присваивайте одобрение человека и не меняйте `review_status`: добавления ИИ создаются как `GeneradoPorIA`. Когда вся работа закончена, укажите `work_finished: true` в последнем вызове `mmcelt_sync_ai_progress` (или `mmcelt_create_mindmap`): до этого MMCelt держит карту заблокированной для человека.\n\nПравка: чтобы переименовать узел, передайте его `id` вместе с `new_title`; чтобы убрать теги, используйте `remove_tags`. Удалять (`delete: true`) можно только созданный вами лист, которого никто не касался; в остальных случаях пометьте его через `status` `Descartado`.\n\n",
             Texto::ModalRutaElegidaNoValida => "Выбранный путь «{}» не существует или не является программой; используется автоматический поиск.",
             Texto::ModalElegirProgramaDe => "Выберите программу {}",
             Texto::ModalDesconectadoDe => "отключено от",
@@ -4640,6 +5552,10 @@ impl Texto {
             Texto::MdEstadoDeRevisionN => "  - **Статус проверки:** {}\n",
             Texto::MdInstruccionDeCorreccionDel => "  - 🛑 **Указание пользователя по исправлению:**\n    > {}\n",
             Texto::MdAtencionEsteEnfoqueHa => "  - ⛔ **Внимание:** Данный подход **ОТКЛОНЁН** пользователем. Не продолжайте его реализацию.\n",
+            Texto::MdDescartadosPorLaIaPendientes => "### 🤖 ОТКЛОНЕНО ИИ, ОЖИДАЕТ ПРОВЕРКИ ЧЕЛОВЕКОМ:\n> Эти пути отклонил ИИ, а не пользователь, и пользователь ещё может их проверить. Не выдавайте их за решения пользователя и не возобновляйте их по собственной инициативе.\n\n",
+            Texto::MdDescartadoPorLaIaN => "- `{}`: отклонено ИИ, ожидает проверки человеком.\n",
+            Texto::MdCorreccionesAtendidasPendientes => "### ⏳ УЖЕ ВЫПОЛНЕННЫЕ ИСПРАВЛЕНИЯ, ОЖИДАЮТ ПРОВЕРКИ:\n> ИИ уже выполнил эти исправления пользователя, и они ждут его проверки. Это не новые исправления: не переделывайте их, если пользователь не попросит снова.\n\n",
+            Texto::MdCorreccionAtendidaN => "- `{}`: исправление выполнено, ожидает проверки.\n",
             Texto::MdRamasYDecisionesAprobadas => "### ✅ ВЕТВИ И РЕШЕНИЯ, ОДОБРЕННЫЕ ПОЛЬЗОВАТЕЛЕМ:\n",
             Texto::MdValidadoYAutorizadoPara => "- `{}`: Проверено и утверждено к выполнению.\n",
             Texto::MdNMatrizDeRelaciones => "\n## 🔗 5. МАТРИЦА ПЕРЕКРЁСТНЫХ СВЯЗЕЙ И ЗАВИСИМОСТЕЙ\n\n",
@@ -4663,14 +5579,13 @@ impl Texto {
             Texto::MdActuaComoUnConsultor => "Действуйте как стратегический консультант и главный архитектор. Я предоставил интеллект-карту проекта \"{}\". ",
             Texto::MdBasandoteEnMiVision => "На основе моего видения и модулей составьте поэтапный план реализации с приоритетами, зависимостями и результатами.\n",
             Texto::MdOpcionBAplicacionDe => "### Вариант Б: Применение исправлений и корректировка курса\n",
-            Texto::MdHeRevisadoElMapa2 => "Я проверил карту \"{}\" в MMCelt и указал исправления в разделе 4 «КОНТРОЛЬ И УКАЗАНИЯ ПО ИСПРАВЛЕНИЮ ОТ ПОЛЬЗОВАТЕЛЯ». Скорректируйте план, исключите отклонённое и продолжайте разработку.\n",
+            Texto::MdHeRevisadoElMapa2 => "Я проверил карту \"{}\" в MMCelt и указал исправления в разделе 4 «КОНТРОЛЬ И УКАЗАНИЯ ПО ИСПРАВЛЕНИЮ ОТ ПОЛЬЗОВАТЕЛЯ». Примените эти исправления и исключите отклонённое; не делайте ничего, чего нет в этом разделе.\n",
             Texto::MdOpcionCResolucionDe => "### Вариант В: Разрешение вопросов и анализ рисков\n",
             Texto::MdRevisaEspecificamenteLaSeccion => "Изучите раздел '6. ТОЧКИ ПРИНЯТИЯ РЕШЕНИЙ, ВОПРОСЫ И БЛОКЕРЫ'. По каждому вопросу или гипотезе предложите 2–3 варианта с их плюсами, минусами и обоснованной рекомендацией.\n",
             // --- Barrido COD-011 (ruso) ---
             Texto::MapaInicialTitulo => "Стратегический интеллект-карта",
             Texto::MapaInicialNombreProyecto => "Мой проект",
             Texto::MapaInicialIdeaCentral => "🎯 Главная идея",
-            Texto::MapaInicialNotaIdeaCentral => "Опишите здесь фундаментальную суть вашей идеи или проекта.",
             Texto::MapaInicialPilarArquitectura => "Архитектура и технологии",
             Texto::MapaInicialNotaArquitectura => "Определение стека и ключевых компонентов.",
             Texto::MapaInicialPilarObjetivos => "Цели и масштаб",
@@ -4716,9 +5631,9 @@ impl Texto {
             Texto::PlantillaLimpiaRepositoriosSql => "Репозитории и SQL-миграции",
             Texto::PlantillaLimpiaClientesExternos => "HTTP-клиенты / Внешние API",
             Texto::PlantillaLimpiaCapaPresentacion => "4. Представление / API",
-            Texto::PlantillaLimpiaNotaPresentacion => "HTTP-контроллеры (Axum/Actix), REST-эндпоинты, middleware, CLI.",
+            Texto::PlantillaLimpiaNotaPresentacion => "HTTP-контроллеры (Axum/Actix), REST-эндпоинты, промежуточные обработчики, CLI.",
             Texto::PlantillaLimpiaRutasHttp => "HTTP-маршруты и обработчики",
-            Texto::PlantillaLimpiaMiddlewares => "Middleware аутентификации и CORS",
+            Texto::PlantillaLimpiaMiddlewares => "Промежуточные обработчики аутентификации и CORS",
             Texto::PlantillaLimpiaRelacionRepo => "Реализует порт репозитория",
             Texto::PlantillaLimpiaRelacionCasoUso => "Вызывает вариант использования",
             Texto::PlantillaFullstackTituloDefecto => "Фулстек-приложение",
@@ -4817,6 +5732,88 @@ impl Texto {
             Texto::EjemploNegocioRelacionPlataformaMargen => "Комиссия агрегаторов уничтожит расчетную маржинальность",
             Texto::EjemploNegocioRelacionPedidosCanal => "Канал заказов должен быть привычным и удобным для соседей",
 
+            Texto::TemaOscuro => "🌙 Тёмная тема",
+            Texto::TemaClaro => "☀️ Светлая тема",
+            Texto::TemaAltoContraste => "👁️ Высокий контраст",
+            Texto::TituloDeLaVentana => "MMCelt v{} - Интеллект-карты для ИИ",
+            Texto::VersionCompilado => "Собрано",
+            Texto::VersionRama => "Ветка",
+            Texto::VersionArbolSucio => "ВНИМАНИЕ: собрано с незафиксированными изменениями в репозитории, поэтому этот исполняемый файл не точно соответствует указанному коммиту.",
+            Texto::VersionEjecutable => "Исполняемый файл",
+            Texto::SufijoArchivoCorrecciones => "Исправления_ИИ",
+            Texto::TeclaTabulador => "Tab",
+            Texto::TeclaIntro => "Enter",
+            Texto::ProyectoSinNombreDeCarpeta => "Проект MMCelt",
+            Texto::FormatoAlSerializarProyecto => "при сериализации проекта",
+            Texto::FormatoAlInterpretarMapa => "при чтении интеллект-карты",
+            Texto::FormatoAlSerializarRecuperacion => "при сериализации копии для восстановления",
+            Texto::FormatoAlLeerRecuperacion => "при чтении копии для восстановления",
+            Texto::FormatoAlLeerConfiguracionAgentes => "при чтении настроек агентов",
+            Texto::FormatoAlGuardarConfiguracionAgentes => "при сохранении настроек агентов",
+            Texto::FormatoAlSerializarPreferencias => "при сериализации настроек",
+            Texto::FormatoAlLeerIdentidadProyecto => "при чтении идентификатора проекта",
+            Texto::FormatoAlGuardarIdentidadProyecto => "при сохранении идентификатора проекта",
+            Texto::FormatoAlInterpretarCambioExterno => "при загрузке внешнего изменения карты",
+            Texto::FormatoAlLeerConfiguracionDelAgente => "при чтении настроек агента «{}»",
+            Texto::FormatoAlGenerarConfiguracionDelAgente => "при создании настроек агента",
+            Texto::FormatoAlSerializarExpedienteSesion => "при сериализации записи сеанса",
+            Texto::FormatoAlSerializarEstadoSesion => "при сериализации состояния сеанса",
+            Texto::FormatoAlValidarExpedienteSesion => "при проверке записи сеанса",
+            Texto::FormatoAlPrepararDatosDeNodo => "при подготовке данных узла к экспорту",
+            Texto::FormatoAlPrepararDatosDeProyecto => "при подготовке данных проекта к экспорту",
+            Texto::FormatoAlLeerReciboDevolucion => "при чтении квитанции возврата «{}»",
+            Texto::ContextoAbrirProyectoIa => "открыть проект и инструкции для ИИ",
+            Texto::RecuperacionDelArchivo => "от {fecha} {hora}, из «{nombre}»",
+            Texto::RecuperacionSinArchivo => "от {fecha} {hora}, из карты, которая ни разу не сохранялась",
+            Texto::AyudaAutoguardadoDesactivado => "Автосохранение выключено; включите его, чтобы иметь копию на случай непредвиденного закрытия.",
+            Texto::EtiquetaEjemploNucleo => "ядро",
+            Texto::EtiquetaEjemploDatos => "данные",
+            Texto::EtiquetaEjemploCalidad => "качество",
+            Texto::EtiquetaEjemploProducto => "продукт",
+            Texto::EtiquetaEjemploFinanzas => "финансы",
+            Texto::EtiquetaEjemploOperaciones => "операции",
+            Texto::NodoDesconocido => "неизвестен",
+            Texto::NodoNinguno => "отсутствует",
+            Texto::RevisionSinMarcar => "⚪ Без отметки",
+            Texto::RevisionGeneradaPorIa => "🤖 Создано ИИ",
+            Texto::RevisionPendiente => "⏳ Ожидает проверки",
+            Texto::RevisionAprobadaPorHumano => "🛡️ Одобрено человеком",
+            Texto::RevisionRequiereCorreccion => "⚠️ Требует исправления",
+            Texto::DisposicionArbolBalanceado => "Сбалансированное дерево (Л/П)",
+            Texto::DisposicionRadial => "Радиальное / Круговое",
+            Texto::DisposicionLibre => "Свободное перемещение вручную",
+            Texto::EstadoNodoIdea => "💡 Идея",
+            Texto::EstadoNodoInvestigando => "🔍 Исследование",
+            Texto::EstadoNodoEnProgreso => "⏳ В работе",
+            Texto::EstadoNodoDudaBloqueo => "❓ Блокер / Вопрос",
+            Texto::EstadoNodoCompletado => "✅ Завершено",
+            Texto::EstadoNodoDescartado => "⛔ Отклонено",
+            Texto::PrioridadNodoBaja => "🔽 Низкий",
+            Texto::PrioridadNodoMedia => "🔷 Средний",
+            Texto::PrioridadNodoAlta => "⚡ Высокий",
+            Texto::PrioridadNodoCritica => "🔥 Критический",
+            Texto::RolNodoIdeaCentral => "🎯 Главная идея",
+            Texto::RolNodoPilarEstrategico => "🏛️ Стратегический модуль",
+            Texto::RolNodoSubtema => "📌 Подраздел / Модуль",
+            Texto::RolNodoHipotesisDuda => "❓ Гипотеза / Вопрос",
+            Texto::RolNodoAccionTarea => "⚡ Задача / Действие",
+            Texto::RolNodoRecursoHerramienta => "🔧 Ресурс / Инструмент",
+            Texto::RelacionDependencia => "Зависимость (требует)",
+            Texto::RelacionInspiradoPor => "Вдохновлено",
+            Texto::RelacionBloquea => "Блокирует",
+            Texto::RelacionAlternativaA => "Альтернатива",
+            Texto::RelacionSinergia => "Синергия с",
+            Texto::IaEnvioEsperaAlAgente => "🔒 С этой картой работает агент: другое задание нельзя отправить, пока он не закончит",
+            Texto::AvisoEncargoEnLaConsolaAbierta => "📤 Задание пришло в консоль агента, которая оставалась открытой и ждала его",
+            Texto::AvisoEncargoEnLaColaDeCodex => "📤 Задание стоит в очереди открытого разговора Codex: он возьмёт его, когда закончит свой ход",
+            Texto::AvisoConversacionReanudada => "📤 Консоль агента была закрыта: открыта новая, которая продолжает тот же разговор",
+            Texto::ConsolaNoSeAbrioElAgente => "⚠ Не удалось открыть агента «{}»: {}. Нажмите Enter, чтобы закрыть это окно.",
+            Texto::ContratoEsperarElSiguienteEncargo => "\n## Следующие задания\n\nЗакончив каждое задание, оставь эту команду в фоне (в Claude Code — инструментом Bash с `run_in_background`; никогда не на переднем плане, иначе она заблокирует консоль):\n\n`{}`\n\nКогда она завершится, она выведет путь нового задания от человека: прочитай его и выполни так же, как это, а затем снова оставь команду в фоне. В PowerShell поставь перед командой `& ` и добавь в конце `| ForEach-Object { $_ }`: без этого конвейера PowerShell не ждёт завершения команды, и ожидание закрывается, ничего не получив.\n",
+            Texto::ContratoAnotarElHiloDeCodex => "\n## Следующие задания\n\nПрежде чем начать, выполни один раз эту команду, чтобы MMCelt мог присылать следующие задания в этот же разговор (в PowerShell поставь перед ней `& `):\n\n`{}`\n",
+            Texto::ModalPermitirHerramientasSinPreguntar => "Разрешить агенту использовать инструменты MMCelt без запроса",
+            Texto::ModalPermitirHerramientasSinPreguntarAyuda => "При подключении Codex одобрит инструменты MMCelt и будет доверять рабочей папке, а Claude Code разрешит их в локальных настройках этой папки. Это одна настройка для всех агентов: при её изменении MMCelt сразу применяет её к агентам, уже подключённым к этой папке. Снятие флажка удаляет одобрение, записанное MMCelt; доверие Codex к папке остаётся и удаляется вручную в его config.toml.",
+            Texto::SesionAgenteClaudeCodePreguntaPorLaCarpeta => "Claude Code один раз спросит, доверяете ли вы этой папке: ответьте «да».",
+
         }
     }
 
@@ -4862,9 +5859,10 @@ impl Texto {
             Texto::AvisoEjemploNegocioCargado => "示例已加载。MMCelt 同样适用于商业业务与软件项目。",
             Texto::PlantillaArquitecturaLimpia => "🏛️ Clean Architecture (Hexagonal)",
             Texto::PlantillaFullstack => "🌐 Fullstack Web App（全栈 Web 应用）",
-            Texto::AvisoPlantillaArquitecturaCargada => "Clean Architecture 模板已加载。",
+            Texto::AvisoPlantillaArquitecturaCargada => "整洁架构模板已加载。",
             Texto::AvisoPlantillaFullstackCargada => "Fullstack 模板已加载。",
             Texto::AvisoRepositorioMapeado => "仓库 {} 已成功映射。",
+            Texto::AvisoRepositorioMapeadoConOmisiones => "仓库 {} 已映射；有 {n} 个文件夹或文件无法读取，未包含在导图中。",
             Texto::AvisoArchivoAbierto => "已打开 {}。",
             Texto::AvisoNodosReorganizados => "节点已重新排列",
             Texto::AvisoReorganizarNoAplica => "在自由手动布局下需自行放置节点：请切换布局模式以让程序自动排列",
@@ -4941,6 +5939,7 @@ impl Texto {
             Texto::SueltaNoSePuedeConectar => "无需连接：它们已通过层级关系或其他连接相连。",
             Texto::SueltaNoSePuedeHacerHijo => "无法执行：这是根节点、已是该节点的子节点，或会形成循环。",
             Texto::SueltaNoSePuedeHacerHermano => "无法执行：下方节点是根节点、两者已是同级节点，或会形成循环。",
+            Texto::SueltaNoSePuedeMover => "无法移动：两个节点已不是同级节点，或其中一个已不在导图中。",
             Texto::MenuContextualTitulo => "节点操作",
             Texto::IconoTieneNotas => "📝 包含备注：选中该节点即可在检查器中阅读",
             Texto::IaConectarConMisIas => "🔌 将MMCelt连接到我的AI...",
@@ -4953,7 +5952,52 @@ impl Texto {
             Texto::BloqueoAgenteTrabajando => "🔒 有代理正在处理此导图：完成前无法编辑",
             Texto::BloqueoRecuperarControl => "收回控制权",
             Texto::AvisoBloqueoEdicionRechazada => "代理工作期间导图已锁定：更改未应用",
+            Texto::AvisoBloqueoCierreEnEspera => "代理交付导图或你收回控制权后才能关闭 MMCelt",
+            Texto::AvisoIaNodosDemasiadoHondos => "{} 个节点超出最大深度，未导入",
+            Texto::AvisoIaConexionSinExtremo => "未创建与“{}”的连接：没有该标题的节点",
+            Texto::AvisoIaConexionAmbigua => "未创建与“{}”的连接：有多个节点使用该标题",
+            Texto::AvisoIaRelacionDesconocida => "无法识别关系类型“{}”，已改用“{}”",
+            Texto::AvisoMapaDelAgenteNoValido => "代理留下的导图无法打开，保留原导图。详情见错误日志",
+            Texto::AvisoImportacionVariasRaices => "文档有 {} 个根节点：已全部挂到以文档标题命名的新根节点下",
+            Texto::ContextoImportarOpmlVariasRaicesAlTope => "从 OPML 导入：将文档的多个根节点合并到新根节点下后，有一个分支超出了层级上限",
+            Texto::ContextoImportarFreemindVariasRaicesAlTope => "从 FreeMind 导入：将文档的多个根节点合并到新根节点下后，有一个分支超出了层级上限",
+            Texto::AvisoIaYMas => "另有 {} 条提示",
+            Texto::MdAlcanceSoloElMapa => "只处理这张思维导图：不要编写代码，也不要创建或修改项目文件，并通过 MMCelt 的 MCP 工具把结果写回导图。\n",
+            Texto::MdSinCorrecciones => "导图中没有记录任何修正或已批准的分支。\n\n",
+            Texto::MdSinDudas => "导图中没有记录任何疑问、假设或阻碍。\n\n",
+            Texto::ContratoAlcance => "范围：只做任务要求的事，不做任务之外的事。如果任务只涉及导图，不要编写代码，也不要修改项目文件。\n\n",
+            Texto::ContratoIdioma => "语言：请用简体中文回复用户，并用简体中文撰写你添加到导图中的内容（标题、备注和进度）。工具名称、JSON 键和规范值保持原样，不要翻译。\n\n",
+            Texto::ContratoValoresCanonicos => "必须原样发送的规范值：\n",
+            Texto::PromptCabeceraContrato => "# MMCELT 约定\n\n",
+            Texto::PromptPrecedencia => "优先级：人工修正 > MMCelt 约定 > 任务 > 项目规则。\n\n",
+            Texto::PromptCabeceraReglas => "\n# 项目通用规则\n\n",
+            Texto::PromptCabeceraContexto => "\n# 导图上下文\n\n",
+            Texto::PromptCabeceraEncargo => "\n# 本次会话的任务\n\n",
+            Texto::PromptCabeceraFuenteNativa => "\n\n## 已接受的原生来源：",
+            Texto::PlantillaEncargoOpcionD => "选项 D：根据导图编写应用程序",
+            Texto::MdOpcionDProgramar => "### 选项 D：根据导图编写应用程序\n",
+            Texto::MdProgramarAPartirDelMapa => "我想编写 MMCelt 思维导图“{}”所描述的应用程序。只在导图文件旁边的子文件夹“{}”中编写代码，除导图外不要修改该文件夹以外的任何内容。\n在编写代码之前：\n1. 用 MMCelt 的 MCP 工具读完整张导图，不要问我导图里已经写明的内容。\n2. 询问我的需求，每次只问一个问题，并为每个问题给出你推荐的选项：在哪里使用（电脑、手机、浏览器或多种：Windows、Linux、网页、Android）；如何获取（安装、无需安装直接打开，或是网页）；是否需要离线工作；保存哪些数据（不保存、保存在设备上，或通过账户共享）；由谁维护（我是否会编程）；以及有哪些限制（只用免费的、许可证、不用付费服务）。\n3. 不要问我技术问题：由你提出编程语言和框架，说明优缺点并给出一个替代方案，然后等我批准或要求换一个。\n4. 分步骤向我展示计划，用 MCP 工具把每个决定记录到导图中，安装任何东西之前先征得我的同意。\n5. 不运行测试就不要认为任何工作已完成；完成后，向我说明如何启动程序。\n",
+            Texto::VerVisionPasoAPaso => "逐步查看",
+            Texto::BarraVisionPasoAPasoActiva => "逐步查看：点击卡片即可逐步浏览导图；按 Esc 或点击空白处可取消焦点。",
             Texto::AvisoAgenteTermino => "✅ 代理已完成：导图可以再次编辑",
+            Texto::HistorialEncargosTitulo => "任务历史\n\n每次向代理发送任务时，MMCelt 都会在此添加一条记录；代理宣布完成时，再添加一行。每个任务的原文写在其记录下面。\n",
+            Texto::HistorialEncargoEnviado => {
+                "\n{}：已向 {} 发送关于导图“{}”的任务。发送状态：{}。\n任务原文：\n{}\n"
+            }
+            Texto::HistorialEncargoTerminado => "\n{}：{} 已完成关于导图“{}”的任务。\n",
+            Texto::HistorialEstadoPreparado => "已准备，未打开控制台",
+            Texto::HistorialEstadoIniciado => "已打开控制台",
+            Texto::HistorialEstadoFallido => "无法打开控制台",
+            Texto::HistorialEstadoTerminado => "已完成",
+            Texto::CarpetaTrabajoConAgentes => "代理工作",
+            Texto::NombreDelLeemeDeLaCarpeta => "说明.txt",
+            Texto::NombreDelHistorialDeEncargos => "任务历史.txt",
+            Texto::CarpetaDeLosEnvios => "已发送任务",
+            Texto::CarpetaDeLasCopiasDeSeguridad => "备份",
+            Texto::NombreDelEncargoDelEnvio => "任务.txt",
+            Texto::NombreDeLasInstruccionesDelEnvio => "给代理的完整说明.md",
+            Texto::NombreDeLosDatosDelEnvio => "发送数据.json",
+            Texto::LeemeDeLaCarpetaDeTrabajo => "MMCelt 工作文件夹里有什么\n\nMMCelt 创建了这个文件夹，方便你跟进与人工智能代理一起完成的工作，查找所需内容，并在以后继续。本文件说明工作文件夹中的每一项是什么；工作文件夹就是包含本文件夹的那个文件夹。\n\n导图\n\n工作文件夹中扩展名为 .mmcelt 的文件就是你的导图。它们是你的工作成果：请用 MMCelt 打开。\n\n给 AI 的文档\n\n每个导图旁边都有一个同名、以 _AI.md 结尾的文档；例如，plan_AI.md 对应 plan.mmcelt。它是写给代理阅读的导图。每次你把导图发送给代理、每次代理保存导图时，MMCelt 都会重新生成它，所以请勿手动编辑：你的修改会丢失。\n\n任务历史\n\n本文件夹中的“{historial}”文件依次列出 MMCelt 发送给代理的每个任务：日期、代理、导图、发送结果和任务原文。它也会记录代理何时完成。\n\n任务历史中的日期以及发送文件夹和备份名称中的日期都使用本计算机的本地时间。在任务历史中，每个日期后面的括号里还写有它与 UTC 的时差；例如，2026-12-15 16.19 (UTC+01:00)。\n\n已发送任务\n\n“{envios}”文件夹为每次发送保存一个文件夹。文件夹名称包含日期和时间、代理和导图；例如，2026-12-15 16.11 Codex CLI - plan。里面有三个文件。“{encargo}”是你写下的任务原文。“{instrucciones}”是代理收到的完整说明，包括任务、项目规则和导图。“{datos}”保存发送的技术数据，MMCelt 用它判断代理何时完成。\n\n备份\n\n“{copias}”文件夹保存导图及其给 AI 的文档的副本，在代理覆盖它们之前生成。每个导图有一个文件夹，每个副本的名称里写有生成的日期和时间；例如，plan 2026-12-15 16.11.05.mmcelt。要恢复副本，请用 MMCelt 打开它，例如双击，再以导图的名称保存；或者把它复制到工作文件夹，并用导图的名称替换原文件。\n\nMMCelt 为每个文件保留最新的 {copias_por_archivo} 个副本，并删除更早的副本。这个数目可以在 MMCelt 的偏好设置文件 {preferencias} 中通过 copias_de_seguridad_por_archivo 值修改。\n\n.mmcelt 文件夹\n\n工作文件夹中的 .mmcelt 文件夹是 MMCelt 的内部文件夹：它保存项目的身份、项目配置以及与代理的对话。请勿编辑或删除它，否则 MMCelt 和代理将无法继续之前的工作。\n\n可以删除的内容\n\n你可以放心删除不再需要的备份、代理已经完成的发送文件夹、任务历史和本文件；MMCelt 会在需要时重新开始任务历史并重新写入本文件。请勿删除导图：它们是你的工作成果。\n",
             Texto::IaImportarDesdeIa => "📥 从AI导入（ChatGPT、Claude、Gemini）...",
             Texto::IaCopiarPromptMaestro => "📋 复制供AI使用的主提示词...",
             Texto::IaEnviarCorrecciones => "🛑 向AI发送修正意见与指令...",
@@ -5035,6 +6079,10 @@ impl Texto {
             Texto::ModalMarkdownCopiadoAlPortapapeles => "Markdown 已复制到剪贴板",
             Texto::ModalGuardarComoArchivoMd => "💾 另存为 .md 文件",
             Texto::ModalGuardadoEn => "已保存至 {}",
+            Texto::EstadoGuardandoElMapa => "正在保存导图…",
+            Texto::EstadoAbriendoElMapa => "正在打开导图…",
+            Texto::EstadoBuscandoAgentes => "正在查找智能体…",
+            Texto::EstadoPreparandoLaSesion => "正在准备会话…",
             Texto::ModalExportarElMarkdownPara => "导出供AI使用的 Markdown",
             Texto::ModalDirectivasDeCorreccionY => "🛑 要求AI修正的指令与反馈",
             Texto::ModalUsaEsteDocumentoPara => "使用此文档将项目交回AI并附带您的强制修正要求：",
@@ -5057,8 +6105,9 @@ impl Texto {
             Texto::PlantillaEncargoOpcionC => "选项 C：疑点排查与风险审计",
             Texto::ProyectoIaNombrePlantillaHint => "模板名称...",
             Texto::ProyectoIaPlantillaGuardadaAviso => "模板保存成功",
-            Texto::ProyectoIaRestaurarPlantilla => "恢复推荐模板",
-            Texto::ProyectoIaPlantillaRecomendadaContenido => "目标：在遵守项目架构和人工决定的前提下完成所需结果。采用小步、可验证的更改。未运行测试并说明所得证据前，不得宣布任务完成。保护用户数据，并在执行任何不可逆操作前请求确认。",
+            Texto::ProyectoIaTextosPropiosSinTraducir => "您编写的规则或任务仍保持原语言：它们不会自动翻译。",
+            Texto::ProyectoIaRestaurarPlantilla => "恢复推荐规则",
+            Texto::ProyectoIaPlantillaRecomendadaContenido => "目标：在遵守项目人工决定的前提下完成所需结果。采用小步、可验证的更改。未检查结果并说明所得证据前，不得宣布任务完成。保护用户数据，并在执行任何不可逆操作前请求确认。",
             Texto::ProyectoIaIdiomaDocumento => "AI 文档语言",
             Texto::ProyectoIaCarpetaTrabajo => "项目工作文件夹",
             Texto::ProyectoIaExplicacionCarpetaTrabajo => "项目指令和来源均在此文件夹中读取和保存。如需使用其他文件夹，请将导图保存在所需文件夹中。",
@@ -5082,6 +6131,7 @@ impl Texto {
             Texto::AvisoMapaMovidoConExito => "思维导图已成功移至项目文件夹",
             Texto::ErrorDestinoYaExiste => "目标文件夹中已存在同名文件",
             Texto::ErrorNoSePudoMoverMapa => "无法将思维导图文件移动到所选文件夹",
+            Texto::MotivoNoSePudoCrearLaCarpetaPorDefecto => "无法创建 MMCelt 默认使用的导图文件夹",
             Texto::ModalGuardarComoOtraCarpetaTitulo => {
                 "您想移动项目还是保存副本？"
             }
@@ -5162,6 +6212,8 @@ impl Texto {
             Texto::ModalConectadoCon => "已连接至",
             Texto::ModalConectado => "已连接",
             Texto::ModalConectadoAOtraCarpeta => "⚠ 已连接至其他文件夹",
+            Texto::ModalRegistradoPorOtraCopia => "⚠ 由另一个 MMCelt 副本注册",
+            Texto::ModalActualizarLaConexion => "🔄 更新连接",
             Texto::ModalApuntaALaCarpeta => "其配置中的文件夹是：",
             Texto::ModalActualizarLaCarpeta => "🔄 更新文件夹",
             Texto::ModalProgramaDelAgente => "程序：{}",
@@ -5184,7 +6236,7 @@ impl Texto {
             Texto::AgenteDescripcionAgy => "Google 的终端编程代理",
             Texto::ModalPreferenciasNoGuardadas => "无法保存偏好设置",
             Texto::ContratoDevolverIntroduccion => "## 🔄 9. 如何将工作返回此思维导图\n\nMMCelt 提供 MCP 服务器。请勿直接编辑 `.mmcelt` 文件；请使用其工具，以保留人工监督和备份。\n\n",
-            Texto::ContratoDevolverFlujo => "1. `mmcelt_workspace_info`：查找授权文件夹和可用导图。\n2. `mmcelt_read_mindmap`：读取节点、UUID、标题和连接。\n3. `mmcelt_get_human_feedback`：读取人工修正和决定。\n4. `mmcelt_sync_ai_progress`：将进度返回现有导图，不替换导图。\n5. `mmcelt_create_mindmap`：创建新导图，不替换人工导图。\n6. `mmcelt_export_ai_markdown`：在需要时重新生成本文档。\n\n标识：标题重复时使用 UUID；同时发送 UUID 和标题时两者必须一致。不得声称人工批准或更改 `review_status`；AI 新增内容标记为 `GeneradoPorIA`。全部工作完成后，请在最后一次调用 `mmcelt_sync_ai_progress`（或 `mmcelt_create_mindmap`）时设置 `work_finished: true`：在此之前，MMCelt 会为用户锁定该导图。\n\n",
+            Texto::ContratoDevolverFlujo => "1. `mmcelt_workspace_info`：查找授权文件夹和可用导图。\n2. `mmcelt_read_mindmap`：读取节点、UUID、标题和连接。\n3. `mmcelt_get_human_feedback`：读取人工修正和决定。\n4. `mmcelt_sync_ai_progress`：将进度返回现有导图，不替换导图。\n5. `mmcelt_create_mindmap`：创建新导图，不替换人工导图。\n6. `mmcelt_export_ai_markdown`：在需要时重新生成本文档。\n\n标识：标题重复时使用 UUID；同时发送 UUID 和标题时两者必须一致。不得声称人工批准或更改 `review_status`；AI 新增内容标记为 `GeneradoPorIA`。全部工作完成后，请在最后一次调用 `mmcelt_sync_ai_progress`（或 `mmcelt_create_mindmap`）时设置 `work_finished: true`：在此之前，MMCelt 会为用户锁定该导图。\n\n编辑：要重命名节点，请发送其 `id` 和 `new_title`；要移除标签，请使用 `remove_tags`。只能删除（`delete: true`）你自己创建、无人改动过且没有子节点的节点；其他情况请用 `status` `Descartado` 标记。\n\n",
             Texto::ModalRutaElegidaNoValida => "所选路径“{}”不存在或不是程序；将使用自动检测。",
             Texto::ModalElegirProgramaDe => "选择 {} 的程序",
             Texto::ModalDesconectadoDe => "已断开与",
@@ -5290,6 +6342,10 @@ impl Texto {
             Texto::MdEstadoDeRevisionN => "  - **审核状态：**{}\n",
             Texto::MdInstruccionDeCorreccionDel => "  - 🛑 **用户的修正指令：**\n    > {}\n",
             Texto::MdAtencionEsteEnfoqueHa => "  - ⛔ **注意：**此方案已被用户**完全弃用**。切勿继续沿此方向推进。\n",
+            Texto::MdDescartadosPorLaIaPendientes => "### 🤖 由 AI 放弃、等待人工审阅：\n> 这些方向是 AI 放弃的，不是用户放弃的，用户仍可审阅。不要把它们说成用户的放弃决定，也不要自行重新启用。\n\n",
+            Texto::MdDescartadoPorLaIaN => "- `{}`：由 AI 放弃，等待人工审阅。\n",
+            Texto::MdCorreccionesAtendidasPendientes => "### ⏳ 已处理的修正，等待审阅：\n> AI 已处理这些用户修正，正在等待用户审阅。它们不是新的修正：除非用户再次要求，否则不要重做。\n\n",
+            Texto::MdCorreccionAtendidaN => "- `{}`：修正已处理，等待审阅。\n",
             Texto::MdRamasYDecisionesAprobadas => "### ✅ 用户已核准的分支与决策：\n",
             Texto::MdValidadoYAutorizadoPara => "- `{}`：已核准通过，准予执行。\n",
             Texto::MdNMatrizDeRelaciones => "\n## 🔗 5. 交叉关联与依赖矩阵\n\n",
@@ -5313,14 +6369,13 @@ impl Texto {
             Texto::MdActuaComoUnConsultor => "请以战略顾问和首席架构师的身份开展工作。我已与你共享项目“{}”的思维导图。",
             Texto::MdBasandoteEnMiVision => "基于我的愿景和已定义的战略支柱，制定一份分阶段的详细执行计划，明确各阶段优先级、关键依赖项以及具体交付物。\n",
             Texto::MdOpcionBAplicacionDe => "### 选项 B：落实修正要求与方向重调\n",
-            Texto::MdHeRevisadoElMapa2 => "我已在 MMCelt 中审阅了“{}”的思维导图，并在第 4 节“用户把控与修正指令”中标记了修正要求。请调整工作计划，剔除被弃用的方案，并按照我的新指示继续推进开发。\n",
+            Texto::MdHeRevisadoElMapa2 => "我已在 MMCelt 中审阅了“{}”的思维导图，并在第 4 节“用户把控与修正指令”中标记了修正要求。请应用这些修正并剔除被弃用的方案；不要做该节之外的任何事。\n",
             Texto::MdOpcionCResolucionDe => "### 选项 C：攻关待决疑问与风险审计\n",
             Texto::MdRevisaEspecificamenteLaSeccion => "请重点研读导图中的第“6. 待决决策点、疑问与阻塞问题”节。针对提出的每个疑问或假设，给出 2 至 3 种可行替代方案，分析利弊并提供有理有据的推荐建议。\n",
             // --- Barrido COD-011 (chino) ---
             Texto::MapaInicialTitulo => "战略思维导图",
             Texto::MapaInicialNombreProyecto => "我的项目",
             Texto::MapaInicialIdeaCentral => "🎯 核心想法",
-            Texto::MapaInicialNotaIdeaCentral => "在此处写下你的想法或项目的核心描述。",
             Texto::MapaInicialPilarArquitectura => "架构与技术",
             Texto::MapaInicialNotaArquitectura => "技术栈和关键组件的定义。",
             Texto::MapaInicialPilarObjetivos => "目标与范围",
@@ -5467,6 +6522,88 @@ impl Texto {
             Texto::EjemploNegocioRelacionPlataformaMargen => "平台高昂的抽成比例会彻底侵蚀原本测算出的微薄利润空间",
             Texto::EjemploNegocioRelacionPedidosCanal => "订餐入口必须选择社区居民日常最习惯、摩擦力最低的现有通讯工具",
 
+            Texto::TemaOscuro => "🌙 深色主题",
+            Texto::TemaClaro => "☀️ 浅色主题",
+            Texto::TemaAltoContraste => "👁️ 高对比度",
+            Texto::TituloDeLaVentana => "MMCelt v{} - 面向 AI 的思维导图",
+            Texto::VersionCompilado => "编译时间",
+            Texto::VersionRama => "分支",
+            Texto::VersionArbolSucio => "警告：编译时仓库中有未提交的更改，因此此可执行文件与所示提交并不完全一致。",
+            Texto::VersionEjecutable => "可执行文件",
+            Texto::SufijoArchivoCorrecciones => "AI_更正",
+            Texto::TeclaTabulador => "Tab",
+            Texto::TeclaIntro => "回车",
+            Texto::ProyectoSinNombreDeCarpeta => "MMCelt 项目",
+            Texto::FormatoAlSerializarProyecto => "序列化项目时",
+            Texto::FormatoAlInterpretarMapa => "读取思维导图时",
+            Texto::FormatoAlSerializarRecuperacion => "序列化恢复副本时",
+            Texto::FormatoAlLeerRecuperacion => "读取恢复副本时",
+            Texto::FormatoAlLeerConfiguracionAgentes => "读取代理配置时",
+            Texto::FormatoAlGuardarConfiguracionAgentes => "保存代理配置时",
+            Texto::FormatoAlSerializarPreferencias => "序列化偏好设置时",
+            Texto::FormatoAlLeerIdentidadProyecto => "读取项目标识时",
+            Texto::FormatoAlGuardarIdentidadProyecto => "保存项目标识时",
+            Texto::FormatoAlInterpretarCambioExterno => "加载导图的外部更改时",
+            Texto::FormatoAlLeerConfiguracionDelAgente => "读取代理配置 «{}» 时",
+            Texto::FormatoAlGenerarConfiguracionDelAgente => "生成代理配置时",
+            Texto::FormatoAlSerializarExpedienteSesion => "序列化会话记录时",
+            Texto::FormatoAlSerializarEstadoSesion => "序列化会话状态时",
+            Texto::FormatoAlValidarExpedienteSesion => "验证会话记录时",
+            Texto::FormatoAlPrepararDatosDeNodo => "准备导出节点数据时",
+            Texto::FormatoAlPrepararDatosDeProyecto => "准备导出项目数据时",
+            Texto::FormatoAlLeerReciboDevolucion => "读取交回回执 «{}» 时",
+            Texto::ContextoAbrirProyectoIa => "打开项目和 AI 指令",
+            Texto::RecuperacionDelArchivo => "（{fecha} {hora}，来自 «{nombre}»）",
+            Texto::RecuperacionSinArchivo => "（{fecha} {hora}，来自从未保存过的导图）",
+            Texto::AyudaAutoguardadoDesactivado => "自动保存已关闭；开启后可在软件异常关闭时保留副本。",
+            Texto::EtiquetaEjemploNucleo => "核心",
+            Texto::EtiquetaEjemploDatos => "数据",
+            Texto::EtiquetaEjemploCalidad => "质量",
+            Texto::EtiquetaEjemploProducto => "产品",
+            Texto::EtiquetaEjemploFinanzas => "财务",
+            Texto::EtiquetaEjemploOperaciones => "运营",
+            Texto::NodoDesconocido => "未知",
+            Texto::NodoNinguno => "无",
+            Texto::RevisionSinMarcar => "⚪ 未标记",
+            Texto::RevisionGeneradaPorIa => "🤖 AI生成",
+            Texto::RevisionPendiente => "⏳ 待人工复核",
+            Texto::RevisionAprobadaPorHumano => "🛡️ 人工已核准",
+            Texto::RevisionRequiereCorreccion => "⚠️ 需修正",
+            Texto::DisposicionArbolBalanceado => "平衡树（左/右）",
+            Texto::DisposicionRadial => "放射状 / 环形",
+            Texto::DisposicionLibre => "自由手动拖拽",
+            Texto::EstadoNodoIdea => "💡 构思",
+            Texto::EstadoNodoInvestigando => "🔍 调研中",
+            Texto::EstadoNodoEnProgreso => "⏳ 进行中",
+            Texto::EstadoNodoDudaBloqueo => "❓ 阻塞 / 待决",
+            Texto::EstadoNodoCompletado => "✅ 已完成",
+            Texto::EstadoNodoDescartado => "⛔ 已弃用",
+            Texto::PrioridadNodoBaja => "🔽 低",
+            Texto::PrioridadNodoMedia => "🔷 中",
+            Texto::PrioridadNodoAlta => "⚡ 高",
+            Texto::PrioridadNodoCritica => "🔥 紧急",
+            Texto::RolNodoIdeaCentral => "🎯 核心概念",
+            Texto::RolNodoPilarEstrategico => "🏛️ 战略支柱",
+            Texto::RolNodoSubtema => "📌 子主题 / 模块",
+            Texto::RolNodoHipotesisDuda => "❓ 假设 / 疑问",
+            Texto::RolNodoAccionTarea => "⚡ 任务 / 执行项",
+            Texto::RolNodoRecursoHerramienta => "🔧 资源 / 工具",
+            Texto::RelacionDependencia => "依赖（需要）",
+            Texto::RelacionInspiradoPor => "灵感来自",
+            Texto::RelacionBloquea => "阻塞",
+            Texto::RelacionAlternativaA => "替代方案",
+            Texto::RelacionSinergia => "协同于",
+            Texto::IaEnvioEsperaAlAgente => "🔒 有代理正在处理此导图：在它完成之前无法再发送其他任务",
+            Texto::AvisoEncargoEnLaConsolaAbierta => "📤 任务已送达代理的控制台，该控制台仍处于打开状态并在等待",
+            Texto::AvisoEncargoEnLaColaDeCodex => "📤 任务已进入 Codex 打开的对话队列：它会在本轮结束后接手",
+            Texto::AvisoConversacionReanudada => "📤 代理的控制台已关闭：已打开另一个控制台继续同一对话",
+            Texto::ConsolaNoSeAbrioElAgente => "⚠ 无法打开代理“{}”：{}。按 Enter 键关闭此窗口。",
+            Texto::ContratoEsperarElSiguienteEncargo => "\n## 后续任务\n\n每完成一项任务，请把下面的命令放到后台运行（在 Claude Code 中使用 Bash 工具并设置 `run_in_background`；不要在前台运行，否则会阻塞你的控制台）：\n\n`{}`\n\n命令结束时会打印用户新任务的路径：请阅读并像处理本任务一样处理它，完成后再次把命令放到后台运行。在 PowerShell 中，请在命令前加上 `& `，并在末尾加上 `| ForEach-Object { $_ }`：没有这个管道，PowerShell 不会等待命令结束，等待会在没有收到任何任务的情况下关闭。\n",
+            Texto::ContratoAnotarElHiloDeCodex => "\n## 后续任务\n\n开始之前，请运行一次下面的命令，以便 MMCelt 把后续任务送到同一个对话中（在 PowerShell 中，请在前面加上 `& `）：\n\n`{}`\n",
+            Texto::ModalPermitirHerramientasSinPreguntar => "允许代理无需询问即可使用 MMCelt 的工具",
+            Texto::ModalPermitirHerramientasSinPreguntarAyuda => "连接时，Codex 将批准 MMCelt 的工具并信任工作文件夹，Claude Code 将在该文件夹的本地设置中允许这些工具。这是所有代理共用的一个设置：更改后，MMCelt 会立即将其应用到已连接到此文件夹的代理。取消勾选会移除 MMCelt 写入的批准；Codex 对该文件夹的信任会保留，需要在其 config.toml 中手动移除。",
+            Texto::SesionAgenteClaudeCodePreguntaPorLaCarpeta => "Claude Code 会询问一次是否信任此文件夹：请回答是。",
+
         }
     }
 
@@ -5481,7 +6618,7 @@ impl Texto {
     /// no era cierto: una clave nueva que no llegara a esta lista se escapaba en silencio de
     /// las dos comprobaciones que la usan.
     #[cfg(test)]
-    pub const TODOS: [Texto; 627] = [
+    pub const TODOS: [Texto; 764] = [
         Texto::MenuArchivo,
         Texto::ArchivoNuevoMapa,
         Texto::ArchivoEjemplos,
@@ -5524,6 +6661,7 @@ impl Texto {
         Texto::AvisoPlantillaArquitecturaCargada,
         Texto::AvisoPlantillaFullstackCargada,
         Texto::AvisoRepositorioMapeado,
+        Texto::AvisoRepositorioMapeadoConOmisiones,
         Texto::AvisoArchivoAbierto,
         Texto::AvisoNodosReorganizados,
         Texto::AvisoReorganizarNoAplica,
@@ -5593,6 +6731,7 @@ impl Texto {
         Texto::SueltaNoSePuedeConectar,
         Texto::SueltaNoSePuedeHacerHijo,
         Texto::SueltaNoSePuedeHacerHermano,
+        Texto::SueltaNoSePuedeMover,
         Texto::MenuContextualTitulo,
         Texto::IconoTieneNotas,
         Texto::IaConectarConMisIas,
@@ -5605,7 +6744,50 @@ impl Texto {
         Texto::BloqueoAgenteTrabajando,
         Texto::BloqueoRecuperarControl,
         Texto::AvisoBloqueoEdicionRechazada,
+        Texto::AvisoBloqueoCierreEnEspera,
+        Texto::AvisoIaNodosDemasiadoHondos,
+        Texto::AvisoIaConexionSinExtremo,
+        Texto::AvisoIaConexionAmbigua,
+        Texto::AvisoIaRelacionDesconocida,
+        Texto::AvisoMapaDelAgenteNoValido,
+        Texto::AvisoImportacionVariasRaices,
+        Texto::ContextoImportarOpmlVariasRaicesAlTope,
+        Texto::ContextoImportarFreemindVariasRaicesAlTope,
+        Texto::AvisoIaYMas,
+        Texto::MdAlcanceSoloElMapa,
+        Texto::MdSinCorrecciones,
+        Texto::MdSinDudas,
+        Texto::ContratoAlcance,
+        Texto::ContratoIdioma,
+        Texto::ContratoValoresCanonicos,
+        Texto::PromptCabeceraContrato,
+        Texto::PromptPrecedencia,
+        Texto::PromptCabeceraReglas,
+        Texto::PromptCabeceraContexto,
+        Texto::PromptCabeceraEncargo,
+        Texto::PromptCabeceraFuenteNativa,
+        Texto::PlantillaEncargoOpcionD,
+        Texto::MdOpcionDProgramar,
+        Texto::MdProgramarAPartirDelMapa,
+        Texto::VerVisionPasoAPaso,
+        Texto::BarraVisionPasoAPasoActiva,
         Texto::AvisoAgenteTermino,
+        Texto::HistorialEncargosTitulo,
+        Texto::HistorialEncargoEnviado,
+        Texto::HistorialEncargoTerminado,
+        Texto::HistorialEstadoPreparado,
+        Texto::HistorialEstadoIniciado,
+        Texto::HistorialEstadoFallido,
+        Texto::HistorialEstadoTerminado,
+        Texto::CarpetaTrabajoConAgentes,
+        Texto::NombreDelLeemeDeLaCarpeta,
+        Texto::NombreDelHistorialDeEncargos,
+        Texto::CarpetaDeLosEnvios,
+        Texto::CarpetaDeLasCopiasDeSeguridad,
+        Texto::NombreDelEncargoDelEnvio,
+        Texto::NombreDeLasInstruccionesDelEnvio,
+        Texto::NombreDeLosDatosDelEnvio,
+        Texto::LeemeDeLaCarpetaDeTrabajo,
         Texto::IaImportarDesdeIa,
         Texto::IaCopiarPromptMaestro,
         Texto::IaEnviarCorrecciones,
@@ -5688,6 +6870,10 @@ impl Texto {
         Texto::ModalMarkdownCopiadoAlPortapapeles,
         Texto::ModalGuardarComoArchivoMd,
         Texto::ModalGuardadoEn,
+        Texto::EstadoGuardandoElMapa,
+        Texto::EstadoAbriendoElMapa,
+        Texto::EstadoBuscandoAgentes,
+        Texto::EstadoPreparandoLaSesion,
         Texto::ModalExportarElMarkdownPara,
         Texto::ModalDirectivasDeCorreccionY,
         Texto::ModalUsaEsteDocumentoPara,
@@ -5710,6 +6896,7 @@ impl Texto {
         Texto::PlantillaEncargoOpcionC,
         Texto::ProyectoIaNombrePlantillaHint,
         Texto::ProyectoIaPlantillaGuardadaAviso,
+        Texto::ProyectoIaTextosPropiosSinTraducir,
         Texto::ProyectoIaRestaurarPlantilla,
         Texto::ProyectoIaPlantillaRecomendadaContenido,
         Texto::ProyectoIaIdiomaDocumento,
@@ -5735,6 +6922,7 @@ impl Texto {
         Texto::AvisoMapaMovidoConExito,
         Texto::ErrorDestinoYaExiste,
         Texto::ErrorNoSePudoMoverMapa,
+        Texto::MotivoNoSePudoCrearLaCarpetaPorDefecto,
         Texto::ModalGuardarComoOtraCarpetaTitulo,
         Texto::ModalGuardarComoOtraCarpetaExplicacion,
         Texto::BotonGuardarCopiaAqui,
@@ -5809,6 +6997,8 @@ impl Texto {
         Texto::ModalConectadoCon,
         Texto::ModalConectado,
         Texto::ModalConectadoAOtraCarpeta,
+        Texto::ModalRegistradoPorOtraCopia,
+        Texto::ModalActualizarLaConexion,
         Texto::ModalApuntaALaCarpeta,
         Texto::ModalActualizarLaCarpeta,
         Texto::ModalProgramaDelAgente,
@@ -5936,6 +7126,10 @@ impl Texto {
         Texto::MdEstadoDeRevisionN,
         Texto::MdInstruccionDeCorreccionDel,
         Texto::MdAtencionEsteEnfoqueHa,
+        Texto::MdDescartadosPorLaIaPendientes,
+        Texto::MdDescartadoPorLaIaN,
+        Texto::MdCorreccionesAtendidasPendientes,
+        Texto::MdCorreccionAtendidaN,
         Texto::MdRamasYDecisionesAprobadas,
         Texto::MdValidadoYAutorizadoPara,
         Texto::MdNMatrizDeRelaciones,
@@ -5965,7 +7159,6 @@ impl Texto {
         Texto::MapaInicialTitulo,
         Texto::MapaInicialNombreProyecto,
         Texto::MapaInicialIdeaCentral,
-        Texto::MapaInicialNotaIdeaCentral,
         Texto::MapaInicialPilarArquitectura,
         Texto::MapaInicialNotaArquitectura,
         Texto::MapaInicialPilarObjetivos,
@@ -6111,7 +7304,103 @@ impl Texto {
         Texto::EjemploNegocioRelacionPrecioCoste,
         Texto::EjemploNegocioRelacionPlataformaMargen,
         Texto::EjemploNegocioRelacionPedidosCanal,
+        Texto::TemaOscuro,
+        Texto::TemaClaro,
+        Texto::TemaAltoContraste,
+        Texto::TituloDeLaVentana,
+        Texto::VersionCompilado,
+        Texto::VersionRama,
+        Texto::VersionArbolSucio,
+        Texto::VersionEjecutable,
+        Texto::SufijoArchivoCorrecciones,
+        Texto::TeclaTabulador,
+        Texto::TeclaIntro,
+        Texto::ProyectoSinNombreDeCarpeta,
+        Texto::FormatoAlSerializarProyecto,
+        Texto::FormatoAlInterpretarMapa,
+        Texto::FormatoAlSerializarRecuperacion,
+        Texto::FormatoAlLeerRecuperacion,
+        Texto::FormatoAlLeerConfiguracionAgentes,
+        Texto::FormatoAlGuardarConfiguracionAgentes,
+        Texto::FormatoAlSerializarPreferencias,
+        Texto::FormatoAlLeerIdentidadProyecto,
+        Texto::FormatoAlGuardarIdentidadProyecto,
+        Texto::FormatoAlInterpretarCambioExterno,
+        Texto::FormatoAlLeerConfiguracionDelAgente,
+        Texto::FormatoAlGenerarConfiguracionDelAgente,
+        Texto::FormatoAlSerializarExpedienteSesion,
+        Texto::FormatoAlSerializarEstadoSesion,
+        Texto::FormatoAlValidarExpedienteSesion,
+        Texto::FormatoAlPrepararDatosDeNodo,
+        Texto::FormatoAlPrepararDatosDeProyecto,
+        Texto::FormatoAlLeerReciboDevolucion,
+        Texto::ContextoAbrirProyectoIa,
+        Texto::RecuperacionDelArchivo,
+        Texto::RecuperacionSinArchivo,
+        Texto::AyudaAutoguardadoDesactivado,
+        Texto::EtiquetaEjemploNucleo,
+        Texto::EtiquetaEjemploDatos,
+        Texto::EtiquetaEjemploCalidad,
+        Texto::EtiquetaEjemploProducto,
+        Texto::EtiquetaEjemploFinanzas,
+        Texto::EtiquetaEjemploOperaciones,
+        Texto::NodoDesconocido,
+        Texto::NodoNinguno,
+        Texto::RevisionSinMarcar,
+        Texto::RevisionGeneradaPorIa,
+        Texto::RevisionPendiente,
+        Texto::RevisionAprobadaPorHumano,
+        Texto::RevisionRequiereCorreccion,
+        Texto::DisposicionArbolBalanceado,
+        Texto::DisposicionRadial,
+        Texto::DisposicionLibre,
+        Texto::EstadoNodoIdea,
+        Texto::EstadoNodoInvestigando,
+        Texto::EstadoNodoEnProgreso,
+        Texto::EstadoNodoDudaBloqueo,
+        Texto::EstadoNodoCompletado,
+        Texto::EstadoNodoDescartado,
+        Texto::PrioridadNodoBaja,
+        Texto::PrioridadNodoMedia,
+        Texto::PrioridadNodoAlta,
+        Texto::PrioridadNodoCritica,
+        Texto::RolNodoIdeaCentral,
+        Texto::RolNodoPilarEstrategico,
+        Texto::RolNodoSubtema,
+        Texto::RolNodoHipotesisDuda,
+        Texto::RolNodoAccionTarea,
+        Texto::RolNodoRecursoHerramienta,
+        Texto::RelacionDependencia,
+        Texto::RelacionInspiradoPor,
+        Texto::RelacionBloquea,
+        Texto::RelacionAlternativaA,
+        Texto::RelacionSinergia,
+        Texto::IaEnvioEsperaAlAgente,
+        Texto::AvisoEncargoEnLaConsolaAbierta,
+        Texto::AvisoEncargoEnLaColaDeCodex,
+        Texto::AvisoConversacionReanudada,
+        Texto::ConsolaNoSeAbrioElAgente,
+        Texto::ContratoEsperarElSiguienteEncargo,
+        Texto::ContratoAnotarElHiloDeCodex,
+        Texto::ModalPermitirHerramientasSinPreguntar,
+        Texto::ModalPermitirHerramientasSinPreguntarAyuda,
+        Texto::SesionAgenteClaudeCodePreguntaPorLaCarpeta,
     ];
+}
+
+/// Cabeceras del encargo de una sesión en el idioma del documento.
+///
+/// `sesiones_agentes` compone el encargo sin depender del idioma; quien prepara el borrador le
+/// entrega con esta función las cabeceras ya traducidas.
+pub fn cabeceras_del_encargo(idioma: Idioma) -> crate::sesiones_agentes::CabecerasDelEncargo {
+    crate::sesiones_agentes::CabecerasDelEncargo {
+        contrato: Texto::PromptCabeceraContrato.en(idioma),
+        precedencia: Texto::PromptPrecedencia.en(idioma),
+        reglas: Texto::PromptCabeceraReglas.en(idioma),
+        contexto: Texto::PromptCabeceraContexto.en(idioma),
+        encargo: Texto::PromptCabeceraEncargo.en(idioma),
+        fuente_nativa: Texto::PromptCabeceraFuenteNativa.en(idioma),
+    }
 }
 
 impl MotivoCarpetaInvalida {
@@ -6149,6 +7438,14 @@ impl MotivoCarpetaInvalida {
                 Idioma::Aleman => "der MCP-Agent ist für einen anderen Ordner registriert; aktualisieren Sie die Verbindung".to_string(),
                 Idioma::Ruso => "агент MCP зарегистрирован для другой папки; обновите подключение".to_string(),
                 Idioma::ChinoSimplificado => "MCP代理已注册到另一个文件夹；请更新连接".to_string(),
+            },
+            MotivoCarpetaInvalida::AgenteRegistradoPorOtraCopia => match idioma {
+                Idioma::Espanol => "el agente tiene registrada otra copia de MMCelt; actualiza la conexión".to_string(),
+                Idioma::Ingles => "the agent has another copy of MMCelt registered; update the connection".to_string(),
+                Idioma::Frances => "l'agent a une autre copie de MMCelt enregistrée ; mettez à jour la connexion".to_string(),
+                Idioma::Aleman => "beim Agenten ist eine andere Kopie von MMCelt registriert; aktualisieren Sie die Verbindung".to_string(),
+                Idioma::Ruso => "у агента зарегистрирована другая копия MMCelt; обновите подключение".to_string(),
+                Idioma::ChinoSimplificado => "代理已注册另一个 MMCelt 副本；请更新连接".to_string(),
             },
             MotivoCarpetaInvalida::CarpetaAgenteNoExiste => match idioma {
                 Idioma::Espanol => "la carpeta declarada por el agente no existe".to_string(),
@@ -6228,7 +7525,87 @@ impl MotivoCarpetaInvalida {
             MotivoCarpetaInvalida::NoSePudoMoverMapa => {
                 Texto::ErrorNoSePudoMoverMapa.en(idioma).to_string()
             }
+            MotivoCarpetaInvalida::NoSePudoCrearLaCarpetaPorDefecto { causa } => {
+                format!("{} ({causa})", Texto::MotivoNoSePudoCrearLaCarpetaPorDefecto.en(idioma))
+            }
             MotivoCarpetaInvalida::ErrorGeneral(clave) => clave.en(idioma),
+        }
+    }
+}
+
+/// Mensaje de un contenido que no tiene el formato esperado.
+///
+/// # Parámetros
+/// - `contexto`: qué se estaba haciendo, ya en el idioma del usuario.
+/// - `origen`: el detalle de `serde_json`, con la línea y la columna.
+/// - `idioma`: el del usuario.
+fn mensaje_de_formato(contexto: &str, origen: &str, idioma: Idioma) -> String {
+    match idioma {
+        Idioma::Espanol => format!("El archivo no tiene el formato esperado ({contexto}): {origen}. Si lo ha generado una IA, revisa que los campos «status», «priority» y «role» usen los valores admitidos."),
+        Idioma::Ingles => format!("The file does not have the expected format ({contexto}): {origen}. If generated by an AI, verify that «status», «priority» and «role» use accepted values."),
+        Idioma::Frances => format!("Le fichier n'a pas le format attendu ({contexto}) : {origen}. S'il a été généré par une IA, vérifiez que «status», «priority» et «role» utilisent des valeurs admises."),
+        Idioma::Aleman => format!("Die Datei hat nicht das erwartete Format ({contexto}): {origen}. Falls von einer KI erzeugt, prüfen Sie, ob «status», «priority» und «role» zulässige Werte nutzen."),
+        Idioma::Ruso => format!("Файл имеет непредвиденный формат ({contexto}): {origen}. Если он создан ИИ, проверьте допустимость значений полей «status», «priority» и «role»."),
+        Idioma::ChinoSimplificado => format!("文件格式不符合预期 ({contexto})：{origen}。如果是由 AI 生成的，请检查 «status»、«priority» 和 «role» 字段是否使用允许的值。"),
+    }
+}
+
+impl OperacionDeFormato {
+    /// Qué se estaba haciendo, en el idioma del usuario y con el archivo, si lo hay.
+    pub fn en(&self, idioma: Idioma) -> String {
+        let texto = match self {
+            OperacionDeFormato::SerializarProyecto => Texto::FormatoAlSerializarProyecto,
+            OperacionDeFormato::InterpretarMapa => Texto::FormatoAlInterpretarMapa,
+            OperacionDeFormato::SerializarRecuperacion => Texto::FormatoAlSerializarRecuperacion,
+            OperacionDeFormato::LeerRecuperacion => Texto::FormatoAlLeerRecuperacion,
+            OperacionDeFormato::LeerConfiguracionAgentes => {
+                Texto::FormatoAlLeerConfiguracionAgentes
+            }
+            OperacionDeFormato::GuardarConfiguracionAgentes => {
+                Texto::FormatoAlGuardarConfiguracionAgentes
+            }
+            OperacionDeFormato::SerializarPreferencias => Texto::FormatoAlSerializarPreferencias,
+            OperacionDeFormato::LeerIdentidadProyecto => Texto::FormatoAlLeerIdentidadProyecto,
+            OperacionDeFormato::GuardarIdentidadProyecto => {
+                Texto::FormatoAlGuardarIdentidadProyecto
+            }
+            OperacionDeFormato::InterpretarCambioExterno => {
+                Texto::FormatoAlInterpretarCambioExterno
+            }
+            OperacionDeFormato::LeerConfiguracionDelAgente(ruta) => {
+                return Texto::FormatoAlLeerConfiguracionDelAgente
+                    .en(idioma)
+                    .replacen("{}", &ruta.display().to_string(), 1);
+            }
+            OperacionDeFormato::GenerarConfiguracionDelAgente => {
+                Texto::FormatoAlGenerarConfiguracionDelAgente
+            }
+            OperacionDeFormato::SerializarExpedienteSesion => {
+                Texto::FormatoAlSerializarExpedienteSesion
+            }
+            OperacionDeFormato::SerializarEstadoSesion => Texto::FormatoAlSerializarEstadoSesion,
+            OperacionDeFormato::ValidarExpedienteSesion => Texto::FormatoAlValidarExpedienteSesion,
+            OperacionDeFormato::PrepararDatosDeNodo => Texto::FormatoAlPrepararDatosDeNodo,
+            OperacionDeFormato::PrepararDatosDeProyecto => Texto::FormatoAlPrepararDatosDeProyecto,
+            OperacionDeFormato::LeerReciboDevolucion(ruta) => {
+                return Texto::FormatoAlLeerReciboDevolucion.en(idioma).replacen(
+                    "{}",
+                    &ruta.display().to_string(),
+                    1,
+                );
+            }
+        };
+        texto.en(idioma).to_string()
+    }
+}
+
+impl NodoSenalado {
+    /// El nodo en el idioma del usuario: su identificador, o la palabra que dice que no lo hay.
+    pub fn en(&self, idioma: Idioma) -> String {
+        match self {
+            NodoSenalado::Id(id) => id.clone(),
+            NodoSenalado::Desconocido => Texto::NodoDesconocido.en(idioma).to_string(),
+            NodoSenalado::Ninguno => Texto::NodoNinguno.en(idioma).to_string(),
         }
     }
 }
@@ -6245,14 +7622,17 @@ impl FalloEstructural {
                 Idioma::Ruso => format!("объявленный корневой узел ({root_id}) отсутствует среди узлов карты"),
                 Idioma::ChinoSimplificado => format!("声明的根节点 ({root_id}) 在导图节点中不存在"),
             },
-            FalloEstructural::HijoInexistente { padre, hijo } => match idioma {
-                Idioma::Espanol => format!("el nodo {padre} declara un hijo ({hijo}) que no existe"),
-                Idioma::Ingles => format!("node {padre} declares a child ({hijo}) that does not exist"),
-                Idioma::Frances => format!("le nœud {padre} déclare un enfant ({hijo}) qui n'existe pas"),
-                Idioma::Aleman => format!("Knoten {padre} deklariert ein untergeordnetes Element ({hijo}), das nicht existiert"),
-                Idioma::Ruso => format!("узел {padre} объявляет дочерний узел ({hijo}), который не существует"),
-                Idioma::ChinoSimplificado => format!("节点 {padre} 声明了不存在的子节点 ({hijo})"),
-            },
+            FalloEstructural::HijoInexistente { padre, hijo } => {
+                let padre = padre.en(idioma);
+                match idioma {
+                    Idioma::Espanol => format!("el nodo {padre} declara un hijo ({hijo}) que no existe"),
+                    Idioma::Ingles => format!("node {padre} declares a child ({hijo}) that does not exist"),
+                    Idioma::Frances => format!("le nœud {padre} déclare un enfant ({hijo}) qui n'existe pas"),
+                    Idioma::Aleman => format!("Knoten {padre} deklariert ein untergeordnetes Element ({hijo}), das nicht existiert"),
+                    Idioma::Ruso => format!("узел {padre} объявляет дочерний узел ({hijo}), который не существует"),
+                    Idioma::ChinoSimplificado => format!("节点 {padre} 声明了不存在的子节点 ({hijo})"),
+                }
+            }
             FalloEstructural::PadreInexistente { nodo, padre } => match idioma {
                 Idioma::Espanol => format!("el nodo {nodo} declara un padre ({padre}) que no existe"),
                 Idioma::Ingles => format!("node {nodo} declares a parent ({padre}) that does not exist"),
@@ -6269,14 +7649,17 @@ impl FalloEstructural {
                 Idioma::Ruso => format!("карта содержит цикл: к узлу {nodo} переходят дважды"),
                 Idioma::ChinoSimplificado => format!("导图包含循环：节点 {nodo} 被到达了两次"),
             },
-            FalloEstructural::NodosHuerfanos { cantidad, ejemplo } => match idioma {
-                Idioma::Espanol => format!("hay {cantidad} nodo(s) que no cuelgan de la raíz (por ejemplo {ejemplo})"),
-                Idioma::Ingles => format!("there are {cantidad} orphaned node(s) not attached to root (e.g. {ejemplo})"),
-                Idioma::Frances => format!("il y a {cantidad} nœud(s) orphelin(s) non rattaché(s) à la racine (ex. {ejemplo})"),
-                Idioma::Aleman => format!("es gibt {cantidad} verwaiste(n) Knoten, die nicht am Stamm hängen (z. B. {ejemplo})"),
-                Idioma::Ruso => format!("имеется {cantidad} изолированных узлов, не присоединённых к корню (например, {ejemplo})"),
-                Idioma::ChinoSimplificado => format!("有 {cantidad} 个未连接到根节点的孤立节点（例如 {ejemplo}）"),
-            },
+            FalloEstructural::NodosHuerfanos { cantidad, ejemplo } => {
+                let ejemplo = ejemplo.en(idioma);
+                match idioma {
+                    Idioma::Espanol => format!("hay {cantidad} nodo(s) que no cuelgan de la raíz (por ejemplo {ejemplo})"),
+                    Idioma::Ingles => format!("there are {cantidad} orphaned node(s) not attached to root (e.g. {ejemplo})"),
+                    Idioma::Frances => format!("il y a {cantidad} nœud(s) orphelin(s) non rattaché(s) à la racine (ex. {ejemplo})"),
+                    Idioma::Aleman => format!("es gibt {cantidad} verwaiste(n) Knoten, die nicht am Stamm hängen (z. B. {ejemplo})"),
+                    Idioma::Ruso => format!("имеется {cantidad} изолированных узлов, не присоединённых к корню (например, {ejemplo})"),
+                    Idioma::ChinoSimplificado => format!("有 {cantidad} 个未连接到根节点的孤立节点（例如 {ejemplo}）"),
+                }
+            }
             FalloEstructural::PosicionNoFinita { nodo } => match idioma {
                 Idioma::Espanol => format!("el nodo {nodo} tiene una posición no finita o no válida"),
                 Idioma::Ingles => format!("node {nodo} has an invalid or non-finite position"),
@@ -6309,14 +7692,17 @@ impl FalloEstructural {
                 Idioma::Ruso => format!("корневой узел {root_id} указывает родителя {padre}, но корень не может иметь родителя"),
                 Idioma::ChinoSimplificado => format!("根节点 {root_id} 声明了父节点 {padre}，但根节点不能有父节点"),
             },
-            FalloEstructural::PadreNoReciproco { nodo, padre } => match idioma {
-                Idioma::Espanol => format!("el nodo {nodo} declara como padre a {padre}, pero ese padre no lo incluye en sus hijos"),
-                Idioma::Ingles => format!("node {nodo} declares parent {padre}, but that parent does not list it as a child"),
-                Idioma::Frances => format!("le nœud {nodo} déclare le parent {padre}, mais ce parent ne l'inclut pas dans ses enfants"),
-                Idioma::Aleman => format!("Knoten {nodo} deklariert {padre} als Elternknoten, aber dieser führt ihn nicht als Kind"),
-                Idioma::Ruso => format!("узел {nodo} объявляет родителем {padre}, но родитель не содержит его в списке детей"),
-                Idioma::ChinoSimplificado => format!("节点 {nodo} 声明父节点为 {padre}，但该父节点未将其列为子节点"),
-            },
+            FalloEstructural::PadreNoReciproco { nodo, padre } => {
+                let padre = padre.en(idioma);
+                match idioma {
+                    Idioma::Espanol => format!("el nodo {nodo} declara como padre a {padre}, pero ese padre no lo incluye en sus hijos"),
+                    Idioma::Ingles => format!("node {nodo} declares parent {padre}, but that parent does not list it as a child"),
+                    Idioma::Frances => format!("le nœud {nodo} déclare le parent {padre}, mais ce parent ne l'inclut pas dans ses enfants"),
+                    Idioma::Aleman => format!("Knoten {nodo} deklariert {padre} als Elternknoten, aber dieser führt ihn nicht als Kind"),
+                    Idioma::Ruso => format!("узел {nodo} объявляет родителем {padre}, но родитель не содержит его в списке детей"),
+                    Idioma::ChinoSimplificado => format!("节点 {nodo} 声明父节点为 {padre}，但该父节点未将其列为子节点"),
+                }
+            }
             FalloEstructural::HijoNoReciproco { padre, hijo } => match idioma {
                 Idioma::Espanol => format!("el padre {padre} declara como hijo a {hijo}, pero el hijo no apunta a él como su padre"),
                 Idioma::Ingles => format!("parent {padre} declares child {hijo}, but child does not point to it as parent"),
@@ -6547,6 +7933,155 @@ impl MotivoEntradaInvalida {
     }
 }
 
+impl MotivoAgenteNoDisponible {
+    /// Traduce el motivo por el que no se puede usar el agente al idioma seleccionado.
+    pub fn en(&self, idioma: Idioma) -> String {
+        match self {
+            MotivoAgenteNoDisponible::SinConsolaNiMcp => match idioma {
+                Idioma::Espanol => {
+                    "el agente no tiene consola ni conexión MCP disponibles".to_string()
+                }
+                Idioma::Ingles => {
+                    "the agent has no console or MCP connection available".to_string()
+                }
+                Idioma::Frances => {
+                    "l'agent n'a ni console ni connexion MCP disponibles".to_string()
+                }
+                Idioma::Aleman => {
+                    "der Agent hat weder eine Konsole noch eine MCP-Verbindung".to_string()
+                }
+                Idioma::Ruso => "у агента нет ни консоли, ни подключения MCP".to_string(),
+                Idioma::ChinoSimplificado => "该代理没有可用的控制台或 MCP 连接".to_string(),
+            },
+            MotivoAgenteNoDisponible::ConsolaNoCompatible => match idioma {
+                Idioma::Espanol => {
+                    "el producto seleccionado no ofrece una consola compatible".to_string()
+                }
+                Idioma::Ingles => {
+                    "the selected product does not offer a compatible console".to_string()
+                }
+                Idioma::Frances => {
+                    "le produit sélectionné ne propose pas de console compatible".to_string()
+                }
+                Idioma::Aleman => {
+                    "das gewählte Produkt bietet keine kompatible Konsole".to_string()
+                }
+                Idioma::Ruso => {
+                    "выбранный продукт не предоставляет совместимую консоль".to_string()
+                }
+                Idioma::ChinoSimplificado => "所选产品不提供兼容的控制台".to_string(),
+            },
+            MotivoAgenteNoDisponible::SinConsola => match idioma {
+                Idioma::Espanol => "el agente no tiene una consola disponible".to_string(),
+                Idioma::Ingles => "the agent has no console available".to_string(),
+                Idioma::Frances => "l'agent n'a pas de console disponible".to_string(),
+                Idioma::Aleman => "der Agent hat keine verfügbare Konsole".to_string(),
+                Idioma::Ruso => "у агента нет доступной консоли".to_string(),
+                Idioma::ChinoSimplificado => "该代理没有可用的控制台".to_string(),
+            },
+            MotivoAgenteNoDisponible::ConsolaNoEsUnArchivo { ruta } => match idioma {
+                Idioma::Espanol => {
+                    format!("la ruta de la consola no es un archivo: {}", ruta.display())
+                }
+                Idioma::Ingles => format!("the console path is not a file: {}", ruta.display()),
+                Idioma::Frances => format!(
+                    "le chemin de la console n'est pas un fichier : {}",
+                    ruta.display()
+                ),
+                Idioma::Aleman => format!("der Konsolenpfad ist keine Datei: {}", ruta.display()),
+                Idioma::Ruso => format!("путь к консоли не является файлом: {}", ruta.display()),
+                Idioma::ChinoSimplificado => format!("控制台路径不是文件：{}", ruta.display()),
+            },
+            MotivoAgenteNoDisponible::ConsolaCambiada { ruta } => match idioma {
+                Idioma::Espanol => format!(
+                    "la consola {} cambió después de mostrar la vista previa",
+                    ruta.display()
+                ),
+                Idioma::Ingles => format!(
+                    "the console {} changed after the preview was shown",
+                    ruta.display()
+                ),
+                Idioma::Frances => format!(
+                    "la console {} a changé après l'affichage de l'aperçu",
+                    ruta.display()
+                ),
+                Idioma::Aleman => format!(
+                    "die Konsole {} hat sich nach der Vorschau geändert",
+                    ruta.display()
+                ),
+                Idioma::Ruso => format!(
+                    "консоль {} изменилась после показа предпросмотра",
+                    ruta.display()
+                ),
+                Idioma::ChinoSimplificado => {
+                    format!("控制台 {} 在显示预览后发生了变化", ruta.display())
+                }
+            },
+            MotivoAgenteNoDisponible::ConsolaAbiertaSinEspera => match idioma {
+                Idioma::Espanol => "la consola del agente sigue abierta, pero el agente no está esperando encargos; termina o cierra esa consola y vuelve a enviar".to_string(),
+                Idioma::Ingles => "the agent's console is still open, but the agent is not waiting for tasks; finish or close that console and send again".to_string(),
+                Idioma::Frances => "la console de l'agent est toujours ouverte, mais l'agent n'attend pas de tâches ; terminez ou fermez cette console et renvoyez".to_string(),
+                Idioma::Aleman => "die Konsole des Agenten ist noch geöffnet, aber der Agent wartet nicht auf Aufträge; beenden oder schließen Sie diese Konsole und senden Sie erneut".to_string(),
+                Idioma::Ruso => "консоль агента всё ещё открыта, но агент не ждёт заданий; завершите или закройте эту консоль и отправьте снова".to_string(),
+                Idioma::ChinoSimplificado => "代理的控制台仍然打开，但代理没有在等待任务；请完成或关闭该控制台后再发送".to_string(),
+            },
+            #[cfg(unix)]
+            MotivoAgenteNoDisponible::SinTerminal => match idioma {
+                Idioma::Espanol => "no hay ninguna terminal compatible instalada".to_string(),
+                Idioma::Ingles => "no compatible terminal is installed".to_string(),
+                Idioma::Frances => "aucun terminal compatible n'est installé".to_string(),
+                Idioma::Aleman => "es ist kein kompatibles Terminal installiert".to_string(),
+                Idioma::Ruso => "не установлен совместимый терминал".to_string(),
+                Idioma::ChinoSimplificado => "未安装兼容的终端".to_string(),
+            },
+            #[cfg(unix)]
+            MotivoAgenteNoDisponible::TerminalNoAdmitida { terminal } => match idioma {
+                Idioma::Espanol => format!("la terminal {} no está admitida", terminal.display()),
+                Idioma::Ingles => format!("the terminal {} is not supported", terminal.display()),
+                Idioma::Frances => format!(
+                    "le terminal {} n'est pas pris en charge",
+                    terminal.display()
+                ),
+                Idioma::Aleman => {
+                    format!("das Terminal {} wird nicht unterstützt", terminal.display())
+                }
+                Idioma::Ruso => format!("терминал {} не поддерживается", terminal.display()),
+                Idioma::ChinoSimplificado => format!("不支持终端 {}", terminal.display()),
+            },
+        }
+    }
+}
+
+impl MotivoSesionInvalida {
+    /// Traduce el motivo por el que no se puede usar la sesión al idioma seleccionado.
+    pub fn en(&self, idioma: Idioma) -> String {
+        match self {
+            MotivoSesionInvalida::ExpedienteAlterado => match idioma {
+                Idioma::Espanol => {
+                    "el expediente de la sesión no es el que preparó MMCelt".to_string()
+                }
+                Idioma::Ingles => "the session record is not the one MMCelt prepared".to_string(),
+                Idioma::Frances => {
+                    "le dossier de session n'est pas celui préparé par MMCelt".to_string()
+                }
+                Idioma::Aleman => {
+                    "die Sitzungsakte ist nicht die von MMCelt vorbereitete".to_string()
+                }
+                Idioma::Ruso => "файл сеанса не тот, что подготовил MMCelt".to_string(),
+                Idioma::ChinoSimplificado => "会话记录不是 MMCelt 准备的那份".to_string(),
+            },
+            MotivoSesionInvalida::NoEsUnMapa => match idioma {
+                Idioma::Espanol => "no es un archivo de mapa".to_string(),
+                Idioma::Ingles => "it is not a map file".to_string(),
+                Idioma::Frances => "ce n'est pas un fichier de carte".to_string(),
+                Idioma::Aleman => "es ist keine Map-Datei".to_string(),
+                Idioma::Ruso => "это не файл карты".to_string(),
+                Idioma::ChinoSimplificado => "不是导图文件".to_string(),
+            },
+        }
+    }
+}
+
 impl ClaveError {
     /// Traduce la clave de error al idioma seleccionado.
     pub fn en(&self, idioma: Idioma) -> String {
@@ -6567,14 +8102,9 @@ impl ClaveError {
                 Idioma::Ruso => format!("Не удалось сохранить в «{}»: {origen}. Убедитесь, что папка существует и у вас есть права на запись.", ruta.display()),
                 Idioma::ChinoSimplificado => format!("无法保存到 «{}»：{origen}。请检查文件夹是否存在且您具有写入权限。", ruta.display()),
             },
-            ClaveError::Formato { contexto, origen } => match idioma {
-                Idioma::Espanol => format!("El archivo no tiene el formato esperado ({contexto}): {origen}. Si lo ha generado una IA, revisa que los campos «status», «priority» y «role» usen los valores admitidos."),
-                Idioma::Ingles => format!("The file does not have the expected format ({contexto}): {origen}. If generated by an AI, verify that «status», «priority» and «role» use accepted values."),
-                Idioma::Frances => format!("Le fichier n'a pas le format attendu ({contexto}) : {origen}. S'il a été généré par une IA, vérifiez que «status», «priority» et «role» utilisent des valeurs admises."),
-                Idioma::Aleman => format!("Die Datei hat nicht das erwartete Format ({contexto}): {origen}. Falls von einer KI erzeugt, prüfen Sie, ob «status», «priority» und «role» zulässige Werte nutzen."),
-                Idioma::Ruso => format!("Файл имеет непредвиденный формат ({contexto}): {origen}. Если он создан ИИ, проверьте допустимость значений полей «status», «priority» и «role»."),
-                Idioma::ChinoSimplificado => format!("文件格式不符合预期 ({contexto})：{origen}。如果是由 AI 生成的，请检查 «status»、«priority» 和 «role» 字段是否使用允许的值。"),
-            },
+            ClaveError::Formato { operacion, origen } => {
+                mensaje_de_formato(&operacion.en(idioma), origen, idioma)
+            }
             ClaveError::EstructuraInvalida(fallo) => {
                 let desc = fallo.en(idioma);
                 match idioma {
@@ -6664,6 +8194,28 @@ impl ClaveError {
                 Idioma::Ruso => format!("Не удалось отслеживать «{}»: {origen}. Убедитесь, что папка существует и остаётся доступной.", ruta.display()),
                 Idioma::ChinoSimplificado => format!("无法监视 «{}»：{origen}。请检查文件夹是否存在且可用。", ruta.display()),
             },
+            ClaveError::AgenteNoDisponible(motivo) => {
+                let mot = motivo.en(idioma);
+                match idioma {
+                    Idioma::Espanol => format!("No se puede iniciar el agente: {mot}."),
+                    Idioma::Ingles => format!("Cannot start the agent: {mot}."),
+                    Idioma::Frances => format!("Impossible de lancer l'agent : {mot}."),
+                    Idioma::Aleman => format!("Der Agent kann nicht gestartet werden: {mot}."),
+                    Idioma::Ruso => format!("Не удаётся запустить агента: {mot}."),
+                    Idioma::ChinoSimplificado => format!("无法启动代理：{mot}。"),
+                }
+            }
+            ClaveError::SesionInvalida { ruta, motivo } => {
+                let mot = motivo.en(idioma);
+                match idioma {
+                    Idioma::Espanol => format!("No se puede usar la sesión «{}»: {mot}. Vuelve a preparar el envío.", ruta.display()),
+                    Idioma::Ingles => format!("Cannot use the session «{}»: {mot}. Prepare the send again.", ruta.display()),
+                    Idioma::Frances => format!("Impossible d'utiliser la session «{}» : {mot}. Préparez à nouveau l'envoi.", ruta.display()),
+                    Idioma::Aleman => format!("Die Sitzung «{}» kann nicht verwendet werden: {mot}. Bereiten Sie das Senden erneut vor.", ruta.display()),
+                    Idioma::Ruso => format!("Невозможно использовать сеанс «{}»: {mot}. Подготовьте отправку заново.", ruta.display()),
+                    Idioma::ChinoSimplificado => format!("无法使用会话 «{}»：{mot}。请重新准备发送。", ruta.display()),
+                }
+            }
             ClaveError::ComprobacionDeVersion { detalle } => match idioma {
                 Idioma::Espanol => format!("No se pudo comprobar si hay una versión nueva: {detalle}."),
                 Idioma::Ingles => format!("Could not check for a new version: {detalle}."),
@@ -6671,6 +8223,14 @@ impl ClaveError {
                 Idioma::Aleman => format!("Es konnte nicht geprüft werden, ob es eine neue Version gibt: {detalle}."),
                 Idioma::Ruso => format!("Не удалось проверить наличие новой версии: {detalle}."),
                 Idioma::ChinoSimplificado => format!("无法检查是否有新版本：{detalle}。"),
+            },
+            ClaveError::ConfianzaDeCodexEscritaAMano { carpeta } => match idioma {
+                Idioma::Espanol => format!("La configuración de Codex ya dice si confía en la carpeta «{carpeta}», pero escrita a mano de una forma que MMCelt no cambia. MMCelt no ha modificado nada: si quieres que Codex confíe en la carpeta, cambia su trust_level a mano en el config.toml de Codex."),
+                Idioma::Ingles => format!("The Codex configuration already says whether it trusts the folder «{carpeta}», but written by hand in a way MMCelt does not change. MMCelt has not modified anything: if you want Codex to trust the folder, change its trust_level by hand in the Codex config.toml."),
+                Idioma::Frances => format!("La configuration de Codex indique déjà s'il fait confiance au dossier «{carpeta}», mais écrite à la main d'une façon que MMCelt ne modifie pas. MMCelt n'a rien modifié : si vous voulez que Codex fasse confiance au dossier, changez son trust_level à la main dans le config.toml de Codex."),
+                Idioma::Aleman => format!("Die Konfiguration von Codex legt bereits fest, ob es dem Ordner «{carpeta}» vertraut, aber von Hand in einer Form geschrieben, die MMCelt nicht ändert. MMCelt hat nichts geändert: Wenn Codex dem Ordner vertrauen soll, ändern Sie dessen trust_level von Hand in der config.toml von Codex."),
+                Idioma::Ruso => format!("В конфигурации Codex уже указано, доверяет ли он папке «{carpeta}», но это записано вручную в форме, которую MMCelt не изменяет. MMCelt ничего не изменил: если вы хотите, чтобы Codex доверял папке, измените её trust_level вручную в файле config.toml Codex."),
+                Idioma::ChinoSimplificado => format!("Codex 的配置中已写明是否信任文件夹 «{carpeta}»，但它是以 MMCelt 不会修改的方式手动写入的。MMCelt 未做任何修改：如果希望 Codex 信任该文件夹，请在 Codex 的 config.toml 中手动修改它的 trust_level。"),
             },
         }
     }
@@ -6687,6 +8247,1683 @@ impl ClaveError {
 /// - `rotulo`: el rótulo tal cual sale de [`Texto::en`].
 pub fn sin_dos_puntos(rotulo: &str) -> &str {
     rotulo.trim_end_matches(|c: char| c == ':' || c == '：' || c.is_whitespace())
+}
+
+// ============================================================================
+// Textos que el servidor MCP dirige al agente de IA
+// ============================================================================
+
+/// Lo que el servidor MCP le dice al agente de IA, en el idioma de la persona.
+///
+/// El agente trabaja para una persona que ha elegido un idioma en MMCelt, y lo que el servidor
+/// le cuenta —el saludo, las descripciones de las herramientas, los rechazos y los avisos— acaba
+/// casi siempre delante de esa persona, citado por el agente. Si cada respuesta mezclara
+/// idiomas, la persona recibiría la mitad de las explicaciones en una lengua que no ha elegido.
+///
+/// # Qué no se traduce
+///
+/// Dentro de cada traducción se conservan tal cual los nombres de las herramientas
+/// (`mmcelt_read_mindmap`…), las claves JSON (`file_path`, `node_updates`…), los valores
+/// canónicos de las enumeraciones (`EnProgreso`, `IdeaCentral`, `Dependencia`…), la variable
+/// `MMCELT_WORKSPACE`, la carpeta `.mmcelt` y el valor `true`. Son contrato: el agente tiene que
+/// poder copiarlos en su siguiente llamada.
+///
+/// # Marcadores
+///
+/// Los datos variables entran por marcadores con nombre (`{ruta}`, `{id}`…), idénticos en los
+/// seis idiomas, y solo [`componer_para_el_agente`] los sustituye. Un marcador con nombre deja
+/// que cada idioma coloque el dato donde su gramática lo pida.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextoAgente {
+    // --- Catálogo de herramientas (`tools/list`) ---
+    /// Ayuda común al campo `file_path` de las herramientas que reciben una ruta. Es una sola
+    /// porque una explicación de dónde puede escribir un agente no puede decir cosas distintas
+    /// según la herramienta por la que se pregunte.
+    CatalogoAyudaCampoRuta,
+    /// Descripción de `mmcelt_workspace_info`.
+    CatalogoInformacionDelEspacio,
+    /// Descripción de `mmcelt_create_mindmap`.
+    CatalogoCrearMapa,
+    /// Campo `agent_name` de `mmcelt_create_mindmap`.
+    CatalogoNombreDelAgenteQueCrea,
+    /// Campo `work_finished`, igual en las dos herramientas que escriben un mapa.
+    CatalogoTrabajoTerminado,
+    /// Campo `title` de `mmcelt_create_mindmap`.
+    CatalogoTituloDelProyecto,
+    /// Campo `creator_vision`.
+    CatalogoVisionDelCreador,
+    /// Campo `project_goals`.
+    CatalogoObjetivosDelProyecto,
+    /// Campo `target_audience`.
+    CatalogoPublicoObjetivo,
+    /// Campo `mindmap_data`.
+    CatalogoDatosDelMapa,
+    /// Campo `mindmap_data.root_node`.
+    CatalogoNodoRaiz,
+    /// Campo `mindmap_data.cross_connections`.
+    CatalogoConexionesAlCrear,
+    /// Descripción de `mmcelt_read_mindmap`.
+    CatalogoLeerMapa,
+    /// Descripción de `mmcelt_get_human_feedback`.
+    CatalogoCorreccionesHumanas,
+    /// Descripción de `mmcelt_sync_ai_progress`.
+    CatalogoSincronizar,
+    /// Campo `agent_name` de `mmcelt_sync_ai_progress`.
+    CatalogoNombreDelAgenteQueModifica,
+    /// Campo `node_updates`.
+    CatalogoActualizacionesDeNodos,
+    /// Campo `node_updates[].id`.
+    CatalogoIdDelNodo,
+    /// Campo `node_updates[].title`.
+    CatalogoTituloDelNodo,
+    /// Campo `node_updates[].parent_id`.
+    CatalogoIdDelPadre,
+    /// Campo `node_updates[].parent_title`.
+    CatalogoTituloDelPadre,
+    /// Campo `node_updates[].status`: los valores canónicos del estado.
+    CatalogoEstadoDelNodo,
+    /// Campo `node_updates[].priority`: los valores canónicos de la prioridad.
+    CatalogoPrioridadDelNodo,
+    /// Campo `node_updates[].role`: los valores canónicos del rol.
+    CatalogoRolDelNodo,
+    /// Campo `node_updates[].tags`.
+    CatalogoEtiquetasDelNodo,
+    /// Campo `node_updates[].file_path`.
+    CatalogoRutaDeCodigoDelNodo,
+    /// Campo `node_updates[].new_title`: renombra el nodo señalado por `id`.
+    CatalogoNuevoTituloDelNodo,
+    /// Campo `node_updates[].remove_tags`.
+    CatalogoEtiquetasQueQuitar,
+    /// Campo `node_updates[].delete`.
+    CatalogoBorrarElNodo,
+    /// Campo `cross_connections` de `mmcelt_sync_ai_progress`.
+    CatalogoConexionesAlSincronizar,
+    /// Campo `cross_connections[].from_id`.
+    CatalogoIdDeOrigen,
+    /// Campo `cross_connections[].to_id`.
+    CatalogoIdDeDestino,
+    /// Campo `cross_connections[].from_title`.
+    CatalogoTituloDeOrigen,
+    /// Campo `cross_connections[].to_title`.
+    CatalogoTituloDeDestino,
+    /// Campo `cross_connections[].label`.
+    CatalogoMotivoDeLaRelacion,
+    /// Campo `cross_connections[].relation_type`: los valores canónicos de la relación.
+    CatalogoTipoDeRelacion,
+    /// Descripción de `mmcelt_export_ai_markdown`.
+    CatalogoExportarMarkdown,
+
+    // --- Saludo (`initialize`) ---
+    /// Recorrido recomendado por las herramientas; se inserta en los dos saludos.
+    SaludoRecorrido,
+    /// Saludo con carpeta autorizada. Marcadores: `{carpeta}`, `{recorrido}`.
+    SaludoConCarpeta,
+    /// Saludo sin carpeta definida. Marcadores: `{variable}`, `{menu}`, `{opcion}`,
+    /// `{recorrido}`; `{menu}` y `{opcion}` son los rótulos de la interfaz en el mismo idioma.
+    SaludoSinCarpeta,
+
+    // --- Llamada a una herramienta (`tools/call`) ---
+    /// Falta el nombre de la herramienta.
+    LlamadaSinNombre,
+    /// `arguments` no es un objeto.
+    ArgumentosNoSonUnObjeto,
+    /// No se pudo convertir el resultado en texto. Marcador: `{error}`.
+    RespuestaNoComponible,
+    /// Los argumentos no se pudieron deserializar. Marcador: `{error}`, el detalle de serde.
+    ArgumentosNoValidos,
+    /// Herramienta que no existe. Marcador: `{nombre}`.
+    HerramientaDesconocida,
+    /// Una actualización de nodo sin `id` ni `title`. Marcador: `{numero}`, contado desde uno.
+    ActualizacionSinIdentidad,
+    /// El origen de una conexión sin identidad. Marcador: `{numero}`, contado desde uno.
+    OrigenDeConexionSinIdentidad,
+    /// El destino de una conexión sin identidad. Marcador: `{numero}`, contado desde uno.
+    DestinoDeConexionSinIdentidad,
+    /// Una actualización con `new_title` y sin `id`. Marcador: `{numero}`, contado desde uno.
+    NuevoTituloSinId,
+    /// Una actualización con `new_title` vacío. Marcador: `{numero}`, contado desde uno.
+    NuevoTituloVacio,
+    /// Una etiqueta que está a la vez en `tags` y en `remove_tags`. Marcadores: `{numero}`,
+    /// contado desde uno, y `{etiqueta}`.
+    EtiquetaParaAnadirYQuitar,
+    /// Una actualización con `delete` y sin `id`. Marcador: `{numero}`, contado desde uno.
+    BorradoSinId,
+    /// Una actualización con `delete` y otros cambios. Marcador: `{numero}`, contado desde uno.
+    BorradoConOtrosCampos,
+
+    // --- Inventario y lectura ---
+    /// Instrucciones que acompañan al inventario de `mmcelt_workspace_info`.
+    InstruccionesDelInventario,
+    /// Título que se muestra de un nodo que no lo tiene.
+    SinTitulo,
+    /// Un identificador que no es un UUID. Marcadores: `{campo}`, `{valor}`.
+    IdentificadorNoValido,
+    /// Un UUID que no está en el mapa. Marcador: `{id}`.
+    IdentificadorInexistente,
+    /// Un UUID cuyo nodo no lleva el título que lo acompaña. Marcadores: `{id}`,
+    /// `{titulo_real}`, `{titulo}`.
+    IdentificadorDeOtroTitulo,
+    /// Un título que llevan varios nodos. Marcadores: `{titulo}`, `{cuantos}`, `{campo}`,
+    /// `{candidatos}`.
+    TituloAmbiguo,
+    /// Nombre que se da al destino cuando la ruta no tiene nombre de archivo.
+    ElDestino,
+    /// El destino de un mapa nuevo es un archivo ajeno. Marcador: `{nombre}`.
+    ArchivoAjenoNoEsUnMapa,
+    /// El destino tiene nodos supervisados por la persona. Marcador: `{nodos}`.
+    MapaConNodosSupervisados,
+    /// El destino tiene nodos escritos por la persona. Marcador: `{nodos}`.
+    MapaConNodosDeLaPersona,
+    /// La ruta llegó vacía.
+    RutaVacia,
+    /// El título del proyecto llegó vacío.
+    TituloDelProyectoVacio,
+    /// Autor del mapa y modelo del recibo cuando el agente no dice su nombre. Es un dato que
+    /// se guarda en el mapa, en el idioma de la persona que lo verá.
+    AutorPorDefecto,
+    /// Mapa creado. Marcadores: `{ruta}`, `{ruta_md}`.
+    MapaCreado,
+    /// Fallo al serializar el mapa. Marcador: `{error}`.
+    NoSePudoSerializar,
+    /// El archivo pedido no existe. Marcador: `{ruta}`.
+    ArchivoNoEncontrado,
+    /// Fallo al leer un documento. Marcador: `{error}`.
+    NoSePudoLeer,
+    /// Instrucciones que acompañan a las correcciones de la persona.
+    InstruccionesDeLasCorrecciones,
+
+    // --- Sincronización ---
+    /// Valor de enumeración no reconocido en un nodo. Marcadores: `{campo}` (la clave JSON),
+    /// `{valor}`, `{titulo}`.
+    ValorNoReconocidoEnNodo,
+    /// El mapa ya tiene el máximo de nodos. Marcador: `{maximo}`.
+    MapaEnElMaximoDeNodos,
+    /// Nombre que se da a un extremo de conexión que no se indicó.
+    SinIndicar,
+    /// Conexión con un extremo ausente. Marcadores: `{origen}`, `{destino}`.
+    ConexionSinExtremo,
+    /// Conexión de un nodo consigo mismo. Marcadores: `{origen}`, `{destino}`.
+    ConexionConsigoMismo,
+    /// Conexión con un extremo descartado. Marcadores: `{origen}`, `{destino}`.
+    ConexionConExtremoDescartado,
+    /// Valor de enumeración no reconocido en una conexión. Marcadores: `{campo}`, `{valor}`,
+    /// `{origen}`, `{destino}`.
+    ValorNoReconocidoEnConexion,
+    /// Conexión que ya estaba en el mapa. Marcadores: `{origen}`, `{destino}`.
+    ConexionDuplicada,
+    /// Conexión que el modelo rechazó. Marcadores: `{origen}`, `{destino}`.
+    ConexionRechazadaPorElMapa,
+    /// Un nodo resuelto que desaparece antes de escribir. Marcador: `{id}`.
+    NodoAusenteAlSincronizar,
+    /// Primera frase del mensaje de sincronización. Marcador: `{actualizaciones}`.
+    SincronizacionResumen,
+    /// Frase añadida al mensaje si se crearon conexiones. Marcador: `{conexiones}`.
+    ///
+    /// Esta y las tres siguientes se encadenan detrás del resumen, así que llevan delante el
+    /// espacio que separa frases en cada idioma; en chino no lo llevan.
+    SincronizacionConexionesAnadidas,
+    /// Frase añadida si hubo conexiones rechazadas. Marcador: `{lista}`.
+    SincronizacionConexionesNoCreadas,
+    /// Frase añadida si hubo padres que no existían. Marcador: `{lista}`.
+    SincronizacionPadresNoEncontrados,
+    /// Frase añadida si hubo valores no reconocidos. Marcador: `{lista}`.
+    SincronizacionValoresNoReconocidos,
+    /// Se pidió borrar la raíz del mapa. Marcador: `{titulo}`.
+    BorradoDeLaRaiz,
+    /// Se pidió borrar un nodo con hijos. Marcadores: `{titulo}`, `{hijos}`.
+    BorradoDeNodoConHijos,
+    /// Se pidió borrar un nodo que no es solo de la IA. Marcador: `{titulo}`.
+    BorradoDeNodoAjeno,
+
+    // --- Exportación ---
+    /// El destino de la exportación es un Markdown ajeno. Marcador: `{nombre}`.
+    MarkdownAjeno,
+    /// Markdown exportado. Marcador: `{ruta}`.
+    MarkdownExportado,
+
+    // --- Sobre JSON-RPC ---
+    /// Método que el servidor no ofrece. Marcador: `{metodo}`.
+    MetodoNoSoportado,
+    /// La respuesta no se pudo convertir a JSON.
+    RespuestaNoConvertible,
+    /// La petición supera el tope de tamaño. Marcador: `{limite}`.
+    PeticionDemasiadoGrande,
+    /// El `id` del sobre no es texto, número ni nulo.
+    IdentificadorJsonRpcNoValido,
+    /// El `jsonrpc` del sobre falta o no vale la versión. Marcador: `{version}`.
+    VersionJsonRpcNoValida,
+    /// El `method` del sobre falta o no es texto.
+    MetodoJsonRpcNoValido,
+    /// El texto es JSON pero no un objeto de petición. Marcador: `{error}`.
+    PeticionNoEsUnObjeto,
+    /// El texto no es JSON. Marcador: `{error}`.
+    JsonMalFormado,
+
+    // --- Seguridad de rutas ---
+    /// No hay carpeta de trabajo definida. Marcadores: `{variable}`, `{menu}`, `{opcion}`.
+    EspacioSinDefinir,
+    /// La carpeta de trabajo no existe. Marcadores: `{carpeta}`, `{variable}`.
+    EspacioInexistente,
+    /// La carpeta de trabajo no se pudo resolver. Marcadores: `{carpeta}`, `{error}`.
+    EspacioIrresoluble,
+    /// La carpeta conserva la identidad de otro sitio.
+    IdentidadDeOtroEmplazamiento,
+    /// El mapa queda fuera del proyecto activo.
+    MapaFueraDelProyecto,
+    /// No se pudo serializar el recibo. Marcador: `{error}`.
+    ReciboNoCreado,
+    /// Ninguna carpeta de la ruta existe.
+    RutaSinAntepasado,
+    /// La ruta resuelta cae fuera del espacio.
+    RutaFueraDelEspacio,
+    /// La ruta entra en la carpeta `.mmcelt`.
+    CarpetaDeControlReservada,
+    /// Una escritura entra en la carpeta visible de la persona. Marcador: `{carpeta}`, el
+    /// nombre tal como lo escribió el agente.
+    CarpetaParaPersonasReservada,
+    /// La ruta contiene `..`.
+    RutaQueSubeDeCarpeta,
+    /// Un nombre de la ruta lleva dos puntos.
+    NombreConDosPuntos,
+    /// Un nombre acaba en punto o espacio, o es solo puntos.
+    NombreIngobernable,
+    /// Extensión no admitida para el uso. Marcadores: `{extension}`, `{admitidas}`.
+    ExtensionNoPermitida,
+    /// Fallo al crear la copia de seguridad. Marcador: `{error}`.
+    CopiaDeSeguridadNoCreada,
+    /// Fallo al crear la carpeta destino. Marcador: `{error}`.
+    CarpetaDestinoNoCreada,
+    /// Fallo al escribir el archivo. Marcador: `{error}`.
+    ArchivoNoEscrito,
+
+    // --- Fuera del servidor MCP ---
+    /// Instrucción maestra que la persona copia y pega en un modelo de IA para que le devuelva
+    /// el mapa en el JSON que MMCelt importa. Se muestra en la ventana del prompt maestro.
+    ///
+    /// Las llaves del JSON de ejemplo van escritas como marcadores `{llave_abierta}` y
+    /// `{llave_cerrada}`: una llave suelta abriría un falso marcador que encerraría los valores
+    /// de ejemplo, y esos valores sí se traducen. Las claves JSON y los valores canónicos se
+    /// conservan tal cual en los seis idiomas.
+    PromptMaestro,
+    /// Mensaje con el que se abre la consola de un agente para que lea su expediente de inicio.
+    /// Marcador: `{referencia}`, la ruta relativa de las instrucciones completas del envío.
+    OrdenDeInicioPorConsola,
+    /// Título de un mapa que llega de una IA sin título. Queda como dato del mapa.
+    TituloPorDefectoDeUnMapaDeIa,
+    /// Autor de un mapa que llega de una IA sin autor. Queda como dato del mapa.
+    AutorPorDefectoDeUnMapaDeIa,
+    /// Título de un mapa importado de un esquema de títulos y viñetas. Queda como dato del mapa.
+    TituloPorDefectoDeUnEsquemaImportado,
+}
+
+impl TextoAgente {
+    /// Todos los textos, para que las pruebas recorran el catálogo entero en cada idioma.
+    #[cfg(test)]
+    pub const TODOS: [TextoAgente; 121] = [
+        TextoAgente::CatalogoAyudaCampoRuta,
+        TextoAgente::CatalogoInformacionDelEspacio,
+        TextoAgente::CatalogoCrearMapa,
+        TextoAgente::CatalogoNombreDelAgenteQueCrea,
+        TextoAgente::CatalogoTrabajoTerminado,
+        TextoAgente::CatalogoTituloDelProyecto,
+        TextoAgente::CatalogoVisionDelCreador,
+        TextoAgente::CatalogoObjetivosDelProyecto,
+        TextoAgente::CatalogoPublicoObjetivo,
+        TextoAgente::CatalogoDatosDelMapa,
+        TextoAgente::CatalogoNodoRaiz,
+        TextoAgente::CatalogoConexionesAlCrear,
+        TextoAgente::CatalogoLeerMapa,
+        TextoAgente::CatalogoCorreccionesHumanas,
+        TextoAgente::CatalogoSincronizar,
+        TextoAgente::CatalogoNombreDelAgenteQueModifica,
+        TextoAgente::CatalogoActualizacionesDeNodos,
+        TextoAgente::CatalogoIdDelNodo,
+        TextoAgente::CatalogoTituloDelNodo,
+        TextoAgente::CatalogoIdDelPadre,
+        TextoAgente::CatalogoTituloDelPadre,
+        TextoAgente::CatalogoEstadoDelNodo,
+        TextoAgente::CatalogoPrioridadDelNodo,
+        TextoAgente::CatalogoRolDelNodo,
+        TextoAgente::CatalogoEtiquetasDelNodo,
+        TextoAgente::CatalogoRutaDeCodigoDelNodo,
+        TextoAgente::CatalogoNuevoTituloDelNodo,
+        TextoAgente::CatalogoEtiquetasQueQuitar,
+        TextoAgente::CatalogoBorrarElNodo,
+        TextoAgente::CatalogoConexionesAlSincronizar,
+        TextoAgente::CatalogoIdDeOrigen,
+        TextoAgente::CatalogoIdDeDestino,
+        TextoAgente::CatalogoTituloDeOrigen,
+        TextoAgente::CatalogoTituloDeDestino,
+        TextoAgente::CatalogoMotivoDeLaRelacion,
+        TextoAgente::CatalogoTipoDeRelacion,
+        TextoAgente::CatalogoExportarMarkdown,
+        TextoAgente::SaludoRecorrido,
+        TextoAgente::SaludoConCarpeta,
+        TextoAgente::SaludoSinCarpeta,
+        TextoAgente::LlamadaSinNombre,
+        TextoAgente::ArgumentosNoSonUnObjeto,
+        TextoAgente::RespuestaNoComponible,
+        TextoAgente::ArgumentosNoValidos,
+        TextoAgente::HerramientaDesconocida,
+        TextoAgente::ActualizacionSinIdentidad,
+        TextoAgente::OrigenDeConexionSinIdentidad,
+        TextoAgente::DestinoDeConexionSinIdentidad,
+        TextoAgente::NuevoTituloSinId,
+        TextoAgente::NuevoTituloVacio,
+        TextoAgente::EtiquetaParaAnadirYQuitar,
+        TextoAgente::BorradoSinId,
+        TextoAgente::BorradoConOtrosCampos,
+        TextoAgente::InstruccionesDelInventario,
+        TextoAgente::SinTitulo,
+        TextoAgente::IdentificadorNoValido,
+        TextoAgente::IdentificadorInexistente,
+        TextoAgente::IdentificadorDeOtroTitulo,
+        TextoAgente::TituloAmbiguo,
+        TextoAgente::ElDestino,
+        TextoAgente::ArchivoAjenoNoEsUnMapa,
+        TextoAgente::MapaConNodosSupervisados,
+        TextoAgente::MapaConNodosDeLaPersona,
+        TextoAgente::RutaVacia,
+        TextoAgente::TituloDelProyectoVacio,
+        TextoAgente::AutorPorDefecto,
+        TextoAgente::MapaCreado,
+        TextoAgente::NoSePudoSerializar,
+        TextoAgente::ArchivoNoEncontrado,
+        TextoAgente::NoSePudoLeer,
+        TextoAgente::InstruccionesDeLasCorrecciones,
+        TextoAgente::ValorNoReconocidoEnNodo,
+        TextoAgente::MapaEnElMaximoDeNodos,
+        TextoAgente::SinIndicar,
+        TextoAgente::ConexionSinExtremo,
+        TextoAgente::ConexionConsigoMismo,
+        TextoAgente::ConexionConExtremoDescartado,
+        TextoAgente::ValorNoReconocidoEnConexion,
+        TextoAgente::ConexionDuplicada,
+        TextoAgente::ConexionRechazadaPorElMapa,
+        TextoAgente::NodoAusenteAlSincronizar,
+        TextoAgente::SincronizacionResumen,
+        TextoAgente::SincronizacionConexionesAnadidas,
+        TextoAgente::SincronizacionConexionesNoCreadas,
+        TextoAgente::SincronizacionPadresNoEncontrados,
+        TextoAgente::SincronizacionValoresNoReconocidos,
+        TextoAgente::BorradoDeLaRaiz,
+        TextoAgente::BorradoDeNodoConHijos,
+        TextoAgente::BorradoDeNodoAjeno,
+        TextoAgente::MarkdownAjeno,
+        TextoAgente::MarkdownExportado,
+        TextoAgente::MetodoNoSoportado,
+        TextoAgente::RespuestaNoConvertible,
+        TextoAgente::PeticionDemasiadoGrande,
+        TextoAgente::IdentificadorJsonRpcNoValido,
+        TextoAgente::VersionJsonRpcNoValida,
+        TextoAgente::MetodoJsonRpcNoValido,
+        TextoAgente::PeticionNoEsUnObjeto,
+        TextoAgente::JsonMalFormado,
+        TextoAgente::EspacioSinDefinir,
+        TextoAgente::EspacioInexistente,
+        TextoAgente::EspacioIrresoluble,
+        TextoAgente::IdentidadDeOtroEmplazamiento,
+        TextoAgente::MapaFueraDelProyecto,
+        TextoAgente::ReciboNoCreado,
+        TextoAgente::RutaSinAntepasado,
+        TextoAgente::RutaFueraDelEspacio,
+        TextoAgente::CarpetaDeControlReservada,
+        TextoAgente::CarpetaParaPersonasReservada,
+        TextoAgente::RutaQueSubeDeCarpeta,
+        TextoAgente::NombreConDosPuntos,
+        TextoAgente::NombreIngobernable,
+        TextoAgente::ExtensionNoPermitida,
+        TextoAgente::CopiaDeSeguridadNoCreada,
+        TextoAgente::CarpetaDestinoNoCreada,
+        TextoAgente::ArchivoNoEscrito,
+        TextoAgente::PromptMaestro,
+        TextoAgente::OrdenDeInicioPorConsola,
+        TextoAgente::TituloPorDefectoDeUnMapaDeIa,
+        TextoAgente::AutorPorDefectoDeUnMapaDeIa,
+        TextoAgente::TituloPorDefectoDeUnEsquemaImportado,
+    ];
+
+    /// Devuelve la plantilla del texto en el idioma pedido, con sus marcadores sin sustituir.
+    ///
+    /// Para componer el texto final con sus datos se usa [`componer_para_el_agente`]. Cada
+    /// idioma es un `match` exhaustivo: un texto nuevo no compila hasta tener los seis.
+    pub fn en(self, idioma: Idioma) -> &'static str {
+        match idioma {
+            Idioma::Espanol => self.espanol(),
+            Idioma::Ingles => self.ingles(),
+            Idioma::Frances => self.frances(),
+            Idioma::Aleman => self.aleman(),
+            Idioma::Ruso => self.ruso(),
+            Idioma::ChinoSimplificado => self.chino_simplificado(),
+        }
+    }
+
+    /// Plantillas en castellano.
+    fn espanol(self) -> &'static str {
+        match self {
+            TextoAgente::CatalogoAyudaCampoRuta => "Ruta del archivo, relativa al espacio de trabajo de MMCelt. No se admiten rutas que salgan de él.",
+            TextoAgente::CatalogoInformacionDelEspacio => "Devuelve la carpeta de trabajo autorizada y la lista de mapas mentales (.mmcelt) que contiene. Llámala antes que ninguna otra: las rutas que devuelve son las que hay que reenviar tal cual en «file_path». No modifica nada.",
+            TextoAgente::CatalogoCrearMapa => "Crea y guarda un nuevo mapa mental MMCelt (.mmcelt) y su archivo Markdown (.md) optimizado para IA.",
+            TextoAgente::CatalogoNombreDelAgenteQueCrea => "Nombre del agente que devolverá el mapa, por ejemplo Claude Code, ChatGPT Codex o Gemini Antigravity.",
+            TextoAgente::CatalogoTrabajoTerminado => "Ponlo a true solo en tu última entrega, cuando hayas terminado todo el trabajo. Mientras no llega, MMCelt mantiene el mapa bloqueado para que la persona no edite a la vez que tú.",
+            TextoAgente::CatalogoTituloDelProyecto => "Título del proyecto",
+            TextoAgente::CatalogoVisionDelCreador => "Qué busca plasmar el usuario y la visión del proyecto",
+            TextoAgente::CatalogoObjetivosDelProyecto => "Objetivos y entregables deseados",
+            TextoAgente::CatalogoPublicoObjetivo => "Público objetivo o contexto de aplicación",
+            TextoAgente::CatalogoDatosDelMapa => "El mapa. Lleva «root_node» con la jerarquía y, si procede, «cross_connections».",
+            TextoAgente::CatalogoNodoRaiz => "Nodo raíz. Cada nodo admite: title, notes, file_path (ruta del archivo de código), role, status, priority, tags y children. Los campos «review_status» y «correction_feedback» se descartan aquí: un mapa que crea un agente nace entero como trabajo de la IA, y las correcciones las escribe la persona en el programa.",
+            TextoAgente::CatalogoConexionesAlCrear => "Relaciones entre ramas distintas, expresadas por título: from_title, to_title, label y relation_type (Dependencia, InspiradoPor, Bloquea, AlternativaA o Sinergia).",
+            TextoAgente::CatalogoLeerMapa => "Lee un mapa mental de MMCelt (.mmcelt o .md) y devuelve su jerarquía, notas, dudas abiertas y conexiones. Cada nodo trae su «id»: es el UUID con el que «mmcelt_sync_ai_progress» señala un nodo sin ambigüedad cuando su título se repite. Cada conexión trae los dos idiomas a la vez —«from» y «to» con los UUID, y «from_title» y «to_title» con los títulos—, así que no hace falta cruzar tablas a mano para escribir después.",
+            TextoAgente::CatalogoCorreccionesHumanas => "Obtiene las correcciones, directivas y decisiones tomadas por el usuario humano en el mapa mental para ajustar el rumbo del trabajo.",
+            TextoAgente::CatalogoSincronizar => "Desarrolla un mapa mental que ya existe: actualiza nodos y añade los tuyos, con su rol, sus etiquetas y sus conexiones cruzadas. Es la herramienta para enriquecer el mapa de una persona sin sustituirlo; «mmcelt_create_mindmap» es solo para mapas nuevos. Los nodos se señalan por su UUID o por su título indistintamente: usa el UUID que devuelve «mmcelt_read_mindmap» siempre que puedas, porque los títulos se repiten y un título repetido rechaza la llamada en vez de elegir por su cuenta. Lo que añadas nace marcado como generado por la IA, no se mueve ningún nodo, solo se pueden borrar hojas tuyas que nadie haya tocado, y no se reabre ningún camino que el usuario haya descartado.",
+            TextoAgente::CatalogoNombreDelAgenteQueModifica => "Nombre del agente que devuelve la modificación.",
+            TextoAgente::CatalogoActualizacionesDeNodos => "Nodos a actualizar. Cada entrada señala su nodo con «id», con «title» o con los dos; hay que indicar al menos uno. Si el título no existe en el mapa, el nodo se crea colgando de «parent_id» o de «parent_title», o de la raíz si no se indica ninguno. Un título que corresponde a varios nodos rechaza la llamada entera sin escribir nada, y la respuesta enumera los candidatos con su UUID: repite entonces la llamada con «id». Para añadir solo conexiones, manda una lista vacía.",
+            TextoAgente::CatalogoIdDelNodo => "UUID del nodo, tal como lo devuelve «mmcelt_read_mindmap». Es la forma inequívoca de señalarlo, y la única que sirve cuando hay títulos repetidos. Si no existe en el mapa, la llamada se rechaza: no se crea nada.",
+            TextoAgente::CatalogoTituloDelNodo => "Título del nodo. Basta por sí solo mientras sea único en el mapa. Si acompaña a «id», tiene que ser el título de ese nodo: si no coincide, la llamada se rechaza. Si no hay ningún nodo con ese título, se crea uno nuevo.",
+            TextoAgente::CatalogoIdDelPadre => "Solo si el nodo es nuevo: UUID del nodo del que colgará. Manda sobre «parent_title».",
+            TextoAgente::CatalogoTituloDelPadre => "Solo si el nodo es nuevo: título del nodo del que colgará. Si no existe ninguno con ese título, el nodo cuelga de la raíz y se avisa en «parents_not_found»; si lo llevan varios, la llamada se rechaza.",
+            TextoAgente::CatalogoEstadoDelNodo => "Idea, Investigando, EnProgreso, DudaBloqueo, Completado o Descartado.",
+            TextoAgente::CatalogoPrioridadDelNodo => "Baja, Media, Alta o Critica.",
+            TextoAgente::CatalogoRolDelNodo => "IdeaCentral, PilarEstrategico, Subtema, HipotesisDuda, AccionTarea o RecursoHerramienta. Un valor que no esté en la lista se rechaza con aviso: no se adivina.",
+            TextoAgente::CatalogoEtiquetasDelNodo => "Etiquetas temáticas. Se suman a las que ya tenga el nodo; nunca sustituyen a las que puso el usuario.",
+            TextoAgente::CatalogoRutaDeCodigoDelNodo => "Ruta del archivo de código al que corresponde el nodo, relativa a la raíz del proyecto.",
+            TextoAgente::CatalogoNuevoTituloDelNodo => "Título nuevo para el nodo señalado por «id», que es obligatorio para renombrar; no puede estar vacío. «title», si lo mandas, sigue siendo el título actual y sirve para comprobar el UUID. Renombrar cuenta como un cambio de la IA: si la persona había aprobado el nodo, vuelve a quedar pendiente de su revisión.",
+            TextoAgente::CatalogoEtiquetasQueQuitar => "Etiquetas que se quitan del nodo, sin distinguir mayúsculas de minúsculas. Las que no tenga se ignoran, y la etiqueta de origen «ia_progress» se conserva siempre. Una misma etiqueta no puede ir a la vez en «tags» y en «remove_tags». Quitar una etiqueta cuenta como un cambio de la IA, igual que añadirla.",
+            TextoAgente::CatalogoBorrarElNodo => "Ponlo a true para borrar el nodo señalado por «id». Solo se admite sobre una hoja que creó la IA y que nadie ha tocado (revisión «GeneradoPorIA», sin hijos ni corrección de la persona), y sin ningún otro campo salvo «title». Se borran también sus conexiones cruzadas. En cualquier otro caso no borres: márcalo con «status» Descartado y la persona decidirá.",
+            TextoAgente::CatalogoConexionesAlSincronizar => "Relaciones entre ramas distintas. Cada extremo se señala con su UUID —«from_id», «to_id»— o con su título —«from_title», «to_title»—, o con los dos, que entonces tienen que concordar. Se resuelven después de «node_updates», así que pueden apuntar a un nodo creado en esta misma llamada. Un extremo ambiguo, un UUID inexistente o un UUID que no case con su título rechazan la llamada entera sin escribir nada. Se descartan una a una, informando en «connections_not_created», las que nombren un título inexistente, unan un nodo consigo mismo, toquen un nodo descartado o repitan una relación que ya está.",
+            TextoAgente::CatalogoIdDeOrigen => "UUID del nodo de origen, tal como lo devuelve «mmcelt_read_mindmap». Manda sobre «from_title».",
+            TextoAgente::CatalogoIdDeDestino => "UUID del nodo de destino. Manda sobre «to_title».",
+            TextoAgente::CatalogoTituloDeOrigen => "Título del nodo de origen. Basta por sí solo mientras sea único en el mapa.",
+            TextoAgente::CatalogoTituloDeDestino => "Título del nodo de destino. Basta por sí solo mientras sea único en el mapa.",
+            TextoAgente::CatalogoMotivoDeLaRelacion => "Por qué se relacionan.",
+            TextoAgente::CatalogoTipoDeRelacion => "Dependencia, InspiradoPor, Bloquea, AlternativaA o Sinergia.",
+            TextoAgente::CatalogoExportarMarkdown => "Convierte un archivo de mapa mental .mmcelt a un documento Markdown enriquecido para IA.",
+            TextoAgente::SaludoRecorrido => "Recorrido habitual: «mmcelt_workspace_info» para saber qué mapas hay, «mmcelt_read_mindmap» para leer uno, «mmcelt_get_human_feedback» para conocer las correcciones de la persona —acátalas y no sigas ningún camino descartado— y «mmcelt_sync_ai_progress» para devolver tu avance al mismo archivo.",
+            TextoAgente::SaludoConCarpeta => "MMCelt es un programa de mapas mentales con el que una persona dirige y supervisa tu trabajo.\n\nCarpeta de trabajo autorizada: {carpeta}\n\nSolo puedes leer y escribir dentro de esa carpeta. Las rutas que envíes en «file_path» son relativas a ella y no pueden contener «..». No inventes rutas: pide primero «mmcelt_workspace_info», que devuelve la carpeta autorizada y la lista de mapas «.mmcelt» accesibles, y reutiliza tal cual las rutas que te devuelva.\n\n{recorrido}",
+            TextoAgente::SaludoSinCarpeta => "MMCelt es un programa de mapas mentales con el que una persona dirige y supervisa tu trabajo.\n\nAhora mismo **no hay carpeta de trabajo definida**, así que este servidor no puede leer ni escribir nada y rechazará cualquier operación con archivos. No supongas ninguna ruta. La carpeta se define en la variable de entorno {variable}, que MMCelt escribe en la configuración de este agente al conectarlo desde «{menu} → {opcion}»; dile a la persona que vuelva a conectar el agente desde ahí y que lo reinicie.\n\nCuando esté definida, «mmcelt_workspace_info» te dirá cuál es y qué mapas contiene. {recorrido}",
+            TextoAgente::LlamadaSinNombre => "Falta «name» o no es texto",
+            TextoAgente::ArgumentosNoSonUnObjeto => "«arguments» debe ser un objeto JSON",
+            TextoAgente::RespuestaNoComponible => "No se pudo componer la respuesta: {error}",
+            TextoAgente::ArgumentosNoValidos => "Argumentos no válidos: {error}",
+            TextoAgente::HerramientaDesconocida => "Herramienta desconocida: {nombre}",
+            TextoAgente::ActualizacionSinIdentidad => "La actualización número {numero} debe indicar un «id» o un «title» no vacío",
+            TextoAgente::OrigenDeConexionSinIdentidad => "El origen de la conexión número {numero} debe indicar un identificador o un título no vacío",
+            TextoAgente::DestinoDeConexionSinIdentidad => "El destino de la conexión número {numero} debe indicar un identificador o un título no vacío",
+            TextoAgente::NuevoTituloSinId => "La actualización número {numero} trae «new_title» sin «id». Para renombrar un nodo hay que señalarlo por el UUID que devuelve «mmcelt_read_mindmap». No se ha escrito nada.",
+            TextoAgente::NuevoTituloVacio => "La actualización número {numero} trae un «new_title» vacío: un nodo no puede quedarse sin título. No se ha escrito nada.",
+            TextoAgente::EtiquetaParaAnadirYQuitar => "La actualización número {numero} pide a la vez añadir y quitar la etiqueta «{etiqueta}» (en «tags» y en «remove_tags»). Elige una de las dos cosas. No se ha escrito nada.",
+            TextoAgente::BorradoSinId => "La actualización número {numero} pide «delete» sin «id». Para borrar un nodo hay que señalarlo por el UUID que devuelve «mmcelt_read_mindmap». No se ha escrito nada.",
+            TextoAgente::BorradoConOtrosCampos => "La actualización número {numero} pide «delete» junto con otros cambios. Un borrado va solo: «id», «delete» y, si quieres comprobarlo, «title». No se ha escrito nada.",
+            TextoAgente::InstruccionesDelInventario => "Estas rutas son relativas a «workspace» y se envían tal cual en «file_path». No compongas rutas absolutas ni salgas de la carpeta: cualquier ruta con «..» se rechaza.",
+            TextoAgente::SinTitulo => "(sin título)",
+            TextoAgente::IdentificadorNoValido => "«{campo}» no es un identificador válido: «{valor}». Los identificadores son los UUID que devuelve «mmcelt_read_mindmap» en cada nodo. No se ha escrito nada.",
+            TextoAgente::IdentificadorInexistente => "No hay ningún nodo con el identificador {id} en este mapa. Vuelve a leerlo con «mmcelt_read_mindmap»: puede que el nodo ya no exista o que ese identificador sea de otro mapa. No se ha escrito nada.",
+            TextoAgente::IdentificadorDeOtroTitulo => "El identificador {id} corresponde al nodo «{titulo_real}», no a «{titulo}». Si el mapa ha cambiado, vuelve a leerlo con «mmcelt_read_mindmap». No se ha escrito nada.",
+            TextoAgente::TituloAmbiguo => "El título «{titulo}» corresponde a {cuantos} nodos de este mapa, así que no basta para señalar uno y no se elige por su cuenta. Repite la llamada indicando «{campo}» con el UUID del nodo que quieres. Candidatos: {candidatos}. No se ha escrito nada.",
+            TextoAgente::ElDestino => "el destino",
+            TextoAgente::ArchivoAjenoNoEsUnMapa => "«{nombre}» ya existe y no es un mapa mental de MMCelt. No se sobrescribe: si de verdad quieres escribir ahí, elige otro nombre o retira antes ese archivo.",
+            TextoAgente::MapaConNodosSupervisados => "Ese archivo ya contiene un mapa con {nodos} nodos revisados por la persona (correcciones exigidas, descartes o aprobaciones). Crear uno nuevo encima los borraría todos. Usa «mmcelt_sync_ai_progress» para actualizar el mapa existente, o crea el nuevo en otra ruta.",
+            TextoAgente::MapaConNodosDeLaPersona => "Ese archivo contiene un mapa con {nodos} nodos que no ha escrito la IA. Crear uno nuevo encima lo sustituiría entero. Usa «mmcelt_sync_ai_progress» para añadir tu trabajo al mapa existente, o crea el nuevo en otra ruta.",
+            TextoAgente::RutaVacia => "La ruta del archivo no puede estar vacía.",
+            TextoAgente::TituloDelProyectoVacio => "El título del proyecto no puede estar vacío.",
+            TextoAgente::AutorPorDefecto => "Agente MCP",
+            TextoAgente::MapaCreado => "Mapa mental creado en {ruta} y versión IA en {ruta_md}",
+            TextoAgente::NoSePudoSerializar => "No se pudo serializar: {error}",
+            TextoAgente::ArchivoNoEncontrado => "Archivo no encontrado: {ruta}",
+            TextoAgente::NoSePudoLeer => "No se pudo leer: {error}",
+            TextoAgente::InstruccionesDeLasCorrecciones => "Acata inmediatamente las corrections_required y no sigas ningún camino marcado como discarded. Lo que hay en discarded_by_ai_pending_review lo descartó la IA y la persona todavía puede revisarlo: no lo presentes como una decisión de la persona ni lo reabras por tu cuenta. Lo que hay en corrections_attended_pending_review ya está atendido y espera la revisión de la persona: no lo rehagas salvo que ella vuelva a pedirlo.",
+            TextoAgente::ValorNoReconocidoEnNodo => "{campo} «{valor}» en «{titulo}»",
+            TextoAgente::MapaEnElMaximoDeNodos => "El mapa ha alcanzado el máximo de {maximo} nodos.",
+            TextoAgente::SinIndicar => "(sin indicar)",
+            TextoAgente::ConexionSinExtremo => "«{origen}» → «{destino}»: falta un extremo o no existe en el mapa; indica su título o su UUID.",
+            TextoAgente::ConexionConsigoMismo => "«{origen}» → «{destino}»: un nodo no se conecta consigo mismo.",
+            TextoAgente::ConexionConExtremoDescartado => "«{origen}» → «{destino}»: uno de los extremos está descartado, y el agente no reabre un camino que descartó el usuario.",
+            TextoAgente::ValorNoReconocidoEnConexion => "{campo} «{valor}» en «{origen}» → «{destino}»",
+            TextoAgente::ConexionDuplicada => "«{origen}» → «{destino}»: esa relación ya estaba en el mapa, no se duplica.",
+            TextoAgente::ConexionRechazadaPorElMapa => "«{origen}» → «{destino}»: el mapa la ha rechazado.",
+            TextoAgente::NodoAusenteAlSincronizar => "El nodo {id} no está en el mapa que se iba a sincronizar. No se ha escrito nada.",
+            TextoAgente::SincronizacionResumen => "Mapa mental sincronizado con {actualizaciones} actualizaciones. El usuario puede verlo en MMCelt.",
+            TextoAgente::SincronizacionConexionesAnadidas => " Se han añadido {conexiones} conexiones cruzadas.",
+            TextoAgente::SincronizacionConexionesNoCreadas => " Atención: estas conexiones cruzadas no se crearon: {lista}",
+            TextoAgente::SincronizacionPadresNoEncontrados => " Atención: estos «parent_title» no existían en el mapa, así que sus nodos han quedado colgando de la raíz: {lista}.",
+            TextoAgente::SincronizacionValoresNoReconocidos => " Atención: estos valores de enumeración no se reconocieron y se ignoraron o degradaron por omisión: {lista}.",
+            TextoAgente::BorradoDeLaRaiz => "El nodo «{titulo}» es la raíz del mapa y no se puede borrar. No se ha escrito nada.",
+            TextoAgente::BorradoDeNodoConHijos => "El nodo «{titulo}» tiene {hijos} nodos hijos y no se puede borrar. Borra antes sus hijos o, si ese camino ya no sirve, márcalo con «status» Descartado. No se ha escrito nada.",
+            TextoAgente::BorradoDeNodoAjeno => "El nodo «{titulo}» no se puede borrar: solo se borran los nodos que creó la IA y que ninguna persona ha tocado. Si ese camino ya no sirve, márcalo con «status» Descartado; la persona lo verá y decidirá. No se ha escrito nada.",
+            TextoAgente::MarkdownAjeno => "«{nombre}» ya existe y no lo escribió MMCelt. No se sobrescribe: elige otro nombre para el documento exportado.",
+            TextoAgente::MarkdownExportado => "Markdown exportado a {ruta}",
+            TextoAgente::MetodoNoSoportado => "Método no soportado: {metodo}",
+            TextoAgente::RespuestaNoConvertible => "La respuesta no se pudo convertir a JSON",
+            TextoAgente::PeticionDemasiadoGrande => "La petición supera el límite de seguridad de {limite} bytes",
+            TextoAgente::IdentificadorJsonRpcNoValido => "El campo «id» solo admite texto, número o nulo",
+            TextoAgente::VersionJsonRpcNoValida => "El campo «jsonrpc» debe estar y valer «{version}»",
+            TextoAgente::MetodoJsonRpcNoValido => "El campo «method» debe estar y ser el nombre del método, en texto",
+            TextoAgente::PeticionNoEsUnObjeto => "La petición no es un objeto JSON-RPC: {error}",
+            TextoAgente::JsonMalFormado => "JSON mal formado: {error}",
+            TextoAgente::EspacioSinDefinir => "El servidor no tiene definida la carpeta de trabajo ({variable}), así que no puede leer ni escribir nada. Vuelve a conectar el agente desde MMCelt, en «{menu} → {opcion}», para que quede escrita en su configuración.",
+            TextoAgente::EspacioInexistente => "La carpeta de trabajo configurada («{carpeta}») no existe en el disco. Crea la carpeta o actualiza la variable de entorno {variable}.",
+            TextoAgente::EspacioIrresoluble => "No se pudo resolver la carpeta de trabajo («{carpeta}»): {error}",
+            TextoAgente::IdentidadDeOtroEmplazamiento => "La carpeta conserva la identidad de otro emplazamiento. Vuelve a conectarla desde MMCelt para confirmar el traslado.",
+            TextoAgente::MapaFueraDelProyecto => "El mapa queda fuera del proyecto activo.",
+            TextoAgente::ReciboNoCreado => "No se pudo crear el recibo: {error}",
+            TextoAgente::RutaSinAntepasado => "No se puede comprobar dónde acabaría esa ruta: ninguna de sus carpetas existe. Crea la carpeta destino dentro del espacio de trabajo y vuelve a intentarlo.",
+            TextoAgente::RutaFueraDelEspacio => "Ruta fuera del espacio de trabajo permitido. Solo se permite operar dentro de la carpeta asignada al agente.",
+            TextoAgente::CarpetaDeControlReservada => "La carpeta «.mmcelt» está reservada para los datos de control de MMCelt y no se puede modificar desde una herramienta MCP.",
+            TextoAgente::CarpetaParaPersonasReservada => "La carpeta «{carpeta}» es la carpeta de trabajo de la persona, con su historial de encargos, los envíos y las copias de seguridad, y no se puede modificar desde una herramienta MCP. Escribe los mapas y sus documentos fuera de ella.",
+            TextoAgente::RutaQueSubeDeCarpeta => "La ruta no puede contener «..». Indica la ruta dentro del espacio de trabajo.",
+            TextoAgente::NombreConDosPuntos => "El nombre de un archivo o de una carpeta no puede llevar dos puntos. En Windows eso no nombra un archivo, sino un flujo de datos oculto dentro de otro.",
+            TextoAgente::NombreIngobernable => "El nombre de un archivo o carpeta no puede terminar en punto ni en espacio, ni estar compuesto únicamente de puntos. En Windows estos nombres no se pueden gestionar ni borrar con las herramientas habituales del sistema.",
+            TextoAgente::ExtensionNoPermitida => "Extensión no permitida para esta operación: «{extension}». Solo se admiten: {admitidas}.",
+            TextoAgente::CopiaDeSeguridadNoCreada => "No se pudo crear la copia de seguridad: {error}",
+            TextoAgente::CarpetaDestinoNoCreada => "No se pudo crear la carpeta destino: {error}",
+            TextoAgente::ArchivoNoEscrito => "No se pudo escribir el archivo: {error}",
+            TextoAgente::PromptMaestro => r#"### 🤖 INSTRUCCIÓN / PROMPT MAESTRO PARA CONVERTIR CUALQUIER PROYECTO EN UN MAPA MENTAL MMCELT
+
+Copia y pega este mensaje en cualquier modelo de Inteligencia Artificial (ChatGPT, Claude, Gemini, DeepSeek, etc.) junto con la información de tu proyecto o conversación:
+
+---
+"Actúa como un Arquitecto de Información y Estratega de Proyectos. Necesito que analices el proyecto/documento/conversación que te proporcionaré a continuación y lo conviertas en un Mapa Mental estructurado y compatible con la aplicación MMCelt.
+
+Cuando el proyecto tenga código, añade a cada nodo el campo `file_path` con la ruta del archivo o la carpeta que le corresponde. Es lo que permite luego seguir el mapa hasta el código real.
+
+Genera ÚNICAMENTE un bloque de código JSON con la siguiente estructura exacta:
+
+```json
+{llave_abierta}
+  "title": "Nombre del Proyecto",
+  "creator_vision": "Explicación detallada de lo que se busca plasmar y la visión estratégica",
+  "project_goals": "Objetivos concretos, hitos y resultados esperados",
+  "target_audience_or_context": "Público objetivo, usuarios o entorno de aplicación",
+  "root_node": {llave_abierta}
+    "title": "Idea Central",
+    "notes": "Descripción conceptual central",
+    "children": [
+      {llave_abierta}
+        "title": "Pilar 1: Arquitectura Técnica",
+        "notes": "Detalles del pilar técnico...",
+        "file_path": "src/backend/",
+        "role": "PilarEstrategico",
+        "status": "EnProgreso",
+        "priority": "Alta",
+        "tags": ["backend", "rust"],
+        "children": [
+          {llave_abierta}
+            "title": "¿Qué base de datos usar?",
+            "notes": "Evaluar SQLite vs PostgreSQL según carga esperada",
+            "role": "HipotesisDuda",
+            "status": "DudaBloqueo",
+            "priority": "Critica",
+            "tags": ["database", "duda"]
+          {llave_cerrada}
+        ]
+      {llave_cerrada},
+      {llave_abierta}
+        "title": "Pilar 2: Modelo de Negocio",
+        "notes": "Estrategia de monetización y distribución",
+        "role": "PilarEstrategico",
+        "status": "Idea",
+        "priority": "Media",
+        "tags": ["negocio"]
+      {llave_cerrada}
+    ]
+  {llave_cerrada},
+  "cross_connections": [
+    {llave_abierta}
+      "from_title": "¿Qué base de datos usar?",
+      "to_title": "Pilar 2: Modelo de Negocio",
+      "label": "Costes de hosting afectan al precio",
+      "relation_type": "Dependencia"
+    {llave_cerrada}
+  ]
+{llave_cerrada}
+```
+
+Valores válidos para los campos:
+- `role`: "IdeaCentral", "PilarEstrategico", "Subtema", "HipotesisDuda", "AccionTarea", "RecursoHerramienta"
+- `status`: "Idea", "Investigando", "EnProgreso", "DudaBloqueo", "Completado", "Descartado"
+- `priority`: "Baja", "Media", "Alta", "Critica"
+- `relation_type`: "Dependencia", "InspiradoPor", "Bloquea", "AlternativaA", "Sinergia"
+
+Aquí tienes la información de mi proyecto para convertir:
+[PEGA AQUÍ TU TEXTO, CÓDIGO O DESCRIPCIÓN DEL PROYECTO]"
+---"#,
+            TextoAgente::OrdenDeInicioPorConsola => "Lee y sigue el expediente de inicio `{referencia}`. Usa MCP para devolver avances al mapa.",
+            TextoAgente::TituloPorDefectoDeUnMapaDeIa => "Proyecto IA",
+            TextoAgente::AutorPorDefectoDeUnMapaDeIa => "IA Copilot",
+            TextoAgente::TituloPorDefectoDeUnEsquemaImportado => "Mapa Mental Importado",
+        }
+    }
+
+    /// Plantillas en inglés.
+    fn ingles(self) -> &'static str {
+        match self {
+            TextoAgente::CatalogoAyudaCampoRuta => "File path, relative to the MMCelt workspace. Paths that leave it are not accepted.",
+            TextoAgente::CatalogoInformacionDelEspacio => "Returns the authorized working folder and the list of mind maps (.mmcelt) it contains. Call it before any other: the paths it returns are the ones to send back unchanged in «file_path». It does not modify anything.",
+            TextoAgente::CatalogoCrearMapa => "Creates and saves a new MMCelt mind map (.mmcelt) and its AI-optimized Markdown file (.md).",
+            TextoAgente::CatalogoNombreDelAgenteQueCrea => "Name of the agent that will return the map, for example Claude Code, ChatGPT Codex or Gemini Antigravity.",
+            TextoAgente::CatalogoTrabajoTerminado => "Set it to true only in your last delivery, when you have finished all the work. Until it arrives, MMCelt keeps the map locked so that the person does not edit it at the same time as you.",
+            TextoAgente::CatalogoTituloDelProyecto => "Project title",
+            TextoAgente::CatalogoVisionDelCreador => "What the user wants to capture and the vision of the project",
+            TextoAgente::CatalogoObjetivosDelProyecto => "Desired goals and deliverables",
+            TextoAgente::CatalogoPublicoObjetivo => "Target audience or context of use",
+            TextoAgente::CatalogoDatosDelMapa => "The map. It carries «root_node» with the hierarchy and, where appropriate, «cross_connections».",
+            TextoAgente::CatalogoNodoRaiz => "Root node. Each node accepts: title, notes, file_path (path of the code file), role, status, priority, tags and children. The fields «review_status» and «correction_feedback» are discarded here: a map created by an agent is born entirely as AI work, and corrections are written by the person in the program.",
+            TextoAgente::CatalogoConexionesAlCrear => "Relations between different branches, expressed by title: from_title, to_title, label and relation_type (Dependencia, InspiradoPor, Bloquea, AlternativaA or Sinergia).",
+            TextoAgente::CatalogoLeerMapa => "Reads an MMCelt mind map (.mmcelt or .md) and returns its hierarchy, notes, open questions and connections. Each node carries its «id»: it is the UUID with which «mmcelt_sync_ai_progress» points to a node unambiguously when its title is repeated. Each connection carries both forms at once —«from» and «to» with the UUIDs, and «from_title» and «to_title» with the titles—, so there is no need to cross-reference tables by hand before writing.",
+            TextoAgente::CatalogoCorreccionesHumanas => "Gets the corrections, directives and decisions made by the human user on the mind map, to adjust the course of the work.",
+            TextoAgente::CatalogoSincronizar => "Develops a mind map that already exists: updates nodes and adds your own, with their role, tags and cross connections. It is the tool for enriching a person's map without replacing it; «mmcelt_create_mindmap» is only for new maps. Nodes are identified by their UUID or by their title interchangeably: use the UUID returned by «mmcelt_read_mindmap» whenever you can, because titles repeat and a repeated title rejects the call instead of choosing on its own. What you add is marked as generated by the AI, no node is moved, only your own leaves that nobody has touched can be deleted, and no path that the user has discarded is reopened.",
+            TextoAgente::CatalogoNombreDelAgenteQueModifica => "Name of the agent returning the modification.",
+            TextoAgente::CatalogoActualizacionesDeNodos => "Nodes to update. Each entry identifies its node with «id», with «title» or with both; at least one is required. If the title does not exist in the map, the node is created under «parent_id» or «parent_title», or under the root if neither is given. A title that matches several nodes rejects the whole call without writing anything, and the response lists the candidates with their UUID: then repeat the call with «id». To add only connections, send an empty list.",
+            TextoAgente::CatalogoIdDelNodo => "UUID of the node, as returned by «mmcelt_read_mindmap». It is the unambiguous way to identify it, and the only one that works when titles are repeated. If it does not exist in the map, the call is rejected: nothing is created.",
+            TextoAgente::CatalogoTituloDelNodo => "Title of the node. It is enough on its own as long as it is unique in the map. If it accompanies «id», it must be the title of that node: if it does not match, the call is rejected. If no node has that title, a new one is created.",
+            TextoAgente::CatalogoIdDelPadre => "Only if the node is new: UUID of the node it will hang from. Takes precedence over «parent_title».",
+            TextoAgente::CatalogoTituloDelPadre => "Only if the node is new: title of the node it will hang from. If no node has that title, the node hangs from the root and this is reported in «parents_not_found»; if several have it, the call is rejected.",
+            TextoAgente::CatalogoEstadoDelNodo => "Idea, Investigando, EnProgreso, DudaBloqueo, Completado or Descartado.",
+            TextoAgente::CatalogoPrioridadDelNodo => "Baja, Media, Alta or Critica.",
+            TextoAgente::CatalogoRolDelNodo => "IdeaCentral, PilarEstrategico, Subtema, HipotesisDuda, AccionTarea or RecursoHerramienta. A value that is not in the list is rejected with a warning: it is not guessed.",
+            TextoAgente::CatalogoEtiquetasDelNodo => "Thematic tags. They are added to the ones the node already has; they never replace the ones the user set.",
+            TextoAgente::CatalogoRutaDeCodigoDelNodo => "Path of the code file the node corresponds to, relative to the project root.",
+            TextoAgente::CatalogoNuevoTituloDelNodo => "New title for the node identified by «id», which is required to rename; it cannot be empty. «title», if you send it, is still the current title and is used to check the UUID. Renaming counts as an AI change: if the person had approved the node, it goes back to pending their review.",
+            TextoAgente::CatalogoEtiquetasQueQuitar => "Tags to remove from the node, case-insensitively. Tags the node does not have are ignored, and the origin tag «ia_progress» is always kept. The same tag cannot be in both «tags» and «remove_tags». Removing a tag counts as an AI change, just like adding one.",
+            TextoAgente::CatalogoBorrarElNodo => "Set it to true to delete the node identified by «id». It is only allowed on a leaf created by the AI that nobody has touched (review «GeneradoPorIA», no children and no correction from the person), and with no other field except «title». Its cross connections are deleted too. In any other case do not delete: mark it with «status» Descartado and the person will decide.",
+            TextoAgente::CatalogoConexionesAlSincronizar => "Relations between different branches. Each end is identified by its UUID —«from_id», «to_id»— or by its title —«from_title», «to_title»—, or by both, which must then agree. They are resolved after «node_updates», so they can point to a node created in this same call. An ambiguous end, a non-existent UUID or a UUID that does not match its title rejects the whole call without writing anything. Those that name a non-existent title, join a node to itself, touch a discarded node or repeat a relation that already exists are discarded one by one and reported in «connections_not_created».",
+            TextoAgente::CatalogoIdDeOrigen => "UUID of the source node, as returned by «mmcelt_read_mindmap». Takes precedence over «from_title».",
+            TextoAgente::CatalogoIdDeDestino => "UUID of the target node. Takes precedence over «to_title».",
+            TextoAgente::CatalogoTituloDeOrigen => "Title of the source node. It is enough on its own as long as it is unique in the map.",
+            TextoAgente::CatalogoTituloDeDestino => "Title of the target node. It is enough on its own as long as it is unique in the map.",
+            TextoAgente::CatalogoMotivoDeLaRelacion => "Why they are related.",
+            TextoAgente::CatalogoTipoDeRelacion => "Dependencia, InspiradoPor, Bloquea, AlternativaA or Sinergia.",
+            TextoAgente::CatalogoExportarMarkdown => "Converts a .mmcelt mind map file into an enriched Markdown document for AI.",
+            TextoAgente::SaludoRecorrido => "Usual route: «mmcelt_workspace_info» to find out which maps there are, «mmcelt_read_mindmap» to read one, «mmcelt_get_human_feedback» to learn the person's corrections —abide by them and do not follow any discarded path— and «mmcelt_sync_ai_progress» to return your progress to the same file.",
+            TextoAgente::SaludoConCarpeta => "MMCelt is a mind-mapping program with which a person directs and supervises your work.\n\nAuthorized working folder: {carpeta}\n\nYou can only read and write inside that folder. The paths you send in «file_path» are relative to it and cannot contain «..». Do not invent paths: first call «mmcelt_workspace_info», which returns the authorized folder and the list of accessible «.mmcelt» maps, and reuse the paths it returns exactly as they are.\n\n{recorrido}",
+            TextoAgente::SaludoSinCarpeta => "MMCelt is a mind-mapping program with which a person directs and supervises your work.\n\nRight now **no working folder is defined**, so this server cannot read or write anything and will reject any file operation. Do not assume any path. The folder is defined in the environment variable {variable}, which MMCelt writes into this agent's configuration when connecting it from «{menu} → {opcion}»; tell the person to reconnect the agent from there and to restart it.\n\nOnce it is defined, «mmcelt_workspace_info» will tell you which folder it is and which maps it contains. {recorrido}",
+            TextoAgente::LlamadaSinNombre => "«name» is missing or is not text",
+            TextoAgente::ArgumentosNoSonUnObjeto => "«arguments» must be a JSON object",
+            TextoAgente::RespuestaNoComponible => "The response could not be composed: {error}",
+            TextoAgente::ArgumentosNoValidos => "Invalid arguments: {error}",
+            TextoAgente::HerramientaDesconocida => "Unknown tool: {nombre}",
+            TextoAgente::ActualizacionSinIdentidad => "Update number {numero} must give a non-empty «id» or «title»",
+            TextoAgente::OrigenDeConexionSinIdentidad => "The source of connection number {numero} must give a non-empty identifier or title",
+            TextoAgente::DestinoDeConexionSinIdentidad => "The target of connection number {numero} must give a non-empty identifier or title",
+            TextoAgente::NuevoTituloSinId => "Update number {numero} has «new_title» without «id». To rename a node you must identify it by the UUID returned by «mmcelt_read_mindmap». Nothing has been written.",
+            TextoAgente::NuevoTituloVacio => "Update number {numero} has an empty «new_title»: a node cannot be left without a title. Nothing has been written.",
+            TextoAgente::EtiquetaParaAnadirYQuitar => "Update number {numero} asks to both add and remove the tag «{etiqueta}» (in «tags» and in «remove_tags»). Choose one of the two. Nothing has been written.",
+            TextoAgente::BorradoSinId => "Update number {numero} asks for «delete» without «id». To delete a node you must identify it by the UUID returned by «mmcelt_read_mindmap». Nothing has been written.",
+            TextoAgente::BorradoConOtrosCampos => "Update number {numero} asks for «delete» together with other changes. A deletion goes alone: «id», «delete» and, if you want to check it, «title». Nothing has been written.",
+            TextoAgente::InstruccionesDelInventario => "These paths are relative to «workspace» and are sent unchanged in «file_path». Do not compose absolute paths or leave the folder: any path with «..» is rejected.",
+            TextoAgente::SinTitulo => "(untitled)",
+            TextoAgente::IdentificadorNoValido => "«{campo}» is not a valid identifier: «{valor}». Identifiers are the UUIDs that «mmcelt_read_mindmap» returns for each node. Nothing has been written.",
+            TextoAgente::IdentificadorInexistente => "There is no node with the identifier {id} in this map. Read it again with «mmcelt_read_mindmap»: the node may no longer exist or that identifier may belong to another map. Nothing has been written.",
+            TextoAgente::IdentificadorDeOtroTitulo => "The identifier {id} belongs to the node «{titulo_real}», not to «{titulo}». If the map has changed, read it again with «mmcelt_read_mindmap». Nothing has been written.",
+            TextoAgente::TituloAmbiguo => "The title «{titulo}» matches {cuantos} nodes in this map, so it is not enough to identify one, and none is chosen on its own. Repeat the call giving «{campo}» with the UUID of the node you want. Candidates: {candidatos}. Nothing has been written.",
+            TextoAgente::ElDestino => "the destination",
+            TextoAgente::ArchivoAjenoNoEsUnMapa => "«{nombre}» already exists and is not an MMCelt mind map. It is not overwritten: if you really want to write there, choose another name or remove that file first.",
+            TextoAgente::MapaConNodosSupervisados => "That file already contains a map with {nodos} nodes reviewed by the person (required corrections, discards or approvals). Creating a new one on top would erase them all. Use «mmcelt_sync_ai_progress» to update the existing map, or create the new one at another path.",
+            TextoAgente::MapaConNodosDeLaPersona => "That file contains a map with {nodos} nodes that the AI did not write. Creating a new one on top would replace it entirely. Use «mmcelt_sync_ai_progress» to add your work to the existing map, or create the new one at another path.",
+            TextoAgente::RutaVacia => "The file path cannot be empty.",
+            TextoAgente::TituloDelProyectoVacio => "The project title cannot be empty.",
+            TextoAgente::AutorPorDefecto => "MCP agent",
+            TextoAgente::MapaCreado => "Mind map created at {ruta} and AI version at {ruta_md}",
+            TextoAgente::NoSePudoSerializar => "Could not serialize: {error}",
+            TextoAgente::ArchivoNoEncontrado => "File not found: {ruta}",
+            TextoAgente::NoSePudoLeer => "Could not read: {error}",
+            TextoAgente::InstruccionesDeLasCorrecciones => "Comply immediately with the corrections_required and do not follow any path marked as discarded. The items in discarded_by_ai_pending_review were discarded by the AI and the person may still review them: do not present them as the person's decision and do not reopen them on your own initiative. The items in corrections_attended_pending_review have already been addressed and await the person's review: do not redo them unless the person asks again.",
+            TextoAgente::ValorNoReconocidoEnNodo => "{campo} «{valor}» in «{titulo}»",
+            TextoAgente::MapaEnElMaximoDeNodos => "The map has reached the maximum of {maximo} nodes.",
+            TextoAgente::SinIndicar => "(not given)",
+            TextoAgente::ConexionSinExtremo => "«{origen}» → «{destino}»: an end is missing or does not exist in the map; give its title or its UUID.",
+            TextoAgente::ConexionConsigoMismo => "«{origen}» → «{destino}»: a node is not connected to itself.",
+            TextoAgente::ConexionConExtremoDescartado => "«{origen}» → «{destino}»: one of the ends is discarded, and the agent does not reopen a path the user discarded.",
+            TextoAgente::ValorNoReconocidoEnConexion => "{campo} «{valor}» in «{origen}» → «{destino}»",
+            TextoAgente::ConexionDuplicada => "«{origen}» → «{destino}»: that relation was already in the map; it is not duplicated.",
+            TextoAgente::ConexionRechazadaPorElMapa => "«{origen}» → «{destino}»: the map rejected it.",
+            TextoAgente::NodoAusenteAlSincronizar => "The node {id} is not in the map that was going to be synchronized. Nothing has been written.",
+            TextoAgente::SincronizacionResumen => "Mind map synchronized with {actualizaciones} updates. The user can see it in MMCelt.",
+            TextoAgente::SincronizacionConexionesAnadidas => " {conexiones} cross connections have been added.",
+            TextoAgente::SincronizacionConexionesNoCreadas => " Warning: these cross connections were not created: {lista}",
+            TextoAgente::SincronizacionPadresNoEncontrados => " Warning: these «parent_title» did not exist in the map, so their nodes have been left hanging from the root: {lista}.",
+            TextoAgente::SincronizacionValoresNoReconocidos => " Warning: these enumeration values were not recognized and were ignored or fell back to the default: {lista}.",
+            TextoAgente::BorradoDeLaRaiz => "The node «{titulo}» is the root of the map and cannot be deleted. Nothing has been written.",
+            TextoAgente::BorradoDeNodoConHijos => "The node «{titulo}» has {hijos} child nodes and cannot be deleted. Delete its children first or, if that path is no longer useful, mark it with «status» Descartado. Nothing has been written.",
+            TextoAgente::BorradoDeNodoAjeno => "The node «{titulo}» cannot be deleted: only nodes created by the AI that no person has touched can be deleted. If that path is no longer useful, mark it with «status» Descartado; the person will see it and decide. Nothing has been written.",
+            TextoAgente::MarkdownAjeno => "«{nombre}» already exists and was not written by MMCelt. It is not overwritten: choose another name for the exported document.",
+            TextoAgente::MarkdownExportado => "Markdown exported to {ruta}",
+            TextoAgente::MetodoNoSoportado => "Method not supported: {metodo}",
+            TextoAgente::RespuestaNoConvertible => "The response could not be converted to JSON",
+            TextoAgente::PeticionDemasiadoGrande => "The request exceeds the security limit of {limite} bytes",
+            TextoAgente::IdentificadorJsonRpcNoValido => "The «id» field only accepts text, a number or null",
+            TextoAgente::VersionJsonRpcNoValida => "The «jsonrpc» field must be present and equal «{version}»",
+            TextoAgente::MetodoJsonRpcNoValido => "The «method» field must be present and be the method name, as text",
+            TextoAgente::PeticionNoEsUnObjeto => "The request is not a JSON-RPC object: {error}",
+            TextoAgente::JsonMalFormado => "Malformed JSON: {error}",
+            TextoAgente::EspacioSinDefinir => "The server has no working folder defined ({variable}), so it cannot read or write anything. Reconnect the agent from MMCelt, in «{menu} → {opcion}», so that it is written into its configuration.",
+            TextoAgente::EspacioInexistente => "The configured working folder («{carpeta}») does not exist on disk. Create the folder or update the environment variable {variable}.",
+            TextoAgente::EspacioIrresoluble => "The working folder («{carpeta}») could not be resolved: {error}",
+            TextoAgente::IdentidadDeOtroEmplazamiento => "The folder keeps the identity of another location. Reconnect it from MMCelt to confirm the move.",
+            TextoAgente::MapaFueraDelProyecto => "The map lies outside the active project.",
+            TextoAgente::ReciboNoCreado => "The receipt could not be created: {error}",
+            TextoAgente::RutaSinAntepasado => "It cannot be checked where that path would end up: none of its folders exists. Create the destination folder inside the workspace and try again.",
+            TextoAgente::RutaFueraDelEspacio => "Path outside the permitted workspace. Operating is only allowed inside the folder assigned to the agent.",
+            TextoAgente::CarpetaDeControlReservada => "The «.mmcelt» folder is reserved for MMCelt's control data and cannot be modified from an MCP tool.",
+            TextoAgente::CarpetaParaPersonasReservada => "The «{carpeta}» folder is the person's work folder, with their task history, the sends and the backups, and cannot be modified from an MCP tool. Write maps and their documents outside it.",
+            TextoAgente::RutaQueSubeDeCarpeta => "The path cannot contain «..». Give the path inside the workspace.",
+            TextoAgente::NombreConDosPuntos => "The name of a file or folder cannot contain a colon. On Windows that does not name a file, but a data stream hidden inside another one.",
+            TextoAgente::NombreIngobernable => "The name of a file or folder cannot end in a dot or a space, nor consist only of dots. On Windows these names cannot be managed or deleted with the usual system tools.",
+            TextoAgente::ExtensionNoPermitida => "Extension not allowed for this operation: «{extension}». Only these are accepted: {admitidas}.",
+            TextoAgente::CopiaDeSeguridadNoCreada => "The backup copy could not be created: {error}",
+            TextoAgente::CarpetaDestinoNoCreada => "The destination folder could not be created: {error}",
+            TextoAgente::ArchivoNoEscrito => "The file could not be written: {error}",
+            TextoAgente::PromptMaestro => r#"### 🤖 MASTER INSTRUCTION / PROMPT TO TURN ANY PROJECT INTO AN MMCELT MIND MAP
+
+Copy and paste this message into any Artificial Intelligence model (ChatGPT, Claude, Gemini, DeepSeek, etc.) together with the information about your project or conversation:
+
+---
+"Act as an Information Architect and Project Strategist. I need you to analyse the project/document/conversation I will give you below and turn it into a structured Mind Map compatible with the MMCelt application.
+
+When the project has code, add to each node the `file_path` field with the path of the file or folder it corresponds to. This is what later lets the map be followed down to the actual code.
+
+Generate ONLY a JSON code block with the following exact structure:
+
+```json
+{llave_abierta}
+  "title": "Project Name",
+  "creator_vision": "Detailed explanation of what is to be captured and of the strategic vision",
+  "project_goals": "Concrete goals, milestones and expected results",
+  "target_audience_or_context": "Target audience, users or application environment",
+  "root_node": {llave_abierta}
+    "title": "Central Idea",
+    "notes": "Central conceptual description",
+    "children": [
+      {llave_abierta}
+        "title": "Pillar 1: Technical Architecture",
+        "notes": "Details of the technical pillar...",
+        "file_path": "src/backend/",
+        "role": "PilarEstrategico",
+        "status": "EnProgreso",
+        "priority": "Alta",
+        "tags": ["backend", "rust"],
+        "children": [
+          {llave_abierta}
+            "title": "Which database should we use?",
+            "notes": "Evaluate SQLite vs PostgreSQL depending on the expected load",
+            "role": "HipotesisDuda",
+            "status": "DudaBloqueo",
+            "priority": "Critica",
+            "tags": ["database", "question"]
+          {llave_cerrada}
+        ]
+      {llave_cerrada},
+      {llave_abierta}
+        "title": "Pillar 2: Business Model",
+        "notes": "Monetisation and distribution strategy",
+        "role": "PilarEstrategico",
+        "status": "Idea",
+        "priority": "Media",
+        "tags": ["business"]
+      {llave_cerrada}
+    ]
+  {llave_cerrada},
+  "cross_connections": [
+    {llave_abierta}
+      "from_title": "Which database should we use?",
+      "to_title": "Pillar 2: Business Model",
+      "label": "Hosting costs affect the price",
+      "relation_type": "Dependencia"
+    {llave_cerrada}
+  ]
+{llave_cerrada}
+```
+
+Valid values for the fields:
+- `role`: "IdeaCentral", "PilarEstrategico", "Subtema", "HipotesisDuda", "AccionTarea", "RecursoHerramienta"
+- `status`: "Idea", "Investigando", "EnProgreso", "DudaBloqueo", "Completado", "Descartado"
+- `priority`: "Baja", "Media", "Alta", "Critica"
+- `relation_type`: "Dependencia", "InspiradoPor", "Bloquea", "AlternativaA", "Sinergia"
+
+Here is the information about my project to convert:
+[PASTE YOUR TEXT, CODE OR PROJECT DESCRIPTION HERE]"
+---"#,
+            TextoAgente::OrdenDeInicioPorConsola => "Read and follow the start file `{referencia}`. Use MCP to send your progress back to the map.",
+            TextoAgente::TituloPorDefectoDeUnMapaDeIa => "AI project",
+            TextoAgente::AutorPorDefectoDeUnMapaDeIa => "AI Copilot",
+            TextoAgente::TituloPorDefectoDeUnEsquemaImportado => "Imported mind map",
+        }
+    }
+
+    /// Plantillas en francés.
+    fn frances(self) -> &'static str {
+        match self {
+            TextoAgente::CatalogoAyudaCampoRuta => "Chemin du fichier, relatif à l'espace de travail de MMCelt. Les chemins qui en sortent ne sont pas admis.",
+            TextoAgente::CatalogoInformacionDelEspacio => "Renvoie le dossier de travail autorisé et la liste des cartes mentales (.mmcelt) qu'il contient. Appelle-la avant toute autre : les chemins qu'elle renvoie sont ceux qu'il faut renvoyer tels quels dans «file_path». Elle ne modifie rien.",
+            TextoAgente::CatalogoCrearMapa => "Crée et enregistre une nouvelle carte mentale MMCelt (.mmcelt) et son fichier Markdown (.md) optimisé pour l'IA.",
+            TextoAgente::CatalogoNombreDelAgenteQueCrea => "Nom de l'agent qui renverra la carte, par exemple Claude Code, ChatGPT Codex ou Gemini Antigravity.",
+            TextoAgente::CatalogoTrabajoTerminado => "Mets-le à true uniquement dans ta dernière livraison, quand tu as terminé tout le travail. Tant qu'elle n'arrive pas, MMCelt garde la carte verrouillée pour que la personne ne la modifie pas en même temps que toi.",
+            TextoAgente::CatalogoTituloDelProyecto => "Titre du projet",
+            TextoAgente::CatalogoVisionDelCreador => "Ce que l'utilisateur cherche à exprimer et la vision du projet",
+            TextoAgente::CatalogoObjetivosDelProyecto => "Objectifs et livrables souhaités",
+            TextoAgente::CatalogoPublicoObjetivo => "Public cible ou contexte d'application",
+            TextoAgente::CatalogoDatosDelMapa => "La carte. Elle contient «root_node» avec la hiérarchie et, le cas échéant, «cross_connections».",
+            TextoAgente::CatalogoNodoRaiz => "Nœud racine. Chaque nœud admet : title, notes, file_path (chemin du fichier de code), role, status, priority, tags et children. Les champs «review_status» et «correction_feedback» sont ignorés ici : une carte créée par un agent naît entièrement comme travail de l'IA, et c'est la personne qui écrit les corrections dans le programme.",
+            TextoAgente::CatalogoConexionesAlCrear => "Relations entre branches différentes, exprimées par titre : from_title, to_title, label et relation_type (Dependencia, InspiradoPor, Bloquea, AlternativaA ou Sinergia).",
+            TextoAgente::CatalogoLeerMapa => "Lit une carte mentale MMCelt (.mmcelt ou .md) et renvoie sa hiérarchie, ses notes, ses doutes ouverts et ses connexions. Chaque nœud porte son «id» : c'est l'UUID avec lequel «mmcelt_sync_ai_progress» désigne un nœud sans ambiguïté quand son titre se répète. Chaque connexion porte les deux formes à la fois —«from» et «to» avec les UUID, et «from_title» et «to_title» avec les titres—, si bien qu'il n'est pas nécessaire de croiser des tableaux à la main avant d'écrire.",
+            TextoAgente::CatalogoCorreccionesHumanas => "Obtient les corrections, directives et décisions prises par l'utilisateur humain dans la carte mentale pour ajuster le cap du travail.",
+            TextoAgente::CatalogoSincronizar => "Développe une carte mentale qui existe déjà : met à jour des nœuds et ajoute les tiens, avec leur rôle, leurs étiquettes et leurs connexions croisées. C'est l'outil pour enrichir la carte d'une personne sans la remplacer ; «mmcelt_create_mindmap» ne sert qu'aux nouvelles cartes. Les nœuds se désignent indifféremment par leur UUID ou par leur titre : utilise l'UUID que renvoie «mmcelt_read_mindmap» chaque fois que tu le peux, car les titres se répètent et un titre répété fait rejeter l'appel au lieu de choisir de lui-même. Ce que tu ajoutes naît marqué comme généré par l'IA, aucun nœud n'est déplacé, seules tes propres feuilles que personne n'a touchées peuvent être supprimées, et aucun chemin que l'utilisateur a écarté n'est rouvert.",
+            TextoAgente::CatalogoNombreDelAgenteQueModifica => "Nom de l'agent qui renvoie la modification.",
+            TextoAgente::CatalogoActualizacionesDeNodos => "Nœuds à mettre à jour. Chaque entrée désigne son nœud par «id», par «title» ou par les deux ; il faut en indiquer au moins un. Si le titre n'existe pas dans la carte, le nœud est créé sous «parent_id» ou «parent_title», ou sous la racine si aucun n'est indiqué. Un titre qui correspond à plusieurs nœuds fait rejeter l'appel entier sans rien écrire, et la réponse énumère les candidats avec leur UUID : répète alors l'appel avec «id». Pour n'ajouter que des connexions, envoie une liste vide.",
+            TextoAgente::CatalogoIdDelNodo => "UUID du nœud, tel que le renvoie «mmcelt_read_mindmap». C'est la façon univoque de le désigner, et la seule qui fonctionne quand des titres se répètent. S'il n'existe pas dans la carte, l'appel est rejeté : rien n'est créé.",
+            TextoAgente::CatalogoTituloDelNodo => "Titre du nœud. Il suffit à lui seul tant qu'il est unique dans la carte. S'il accompagne «id», ce doit être le titre de ce nœud : s'il ne correspond pas, l'appel est rejeté. Si aucun nœud ne porte ce titre, un nouveau est créé.",
+            TextoAgente::CatalogoIdDelPadre => "Seulement si le nœud est nouveau : UUID du nœud dont il dépendra. Prime sur «parent_title».",
+            TextoAgente::CatalogoTituloDelPadre => "Seulement si le nœud est nouveau : titre du nœud dont il dépendra. Si aucun nœud ne porte ce titre, le nœud dépend de la racine et c'est signalé dans «parents_not_found» ; si plusieurs le portent, l'appel est rejeté.",
+            TextoAgente::CatalogoEstadoDelNodo => "Idea, Investigando, EnProgreso, DudaBloqueo, Completado ou Descartado.",
+            TextoAgente::CatalogoPrioridadDelNodo => "Baja, Media, Alta ou Critica.",
+            TextoAgente::CatalogoRolDelNodo => "IdeaCentral, PilarEstrategico, Subtema, HipotesisDuda, AccionTarea ou RecursoHerramienta. Une valeur absente de la liste est rejetée avec un avertissement : elle n'est pas devinée.",
+            TextoAgente::CatalogoEtiquetasDelNodo => "Étiquettes thématiques. Elles s'ajoutent à celles que le nœud a déjà ; elles ne remplacent jamais celles qu'a mises l'utilisateur.",
+            TextoAgente::CatalogoRutaDeCodigoDelNodo => "Chemin du fichier de code auquel correspond le nœud, relatif à la racine du projet.",
+            TextoAgente::CatalogoNuevoTituloDelNodo => "Nouveau titre du nœud désigné par «id», obligatoire pour renommer ; il ne peut pas être vide. «title», si tu l'envoies, reste le titre actuel et sert à vérifier l'UUID. Renommer compte comme une modification de l'IA : si la personne avait approuvé le nœud, il redevient en attente de sa révision.",
+            TextoAgente::CatalogoEtiquetasQueQuitar => "Étiquettes à retirer du nœud, sans distinguer majuscules et minuscules. Celles qu'il n'a pas sont ignorées, et l'étiquette d'origine «ia_progress» est toujours conservée. Une même étiquette ne peut pas figurer à la fois dans «tags» et dans «remove_tags». Retirer une étiquette compte comme une modification de l'IA, tout comme en ajouter une.",
+            TextoAgente::CatalogoBorrarElNodo => "Mets-le à true pour supprimer le nœud désigné par «id». N'est admis que sur une feuille créée par l'IA que personne n'a touchée (révision «GeneradoPorIA», sans enfants ni correction de la personne), et sans aucun autre champ que «title». Ses connexions croisées sont supprimées aussi. Dans tous les autres cas, ne supprime pas : marque-le avec «status» Descartado et la personne décidera.",
+            TextoAgente::CatalogoConexionesAlSincronizar => "Relations entre branches différentes. Chaque extrémité se désigne par son UUID —«from_id», «to_id»— ou par son titre —«from_title», «to_title»—, ou par les deux, qui doivent alors concorder. Elles sont résolues après «node_updates» et peuvent donc viser un nœud créé dans ce même appel. Une extrémité ambiguë, un UUID inexistant ou un UUID qui ne correspond pas à son titre font rejeter l'appel entier sans rien écrire. Sont écartées une à une, avec un signalement dans «connections_not_created», celles qui nomment un titre inexistant, relient un nœud à lui-même, touchent un nœud écarté ou répètent une relation qui existe déjà.",
+            TextoAgente::CatalogoIdDeOrigen => "UUID du nœud d'origine, tel que le renvoie «mmcelt_read_mindmap». Prime sur «from_title».",
+            TextoAgente::CatalogoIdDeDestino => "UUID du nœud de destination. Prime sur «to_title».",
+            TextoAgente::CatalogoTituloDeOrigen => "Titre du nœud d'origine. Il suffit à lui seul tant qu'il est unique dans la carte.",
+            TextoAgente::CatalogoTituloDeDestino => "Titre du nœud de destination. Il suffit à lui seul tant qu'il est unique dans la carte.",
+            TextoAgente::CatalogoMotivoDeLaRelacion => "Pourquoi ils sont liés.",
+            TextoAgente::CatalogoTipoDeRelacion => "Dependencia, InspiradoPor, Bloquea, AlternativaA ou Sinergia.",
+            TextoAgente::CatalogoExportarMarkdown => "Convertit un fichier de carte mentale .mmcelt en un document Markdown enrichi pour l'IA.",
+            TextoAgente::SaludoRecorrido => "Parcours habituel : «mmcelt_workspace_info» pour savoir quelles cartes il y a, «mmcelt_read_mindmap» pour en lire une, «mmcelt_get_human_feedback» pour connaître les corrections de la personne —respecte-les et ne suis aucun chemin écarté— et «mmcelt_sync_ai_progress» pour renvoyer ton avancement dans le même fichier.",
+            TextoAgente::SaludoConCarpeta => "MMCelt est un programme de cartes mentales avec lequel une personne dirige et supervise ton travail.\n\nDossier de travail autorisé : {carpeta}\n\nTu ne peux lire et écrire que dans ce dossier. Les chemins que tu envoies dans «file_path» sont relatifs à celui-ci et ne peuvent pas contenir «..». N'invente pas de chemins : demande d'abord «mmcelt_workspace_info», qui renvoie le dossier autorisé et la liste des cartes «.mmcelt» accessibles, et réutilise tels quels les chemins qu'il te renvoie.\n\n{recorrido}",
+            TextoAgente::SaludoSinCarpeta => "MMCelt est un programme de cartes mentales avec lequel une personne dirige et supervise ton travail.\n\nPour l'instant, **aucun dossier de travail n'est défini**, donc ce serveur ne peut rien lire ni écrire et rejettera toute opération sur des fichiers. Ne suppose aucun chemin. Le dossier se définit dans la variable d'environnement {variable}, que MMCelt écrit dans la configuration de cet agent lorsqu'il le connecte depuis «{menu} → {opcion}» ; dis à la personne de reconnecter l'agent depuis là et de le redémarrer.\n\nUne fois le dossier défini, «mmcelt_workspace_info» te dira lequel c'est et quelles cartes il contient. {recorrido}",
+            TextoAgente::LlamadaSinNombre => "«name» est absent ou n'est pas du texte",
+            TextoAgente::ArgumentosNoSonUnObjeto => "«arguments» doit être un objet JSON",
+            TextoAgente::RespuestaNoComponible => "Impossible de composer la réponse : {error}",
+            TextoAgente::ArgumentosNoValidos => "Arguments non valides : {error}",
+            TextoAgente::HerramientaDesconocida => "Outil inconnu : {nombre}",
+            TextoAgente::ActualizacionSinIdentidad => "La mise à jour numéro {numero} doit indiquer un «id» ou un «title» non vide",
+            TextoAgente::OrigenDeConexionSinIdentidad => "L'origine de la connexion numéro {numero} doit indiquer un identifiant ou un titre non vide",
+            TextoAgente::DestinoDeConexionSinIdentidad => "La destination de la connexion numéro {numero} doit indiquer un identifiant ou un titre non vide",
+            TextoAgente::NuevoTituloSinId => "La mise à jour numéro {numero} contient «new_title» sans «id». Pour renommer un nœud, il faut le désigner par l'UUID que renvoie «mmcelt_read_mindmap». Rien n'a été écrit.",
+            TextoAgente::NuevoTituloVacio => "La mise à jour numéro {numero} contient un «new_title» vide : un nœud ne peut pas rester sans titre. Rien n'a été écrit.",
+            TextoAgente::EtiquetaParaAnadirYQuitar => "La mise à jour numéro {numero} demande à la fois d'ajouter et de retirer l'étiquette «{etiqueta}» (dans «tags» et dans «remove_tags»). Choisis l'une des deux. Rien n'a été écrit.",
+            TextoAgente::BorradoSinId => "La mise à jour numéro {numero} demande «delete» sans «id». Pour supprimer un nœud, il faut le désigner par l'UUID que renvoie «mmcelt_read_mindmap». Rien n'a été écrit.",
+            TextoAgente::BorradoConOtrosCampos => "La mise à jour numéro {numero} demande «delete» avec d'autres modifications. Une suppression va seule : «id», «delete» et, si tu veux le vérifier, «title». Rien n'a été écrit.",
+            TextoAgente::InstruccionesDelInventario => "Ces chemins sont relatifs à «workspace» et s'envoient tels quels dans «file_path». Ne compose pas de chemins absolus et ne sors pas du dossier : tout chemin contenant «..» est rejeté.",
+            TextoAgente::SinTitulo => "(sans titre)",
+            TextoAgente::IdentificadorNoValido => "«{campo}» n'est pas un identifiant valide : «{valor}». Les identifiants sont les UUID que renvoie «mmcelt_read_mindmap» pour chaque nœud. Rien n'a été écrit.",
+            TextoAgente::IdentificadorInexistente => "Il n'y a aucun nœud avec l'identifiant {id} dans cette carte. Relis-la avec «mmcelt_read_mindmap» : le nœud n'existe peut-être plus, ou cet identifiant appartient à une autre carte. Rien n'a été écrit.",
+            TextoAgente::IdentificadorDeOtroTitulo => "L'identifiant {id} correspond au nœud «{titulo_real}», pas à «{titulo}». Si la carte a changé, relis-la avec «mmcelt_read_mindmap». Rien n'a été écrit.",
+            TextoAgente::TituloAmbiguo => "Le titre «{titulo}» correspond à {cuantos} nœuds de cette carte ; il ne suffit donc pas à en désigner un, et aucun n'est choisi d'office. Répète l'appel en indiquant «{campo}» avec l'UUID du nœud que tu veux. Candidats : {candidatos}. Rien n'a été écrit.",
+            TextoAgente::ElDestino => "la destination",
+            TextoAgente::ArchivoAjenoNoEsUnMapa => "«{nombre}» existe déjà et n'est pas une carte mentale MMCelt. Il n'est pas écrasé : si tu veux vraiment écrire là, choisis un autre nom ou retire d'abord ce fichier.",
+            TextoAgente::MapaConNodosSupervisados => "Ce fichier contient déjà une carte avec {nodos} nœuds révisés par la personne (corrections exigées, rejets ou approbations). En créer une nouvelle par-dessus les effacerait tous. Utilise «mmcelt_sync_ai_progress» pour mettre à jour la carte existante, ou crée la nouvelle à un autre emplacement.",
+            TextoAgente::MapaConNodosDeLaPersona => "Ce fichier contient une carte avec {nodos} nœuds que l'IA n'a pas écrits. En créer une nouvelle par-dessus la remplacerait entièrement. Utilise «mmcelt_sync_ai_progress» pour ajouter ton travail à la carte existante, ou crée la nouvelle à un autre emplacement.",
+            TextoAgente::RutaVacia => "Le chemin du fichier ne peut pas être vide.",
+            TextoAgente::TituloDelProyectoVacio => "Le titre du projet ne peut pas être vide.",
+            TextoAgente::AutorPorDefecto => "Agent MCP",
+            TextoAgente::MapaCreado => "Carte mentale créée dans {ruta} et version IA dans {ruta_md}",
+            TextoAgente::NoSePudoSerializar => "Impossible de sérialiser : {error}",
+            TextoAgente::ArchivoNoEncontrado => "Fichier introuvable : {ruta}",
+            TextoAgente::NoSePudoLeer => "Impossible de lire : {error}",
+            TextoAgente::InstruccionesDeLasCorrecciones => "Applique immédiatement les corrections_required et ne suis aucun chemin marqué comme discarded. Ce qui figure dans discarded_by_ai_pending_review a été écarté par l'IA et la personne peut encore le réviser : ne le présente pas comme une décision de la personne et ne le rouvre pas de ta propre initiative. Ce qui figure dans corrections_attended_pending_review a déjà été traité et attend la révision de la personne : ne le refais pas, sauf si elle le redemande.",
+            TextoAgente::ValorNoReconocidoEnNodo => "{campo} «{valor}» dans «{titulo}»",
+            TextoAgente::MapaEnElMaximoDeNodos => "La carte a atteint le maximum de {maximo} nœuds.",
+            TextoAgente::SinIndicar => "(non indiqué)",
+            TextoAgente::ConexionSinExtremo => "«{origen}» → «{destino}» : une extrémité manque ou n'existe pas dans la carte ; indique son titre ou son UUID.",
+            TextoAgente::ConexionConsigoMismo => "«{origen}» → «{destino}» : un nœud ne se connecte pas à lui-même.",
+            TextoAgente::ConexionConExtremoDescartado => "«{origen}» → «{destino}» : l'une des extrémités est écartée, et l'agent ne rouvre pas un chemin que l'utilisateur a écarté.",
+            TextoAgente::ValorNoReconocidoEnConexion => "{campo} «{valor}» dans «{origen}» → «{destino}»",
+            TextoAgente::ConexionDuplicada => "«{origen}» → «{destino}» : cette relation était déjà dans la carte ; elle n'est pas dupliquée.",
+            TextoAgente::ConexionRechazadaPorElMapa => "«{origen}» → «{destino}» : la carte l'a rejetée.",
+            TextoAgente::NodoAusenteAlSincronizar => "Le nœud {id} n'est pas dans la carte qui allait être synchronisée. Rien n'a été écrit.",
+            TextoAgente::SincronizacionResumen => "Carte mentale synchronisée avec {actualizaciones} mises à jour. L'utilisateur peut la voir dans MMCelt.",
+            TextoAgente::SincronizacionConexionesAnadidas => " {conexiones} connexions croisées ont été ajoutées.",
+            TextoAgente::SincronizacionConexionesNoCreadas => " Attention : ces connexions croisées n'ont pas été créées : {lista}",
+            TextoAgente::SincronizacionPadresNoEncontrados => " Attention : ces «parent_title» n'existaient pas dans la carte, leurs nœuds ont donc été rattachés à la racine : {lista}.",
+            TextoAgente::SincronizacionValoresNoReconocidos => " Attention : ces valeurs d'énumération n'ont pas été reconnues et ont été ignorées ou ramenées à la valeur par défaut : {lista}.",
+            TextoAgente::BorradoDeLaRaiz => "Le nœud «{titulo}» est la racine de la carte et ne peut pas être supprimé. Rien n'a été écrit.",
+            TextoAgente::BorradoDeNodoConHijos => "Le nœud «{titulo}» a {hijos} nœuds enfants et ne peut pas être supprimé. Supprime d'abord ses enfants ou, si ce chemin ne sert plus, marque-le avec «status» Descartado. Rien n'a été écrit.",
+            TextoAgente::BorradoDeNodoAjeno => "Le nœud «{titulo}» ne peut pas être supprimé : seuls les nœuds créés par l'IA qu'aucune personne n'a touchés peuvent l'être. Si ce chemin ne sert plus, marque-le avec «status» Descartado ; la personne le verra et décidera. Rien n'a été écrit.",
+            TextoAgente::MarkdownAjeno => "«{nombre}» existe déjà et n'a pas été écrit par MMCelt. Il n'est pas écrasé : choisis un autre nom pour le document exporté.",
+            TextoAgente::MarkdownExportado => "Markdown exporté vers {ruta}",
+            TextoAgente::MetodoNoSoportado => "Méthode non prise en charge : {metodo}",
+            TextoAgente::RespuestaNoConvertible => "La réponse n'a pas pu être convertie en JSON",
+            TextoAgente::PeticionDemasiadoGrande => "La requête dépasse la limite de sécurité de {limite} octets",
+            TextoAgente::IdentificadorJsonRpcNoValido => "Le champ «id» n'admet que du texte, un nombre ou null",
+            TextoAgente::VersionJsonRpcNoValida => "Le champ «jsonrpc» doit être présent et valoir «{version}»",
+            TextoAgente::MetodoJsonRpcNoValido => "Le champ «method» doit être présent et contenir le nom de la méthode, sous forme de texte",
+            TextoAgente::PeticionNoEsUnObjeto => "La requête n'est pas un objet JSON-RPC : {error}",
+            TextoAgente::JsonMalFormado => "JSON mal formé : {error}",
+            TextoAgente::EspacioSinDefinir => "Le serveur n'a pas de dossier de travail défini ({variable}), il ne peut donc rien lire ni écrire. Reconnecte l'agent depuis MMCelt, dans «{menu} → {opcion}», pour qu'il soit inscrit dans sa configuration.",
+            TextoAgente::EspacioInexistente => "Le dossier de travail configuré («{carpeta}») n'existe pas sur le disque. Crée le dossier ou mets à jour la variable d'environnement {variable}.",
+            TextoAgente::EspacioIrresoluble => "Impossible de résoudre le dossier de travail («{carpeta}») : {error}",
+            TextoAgente::IdentidadDeOtroEmplazamiento => "Le dossier conserve l'identité d'un autre emplacement. Reconnecte-le depuis MMCelt pour confirmer le déplacement.",
+            TextoAgente::MapaFueraDelProyecto => "La carte se trouve hors du projet actif.",
+            TextoAgente::ReciboNoCreado => "Impossible de créer le reçu : {error}",
+            TextoAgente::RutaSinAntepasado => "Impossible de vérifier où aboutirait ce chemin : aucun de ses dossiers n'existe. Crée le dossier de destination dans l'espace de travail et réessaie.",
+            TextoAgente::RutaFueraDelEspacio => "Chemin hors de l'espace de travail autorisé. Il n'est permis d'opérer que dans le dossier attribué à l'agent.",
+            TextoAgente::CarpetaDeControlReservada => "Le dossier «.mmcelt» est réservé aux données de contrôle de MMCelt et ne peut pas être modifié depuis un outil MCP.",
+            TextoAgente::CarpetaParaPersonasReservada => "Le dossier «{carpeta}» est le dossier de travail de la personne, avec son historique des tâches, les envois et les copies de sauvegarde, et ne peut pas être modifié depuis un outil MCP. Écris les cartes et leurs documents en dehors de ce dossier.",
+            TextoAgente::RutaQueSubeDeCarpeta => "Le chemin ne peut pas contenir «..». Indique le chemin à l'intérieur de l'espace de travail.",
+            TextoAgente::NombreConDosPuntos => "Le nom d'un fichier ou d'un dossier ne peut pas contenir de deux-points. Sous Windows, cela ne désigne pas un fichier, mais un flux de données caché dans un autre.",
+            TextoAgente::NombreIngobernable => "Le nom d'un fichier ou d'un dossier ne peut pas se terminer par un point ni par une espace, ni être composé uniquement de points. Sous Windows, ces noms ne peuvent être ni gérés ni supprimés avec les outils habituels du système.",
+            TextoAgente::ExtensionNoPermitida => "Extension non autorisée pour cette opération : «{extension}». Seules sont admises : {admitidas}.",
+            TextoAgente::CopiaDeSeguridadNoCreada => "Impossible de créer la copie de sauvegarde : {error}",
+            TextoAgente::CarpetaDestinoNoCreada => "Impossible de créer le dossier de destination : {error}",
+            TextoAgente::ArchivoNoEscrito => "Impossible d'écrire le fichier : {error}",
+            TextoAgente::PromptMaestro => r#"### 🤖 INSTRUCTION / PROMPT MAÎTRE POUR TRANSFORMER N’IMPORTE QUEL PROJET EN CARTE MENTALE MMCELT
+
+Copiez et collez ce message dans n’importe quel modèle d’intelligence artificielle (ChatGPT, Claude, Gemini, DeepSeek, etc.) avec les informations de votre projet ou de votre conversation :
+
+---
+"Agis en tant qu’architecte de l’information et stratège de projets. J’ai besoin que tu analyses le projet/document/conversation que je vais te fournir ci-dessous et que tu le transformes en une carte mentale structurée et compatible avec l’application MMCelt.
+
+Lorsque le projet contient du code, ajoute à chaque nœud le champ `file_path` avec le chemin du fichier ou du dossier qui lui correspond. C’est ce qui permet ensuite de suivre la carte jusqu’au code réel.
+
+Génère UNIQUEMENT un bloc de code JSON avec la structure exacte suivante :
+
+```json
+{llave_abierta}
+  "title": "Nom du projet",
+  "creator_vision": "Explication détaillée de ce que l’on cherche à exprimer et de la vision stratégique",
+  "project_goals": "Objectifs concrets, jalons et résultats attendus",
+  "target_audience_or_context": "Public cible, utilisateurs ou environnement d’application",
+  "root_node": {llave_abierta}
+    "title": "Idée centrale",
+    "notes": "Description conceptuelle centrale",
+    "children": [
+      {llave_abierta}
+        "title": "Pilier 1 : Architecture technique",
+        "notes": "Détails du pilier technique...",
+        "file_path": "src/backend/",
+        "role": "PilarEstrategico",
+        "status": "EnProgreso",
+        "priority": "Alta",
+        "tags": ["backend", "rust"],
+        "children": [
+          {llave_abierta}
+            "title": "Quelle base de données utiliser ?",
+            "notes": "Évaluer SQLite ou PostgreSQL selon la charge prévue",
+            "role": "HipotesisDuda",
+            "status": "DudaBloqueo",
+            "priority": "Critica",
+            "tags": ["database", "doute"]
+          {llave_cerrada}
+        ]
+      {llave_cerrada},
+      {llave_abierta}
+        "title": "Pilier 2 : Modèle économique",
+        "notes": "Stratégie de monétisation et de distribution",
+        "role": "PilarEstrategico",
+        "status": "Idea",
+        "priority": "Media",
+        "tags": ["affaires"]
+      {llave_cerrada}
+    ]
+  {llave_cerrada},
+  "cross_connections": [
+    {llave_abierta}
+      "from_title": "Quelle base de données utiliser ?",
+      "to_title": "Pilier 2 : Modèle économique",
+      "label": "Les coûts d’hébergement influent sur le prix",
+      "relation_type": "Dependencia"
+    {llave_cerrada}
+  ]
+{llave_cerrada}
+```
+
+Valeurs valides pour les champs :
+- `role`: "IdeaCentral", "PilarEstrategico", "Subtema", "HipotesisDuda", "AccionTarea", "RecursoHerramienta"
+- `status`: "Idea", "Investigando", "EnProgreso", "DudaBloqueo", "Completado", "Descartado"
+- `priority`: "Baja", "Media", "Alta", "Critica"
+- `relation_type`: "Dependencia", "InspiradoPor", "Bloquea", "AlternativaA", "Sinergia"
+
+Voici les informations de mon projet à convertir :
+[COLLEZ ICI VOTRE TEXTE, VOTRE CODE OU LA DESCRIPTION DU PROJET]"
+---"#,
+            TextoAgente::OrdenDeInicioPorConsola => "Lis et suis le dossier de démarrage `{referencia}`. Utilise MCP pour renvoyer tes avancées vers la carte.",
+            TextoAgente::TituloPorDefectoDeUnMapaDeIa => "Projet IA",
+            TextoAgente::AutorPorDefectoDeUnMapaDeIa => "Copilote IA",
+            TextoAgente::TituloPorDefectoDeUnEsquemaImportado => "Carte mentale importée",
+        }
+    }
+
+    /// Plantillas en alemán.
+    fn aleman(self) -> &'static str {
+        match self {
+            TextoAgente::CatalogoAyudaCampoRuta => "Pfad der Datei, relativ zum Arbeitsbereich von MMCelt. Pfade, die ihn verlassen, werden nicht angenommen.",
+            TextoAgente::CatalogoInformacionDelEspacio => "Gibt den freigegebenen Arbeitsordner und die Liste der darin enthaltenen Mindmaps (.mmcelt) zurück. Rufe sie vor allen anderen auf: Die zurückgegebenen Pfade sind genau die, die du unverändert in «file_path» zurückschicken musst. Sie ändert nichts.",
+            TextoAgente::CatalogoCrearMapa => "Erstellt und speichert eine neue MMCelt-Mindmap (.mmcelt) und ihre für KI optimierte Markdown-Datei (.md).",
+            TextoAgente::CatalogoNombreDelAgenteQueCrea => "Name des Agenten, der die Map zurückgibt, zum Beispiel Claude Code, ChatGPT Codex oder Gemini Antigravity.",
+            TextoAgente::CatalogoTrabajoTerminado => "Setze es nur in deiner letzten Lieferung auf true, wenn du die ganze Arbeit abgeschlossen hast. Solange sie nicht eintrifft, hält MMCelt die Map gesperrt, damit die Person nicht gleichzeitig mit dir daran arbeitet.",
+            TextoAgente::CatalogoTituloDelProyecto => "Titel des Projekts",
+            TextoAgente::CatalogoVisionDelCreador => "Was der Benutzer festhalten möchte, und die Vision des Projekts",
+            TextoAgente::CatalogoObjetivosDelProyecto => "Gewünschte Ziele und Ergebnisse",
+            TextoAgente::CatalogoPublicoObjetivo => "Zielgruppe oder Anwendungskontext",
+            TextoAgente::CatalogoDatosDelMapa => "Die Map. Sie enthält «root_node» mit der Hierarchie und gegebenenfalls «cross_connections».",
+            TextoAgente::CatalogoNodoRaiz => "Wurzelknoten. Jeder Knoten akzeptiert: title, notes, file_path (Pfad der Codedatei), role, status, priority, tags und children. Die Felder «review_status» und «correction_feedback» werden hier verworfen: Eine von einem Agenten erstellte Map entsteht vollständig als Arbeit der KI, und die Korrekturen schreibt die Person im Programm.",
+            TextoAgente::CatalogoConexionesAlCrear => "Beziehungen zwischen verschiedenen Zweigen, angegeben über den Titel: from_title, to_title, label und relation_type (Dependencia, InspiradoPor, Bloquea, AlternativaA oder Sinergia).",
+            TextoAgente::CatalogoLeerMapa => "Liest eine MMCelt-Mindmap (.mmcelt oder .md) und gibt ihre Hierarchie, Notizen, offenen Fragen und Verbindungen zurück. Jeder Knoten enthält seine «id»: Das ist die UUID, mit der «mmcelt_sync_ai_progress» einen Knoten eindeutig bezeichnet, wenn sich sein Titel wiederholt. Jede Verbindung enthält beide Formen zugleich —«from» und «to» mit den UUIDs sowie «from_title» und «to_title» mit den Titeln—, sodass man vor dem Schreiben keine Tabellen von Hand abgleichen muss.",
+            TextoAgente::CatalogoCorreccionesHumanas => "Ruft die Korrekturen, Anweisungen und Entscheidungen ab, die der menschliche Benutzer in der Mindmap getroffen hat, um die Richtung der Arbeit anzupassen.",
+            TextoAgente::CatalogoSincronizar => "Entwickelt eine bereits vorhandene Mindmap weiter: aktualisiert Knoten und fügt deine eigenen hinzu, mit ihrer Rolle, ihren Schlagwörtern und ihren Querverbindungen. Es ist das Werkzeug, um die Map einer Person zu erweitern, ohne sie zu ersetzen; «mmcelt_create_mindmap» ist nur für neue Maps. Knoten werden wahlweise über ihre UUID oder ihren Titel bezeichnet: Verwende wann immer möglich die UUID, die «mmcelt_read_mindmap» zurückgibt, denn Titel wiederholen sich, und ein mehrfach vorkommender Titel führt zur Ablehnung des Aufrufs, statt dass eigenmächtig gewählt wird. Was du hinzufügst, wird als von der KI erzeugt markiert, kein Knoten wird verschoben, nur deine eigenen Blätter, die niemand angefasst hat, können gelöscht werden, und kein Weg, den der Benutzer verworfen hat, wird wieder geöffnet.",
+            TextoAgente::CatalogoNombreDelAgenteQueModifica => "Name des Agenten, der die Änderung zurückgibt.",
+            TextoAgente::CatalogoActualizacionesDeNodos => "Zu aktualisierende Knoten. Jeder Eintrag bezeichnet seinen Knoten mit «id», mit «title» oder mit beiden; mindestens eines ist anzugeben. Gibt es den Titel in der Map nicht, wird der Knoten unter «parent_id» oder «parent_title» angelegt, oder unter der Wurzel, wenn keines angegeben ist. Ein Titel, der zu mehreren Knoten passt, führt zur Ablehnung des gesamten Aufrufs, ohne dass etwas geschrieben wird, und die Antwort listet die Kandidaten mit ihrer UUID auf: Wiederhole dann den Aufruf mit «id». Um nur Verbindungen hinzuzufügen, sende eine leere Liste.",
+            TextoAgente::CatalogoIdDelNodo => "UUID des Knotens, so wie «mmcelt_read_mindmap» sie zurückgibt. Sie bezeichnet ihn eindeutig und ist die einzige Möglichkeit, wenn sich Titel wiederholen. Gibt es sie in der Map nicht, wird der Aufruf abgelehnt: Es wird nichts angelegt.",
+            TextoAgente::CatalogoTituloDelNodo => "Titel des Knotens. Er genügt allein, solange er in der Map eindeutig ist. Begleitet er eine «id», muss er der Titel dieses Knotens sein: Stimmt er nicht überein, wird der Aufruf abgelehnt. Gibt es keinen Knoten mit diesem Titel, wird ein neuer angelegt.",
+            TextoAgente::CatalogoIdDelPadre => "Nur bei einem neuen Knoten: UUID des Knotens, unter dem er hängen wird. Hat Vorrang vor «parent_title».",
+            TextoAgente::CatalogoTituloDelPadre => "Nur bei einem neuen Knoten: Titel des Knotens, unter dem er hängen wird. Gibt es keinen Knoten mit diesem Titel, hängt der Knoten an der Wurzel, und das wird in «parents_not_found» gemeldet; tragen ihn mehrere, wird der Aufruf abgelehnt.",
+            TextoAgente::CatalogoEstadoDelNodo => "Idea, Investigando, EnProgreso, DudaBloqueo, Completado oder Descartado.",
+            TextoAgente::CatalogoPrioridadDelNodo => "Baja, Media, Alta oder Critica.",
+            TextoAgente::CatalogoRolDelNodo => "IdeaCentral, PilarEstrategico, Subtema, HipotesisDuda, AccionTarea oder RecursoHerramienta. Ein Wert, der nicht in der Liste steht, wird mit einer Warnung abgelehnt: Es wird nicht geraten.",
+            TextoAgente::CatalogoEtiquetasDelNodo => "Thematische Schlagwörter. Sie kommen zu denen hinzu, die der Knoten schon hat; sie ersetzen nie die, die der Benutzer gesetzt hat.",
+            TextoAgente::CatalogoRutaDeCodigoDelNodo => "Pfad der Codedatei, der der Knoten entspricht, relativ zur Wurzel des Projekts.",
+            TextoAgente::CatalogoNuevoTituloDelNodo => "Neuer Titel für den über «id» bezeichneten Knoten; «id» ist zum Umbenennen Pflicht, und der Titel darf nicht leer sein. «title» bleibt, wenn du es mitschickst, der aktuelle Titel und dient zur Prüfung der UUID. Umbenennen zählt als Änderung der KI: Hatte die Person den Knoten freigegeben, wartet er wieder auf ihre Prüfung.",
+            TextoAgente::CatalogoEtiquetasQueQuitar => "Schlagwörter, die vom Knoten entfernt werden, ohne Unterscheidung von Groß- und Kleinschreibung. Fehlende werden ignoriert, und das Herkunfts-Schlagwort «ia_progress» bleibt immer erhalten. Dasselbe Schlagwort darf nicht zugleich in «tags» und in «remove_tags» stehen. Ein Schlagwort zu entfernen zählt als Änderung der KI, genau wie eines hinzuzufügen.",
+            TextoAgente::CatalogoBorrarElNodo => "Setze es auf true, um den über «id» bezeichneten Knoten zu löschen. Nur erlaubt für ein Blatt, das die KI erstellt hat und das niemand angefasst hat (Prüfstatus «GeneradoPorIA», ohne Kinder und ohne Korrektur der Person), und ohne weiteres Feld außer «title». Seine Querverbindungen werden mitgelöscht. In jedem anderen Fall nicht löschen: Markiere ihn mit «status» Descartado, und die Person entscheidet.",
+            TextoAgente::CatalogoConexionesAlSincronizar => "Beziehungen zwischen verschiedenen Zweigen. Jedes Ende wird über seine UUID —«from_id», «to_id»— oder über seinen Titel —«from_title», «to_title»— bezeichnet, oder über beide, die dann übereinstimmen müssen. Sie werden nach «node_updates» aufgelöst und können daher auf einen Knoten zeigen, der in demselben Aufruf angelegt wurde. Ein mehrdeutiges Ende, eine nicht vorhandene UUID oder eine UUID, die nicht zu ihrem Titel passt, führen zur Ablehnung des gesamten Aufrufs, ohne dass etwas geschrieben wird. Einzeln verworfen und in «connections_not_created» gemeldet werden die Verbindungen, die einen nicht vorhandenen Titel nennen, einen Knoten mit sich selbst verbinden, einen verworfenen Knoten berühren oder eine bereits bestehende Beziehung wiederholen.",
+            TextoAgente::CatalogoIdDeOrigen => "UUID des Ausgangsknotens, so wie «mmcelt_read_mindmap» sie zurückgibt. Hat Vorrang vor «from_title».",
+            TextoAgente::CatalogoIdDeDestino => "UUID des Zielknotens. Hat Vorrang vor «to_title».",
+            TextoAgente::CatalogoTituloDeOrigen => "Titel des Ausgangsknotens. Er genügt allein, solange er in der Map eindeutig ist.",
+            TextoAgente::CatalogoTituloDeDestino => "Titel des Zielknotens. Er genügt allein, solange er in der Map eindeutig ist.",
+            TextoAgente::CatalogoMotivoDeLaRelacion => "Warum sie zusammenhängen.",
+            TextoAgente::CatalogoTipoDeRelacion => "Dependencia, InspiradoPor, Bloquea, AlternativaA oder Sinergia.",
+            TextoAgente::CatalogoExportarMarkdown => "Wandelt eine Mindmap-Datei .mmcelt in ein angereichertes Markdown-Dokument für KI um.",
+            TextoAgente::SaludoRecorrido => "Üblicher Ablauf: «mmcelt_workspace_info», um zu erfahren, welche Maps es gibt, «mmcelt_read_mindmap», um eine zu lesen, «mmcelt_get_human_feedback», um die Korrekturen der Person zu kennen —befolge sie und verfolge keinen verworfenen Weg— und «mmcelt_sync_ai_progress», um deinen Fortschritt in dieselbe Datei zurückzuschreiben.",
+            TextoAgente::SaludoConCarpeta => "MMCelt ist ein Mindmap-Programm, mit dem eine Person deine Arbeit lenkt und überwacht.\n\nFreigegebener Arbeitsordner: {carpeta}\n\nDu darfst nur innerhalb dieses Ordners lesen und schreiben. Die Pfade, die du in «file_path» sendest, sind relativ zu ihm und dürfen kein «..» enthalten. Erfinde keine Pfade: Frage zuerst «mmcelt_workspace_info» ab, das den freigegebenen Ordner und die Liste der zugänglichen «.mmcelt»-Maps zurückgibt, und verwende die zurückgegebenen Pfade unverändert weiter.\n\n{recorrido}",
+            TextoAgente::SaludoSinCarpeta => "MMCelt ist ein Mindmap-Programm, mit dem eine Person deine Arbeit lenkt und überwacht.\n\nIm Moment ist **kein Arbeitsordner festgelegt**, daher kann dieser Server nichts lesen oder schreiben und wird jede Dateioperation ablehnen. Nimm keinen Pfad an. Der Ordner wird in der Umgebungsvariable {variable} festgelegt, die MMCelt in die Konfiguration dieses Agenten schreibt, wenn es ihn über «{menu} → {opcion}» verbindet; sage der Person, dass sie den Agenten von dort aus erneut verbinden und ihn neu starten soll.\n\nSobald er festgelegt ist, sagt dir «mmcelt_workspace_info», welcher Ordner es ist und welche Maps er enthält. {recorrido}",
+            TextoAgente::LlamadaSinNombre => "«name» fehlt oder ist kein Text",
+            TextoAgente::ArgumentosNoSonUnObjeto => "«arguments» muss ein JSON-Objekt sein",
+            TextoAgente::RespuestaNoComponible => "Die Antwort konnte nicht zusammengestellt werden: {error}",
+            TextoAgente::ArgumentosNoValidos => "Ungültige Argumente: {error}",
+            TextoAgente::HerramientaDesconocida => "Unbekanntes Werkzeug: {nombre}",
+            TextoAgente::ActualizacionSinIdentidad => "Die Aktualisierung Nummer {numero} muss eine nicht leere «id» oder einen nicht leeren «title» angeben",
+            TextoAgente::OrigenDeConexionSinIdentidad => "Der Ausgangspunkt der Verbindung Nummer {numero} muss eine nicht leere Kennung oder einen nicht leeren Titel angeben",
+            TextoAgente::DestinoDeConexionSinIdentidad => "Das Ziel der Verbindung Nummer {numero} muss eine nicht leere Kennung oder einen nicht leeren Titel angeben",
+            TextoAgente::NuevoTituloSinId => "Aktualisierung Nummer {numero} enthält «new_title» ohne «id». Zum Umbenennen muss der Knoten über die UUID bezeichnet werden, die «mmcelt_read_mindmap» zurückgibt. Es wurde nichts geschrieben.",
+            TextoAgente::NuevoTituloVacio => "Aktualisierung Nummer {numero} enthält ein leeres «new_title»: Ein Knoten darf nicht ohne Titel bleiben. Es wurde nichts geschrieben.",
+            TextoAgente::EtiquetaParaAnadirYQuitar => "Aktualisierung Nummer {numero} will das Schlagwort «{etiqueta}» zugleich hinzufügen und entfernen (in «tags» und in «remove_tags»). Entscheide dich für eins von beiden. Es wurde nichts geschrieben.",
+            TextoAgente::BorradoSinId => "Aktualisierung Nummer {numero} verlangt «delete» ohne «id». Zum Löschen muss der Knoten über die UUID bezeichnet werden, die «mmcelt_read_mindmap» zurückgibt. Es wurde nichts geschrieben.",
+            TextoAgente::BorradoConOtrosCampos => "Aktualisierung Nummer {numero} verlangt «delete» zusammen mit anderen Änderungen. Ein Löschen steht allein: «id», «delete» und, wenn du es prüfen willst, «title». Es wurde nichts geschrieben.",
+            TextoAgente::InstruccionesDelInventario => "Diese Pfade sind relativ zu «workspace» und werden unverändert in «file_path» gesendet. Setze keine absoluten Pfade zusammen und verlasse den Ordner nicht: Jeder Pfad mit «..» wird abgelehnt.",
+            TextoAgente::SinTitulo => "(ohne Titel)",
+            TextoAgente::IdentificadorNoValido => "«{campo}» ist keine gültige Kennung: «{valor}». Die Kennungen sind die UUIDs, die «mmcelt_read_mindmap» für jeden Knoten zurückgibt. Es wurde nichts geschrieben.",
+            TextoAgente::IdentificadorInexistente => "In dieser Map gibt es keinen Knoten mit der Kennung {id}. Lies sie mit «mmcelt_read_mindmap» erneut: Vielleicht existiert der Knoten nicht mehr, oder die Kennung gehört zu einer anderen Map. Es wurde nichts geschrieben.",
+            TextoAgente::IdentificadorDeOtroTitulo => "Die Kennung {id} gehört zum Knoten «{titulo_real}», nicht zu «{titulo}». Wenn sich die Map geändert hat, lies sie mit «mmcelt_read_mindmap» erneut. Es wurde nichts geschrieben.",
+            TextoAgente::TituloAmbiguo => "Der Titel «{titulo}» passt zu {cuantos} Knoten dieser Map; er reicht also nicht aus, um einen zu bezeichnen, und es wird nicht eigenmächtig gewählt. Wiederhole den Aufruf mit «{campo}» und der UUID des gewünschten Knotens. Kandidaten: {candidatos}. Es wurde nichts geschrieben.",
+            TextoAgente::ElDestino => "das Ziel",
+            TextoAgente::ArchivoAjenoNoEsUnMapa => "«{nombre}» existiert bereits und ist keine MMCelt-Mindmap. Die Datei wird nicht überschrieben: Wenn du wirklich dorthin schreiben willst, wähle einen anderen Namen oder entferne die Datei vorher.",
+            TextoAgente::MapaConNodosSupervisados => "Diese Datei enthält bereits eine Map mit {nodos} von der Person geprüften Knoten (verlangte Korrekturen, Verwerfungen oder Freigaben). Eine neue darüber anzulegen würde sie alle löschen. Verwende «mmcelt_sync_ai_progress», um die vorhandene Map zu aktualisieren, oder lege die neue unter einem anderen Pfad an.",
+            TextoAgente::MapaConNodosDeLaPersona => "Diese Datei enthält eine Map mit {nodos} Knoten, die nicht von der KI geschrieben wurden. Eine neue darüber anzulegen würde sie vollständig ersetzen. Verwende «mmcelt_sync_ai_progress», um deine Arbeit zur vorhandenen Map hinzuzufügen, oder lege die neue unter einem anderen Pfad an.",
+            TextoAgente::RutaVacia => "Der Dateipfad darf nicht leer sein.",
+            TextoAgente::TituloDelProyectoVacio => "Der Titel des Projekts darf nicht leer sein.",
+            TextoAgente::AutorPorDefecto => "MCP-Agent",
+            TextoAgente::MapaCreado => "Mindmap erstellt in {ruta} und KI-Version in {ruta_md}",
+            TextoAgente::NoSePudoSerializar => "Serialisierung fehlgeschlagen: {error}",
+            TextoAgente::ArchivoNoEncontrado => "Datei nicht gefunden: {ruta}",
+            TextoAgente::NoSePudoLeer => "Lesen fehlgeschlagen: {error}",
+            TextoAgente::InstruccionesDeLasCorrecciones => "Befolge die corrections_required sofort und verfolge keinen Weg, der als discarded markiert ist. Was in discarded_by_ai_pending_review steht, hat die KI verworfen, und die Person kann es noch prüfen: Stelle es nicht als Entscheidung der Person dar und nimm es nicht eigenmächtig wieder auf. Was in corrections_attended_pending_review steht, ist bereits erledigt und wartet auf die Prüfung durch die Person: Mache es nicht erneut, es sei denn, sie verlangt es noch einmal.",
+            TextoAgente::ValorNoReconocidoEnNodo => "{campo} «{valor}» in «{titulo}»",
+            TextoAgente::MapaEnElMaximoDeNodos => "Die Map hat das Maximum von {maximo} Knoten erreicht.",
+            TextoAgente::SinIndicar => "(nicht angegeben)",
+            TextoAgente::ConexionSinExtremo => "«{origen}» → «{destino}»: Ein Ende fehlt oder existiert nicht in der Map; gib seinen Titel oder seine UUID an.",
+            TextoAgente::ConexionConsigoMismo => "«{origen}» → «{destino}»: Ein Knoten wird nicht mit sich selbst verbunden.",
+            TextoAgente::ConexionConExtremoDescartado => "«{origen}» → «{destino}»: Eines der Enden ist verworfen, und der Agent öffnet keinen Weg wieder, den der Benutzer verworfen hat.",
+            TextoAgente::ValorNoReconocidoEnConexion => "{campo} «{valor}» in «{origen}» → «{destino}»",
+            TextoAgente::ConexionDuplicada => "«{origen}» → «{destino}»: Diese Beziehung war bereits in der Map und wird nicht dupliziert.",
+            TextoAgente::ConexionRechazadaPorElMapa => "«{origen}» → «{destino}»: Die Map hat sie abgelehnt.",
+            TextoAgente::NodoAusenteAlSincronizar => "Der Knoten {id} ist nicht in der Map, die synchronisiert werden sollte. Es wurde nichts geschrieben.",
+            TextoAgente::SincronizacionResumen => "Mindmap mit {actualizaciones} Aktualisierungen synchronisiert. Der Benutzer kann sie in MMCelt sehen.",
+            TextoAgente::SincronizacionConexionesAnadidas => " Es wurden {conexiones} Querverbindungen hinzugefügt.",
+            TextoAgente::SincronizacionConexionesNoCreadas => " Achtung: Diese Querverbindungen wurden nicht angelegt: {lista}",
+            TextoAgente::SincronizacionPadresNoEncontrados => " Achtung: Diese «parent_title» gab es in der Map nicht, daher hängen ihre Knoten jetzt an der Wurzel: {lista}.",
+            TextoAgente::SincronizacionValoresNoReconocidos => " Achtung: Diese Aufzählungswerte wurden nicht erkannt und ignoriert oder auf den Standardwert zurückgesetzt: {lista}.",
+            TextoAgente::BorradoDeLaRaiz => "Der Knoten «{titulo}» ist die Wurzel der Map und kann nicht gelöscht werden. Es wurde nichts geschrieben.",
+            TextoAgente::BorradoDeNodoConHijos => "Der Knoten «{titulo}» hat {hijos} Kindknoten und kann nicht gelöscht werden. Lösche zuerst seine Kinder oder markiere ihn, wenn dieser Weg nicht mehr taugt, mit «status» Descartado. Es wurde nichts geschrieben.",
+            TextoAgente::BorradoDeNodoAjeno => "Der Knoten «{titulo}» kann nicht gelöscht werden: Gelöscht werden nur Knoten, die die KI erstellt hat und die keine Person angefasst hat. Wenn dieser Weg nicht mehr taugt, markiere ihn mit «status» Descartado; die Person sieht es und entscheidet. Es wurde nichts geschrieben.",
+            TextoAgente::MarkdownAjeno => "«{nombre}» existiert bereits und wurde nicht von MMCelt geschrieben. Die Datei wird nicht überschrieben: Wähle einen anderen Namen für das exportierte Dokument.",
+            TextoAgente::MarkdownExportado => "Markdown exportiert nach {ruta}",
+            TextoAgente::MetodoNoSoportado => "Methode nicht unterstützt: {metodo}",
+            TextoAgente::RespuestaNoConvertible => "Die Antwort konnte nicht in JSON umgewandelt werden",
+            TextoAgente::PeticionDemasiadoGrande => "Die Anfrage überschreitet die Sicherheitsgrenze von {limite} Bytes",
+            TextoAgente::IdentificadorJsonRpcNoValido => "Das Feld «id» akzeptiert nur Text, eine Zahl oder null",
+            TextoAgente::VersionJsonRpcNoValida => "Das Feld «jsonrpc» muss vorhanden sein und «{version}» lauten",
+            TextoAgente::MetodoJsonRpcNoValido => "Das Feld «method» muss vorhanden sein und den Namen der Methode als Text enthalten",
+            TextoAgente::PeticionNoEsUnObjeto => "Die Anfrage ist kein JSON-RPC-Objekt: {error}",
+            TextoAgente::JsonMalFormado => "Fehlerhaftes JSON: {error}",
+            TextoAgente::EspacioSinDefinir => "Für den Server ist kein Arbeitsordner festgelegt ({variable}), daher kann er nichts lesen oder schreiben. Verbinde den Agenten erneut aus MMCelt, unter «{menu} → {opcion}», damit der Ordner in seine Konfiguration eingetragen wird.",
+            TextoAgente::EspacioInexistente => "Der konfigurierte Arbeitsordner («{carpeta}») existiert nicht auf dem Datenträger. Lege den Ordner an oder aktualisiere die Umgebungsvariable {variable}.",
+            TextoAgente::EspacioIrresoluble => "Der Arbeitsordner («{carpeta}») konnte nicht aufgelöst werden: {error}",
+            TextoAgente::IdentidadDeOtroEmplazamiento => "Der Ordner trägt noch die Identität eines anderen Speicherorts. Verbinde ihn erneut aus MMCelt, um den Umzug zu bestätigen.",
+            TextoAgente::MapaFueraDelProyecto => "Die Map liegt außerhalb des aktiven Projekts.",
+            TextoAgente::ReciboNoCreado => "Der Beleg konnte nicht erstellt werden: {error}",
+            TextoAgente::RutaSinAntepasado => "Es lässt sich nicht prüfen, wo dieser Pfad enden würde: Keiner seiner Ordner existiert. Lege den Zielordner innerhalb des Arbeitsbereichs an und versuche es erneut.",
+            TextoAgente::RutaFueraDelEspacio => "Pfad außerhalb des erlaubten Arbeitsbereichs. Gearbeitet werden darf nur innerhalb des Ordners, der dem Agenten zugewiesen ist.",
+            TextoAgente::CarpetaDeControlReservada => "Der Ordner «.mmcelt» ist für die Steuerdaten von MMCelt reserviert und kann nicht über ein MCP-Werkzeug geändert werden.",
+            TextoAgente::CarpetaParaPersonasReservada => "Der Ordner «{carpeta}» ist der Arbeitsordner der Person mit ihrem Auftragsverlauf, den Sendungen und den Sicherungskopien und kann nicht über ein MCP-Werkzeug geändert werden. Schreibe Karten und ihre Dokumente außerhalb dieses Ordners.",
+            TextoAgente::RutaQueSubeDeCarpeta => "Der Pfad darf kein «..» enthalten. Gib den Pfad innerhalb des Arbeitsbereichs an.",
+            TextoAgente::NombreConDosPuntos => "Der Name einer Datei oder eines Ordners darf keinen Doppelpunkt enthalten. Unter Windows bezeichnet das keine Datei, sondern einen in einer anderen Datei versteckten Datenstrom.",
+            TextoAgente::NombreIngobernable => "Der Name einer Datei oder eines Ordners darf nicht auf einen Punkt oder ein Leerzeichen enden und nicht nur aus Punkten bestehen. Unter Windows lassen sich solche Namen mit den üblichen Systemwerkzeugen weder verwalten noch löschen.",
+            TextoAgente::ExtensionNoPermitida => "Für diesen Vorgang nicht erlaubte Erweiterung: «{extension}». Zulässig sind nur: {admitidas}.",
+            TextoAgente::CopiaDeSeguridadNoCreada => "Die Sicherungskopie konnte nicht erstellt werden: {error}",
+            TextoAgente::CarpetaDestinoNoCreada => "Der Zielordner konnte nicht erstellt werden: {error}",
+            TextoAgente::ArchivoNoEscrito => "Die Datei konnte nicht geschrieben werden: {error}",
+            TextoAgente::PromptMaestro => r#"### 🤖 ANWEISUNG / MASTER-PROMPT, UM JEDES PROJEKT IN EINE MMCELT-MINDMAP ZU VERWANDELN
+
+Kopieren Sie diese Nachricht und fügen Sie sie zusammen mit den Informationen zu Ihrem Projekt oder Ihrer Unterhaltung in ein beliebiges KI-Modell ein (ChatGPT, Claude, Gemini, DeepSeek usw.):
+
+---
+"Handle als Informationsarchitekt und Projektstratege. Analysiere das Projekt/Dokument/Gespräch, das ich dir im Folgenden gebe, und verwandle es in eine strukturierte Mindmap, die mit der Anwendung MMCelt kompatibel ist.
+
+Wenn das Projekt Code enthält, füge jedem Knoten das Feld `file_path` mit dem Pfad der zugehörigen Datei oder des zugehörigen Ordners hinzu. Damit lässt sich die Mindmap später bis zum echten Code verfolgen.
+
+Erzeuge AUSSCHLIESSLICH einen JSON-Codeblock mit genau der folgenden Struktur:
+
+```json
+{llave_abierta}
+  "title": "Projektname",
+  "creator_vision": "Ausführliche Erläuterung dessen, was festgehalten werden soll, und der strategischen Vision",
+  "project_goals": "Konkrete Ziele, Meilensteine und erwartete Ergebnisse",
+  "target_audience_or_context": "Zielgruppe, Nutzer oder Einsatzumgebung",
+  "root_node": {llave_abierta}
+    "title": "Zentrale Idee",
+    "notes": "Zentrale konzeptionelle Beschreibung",
+    "children": [
+      {llave_abierta}
+        "title": "Säule 1: Technische Architektur",
+        "notes": "Details der technischen Säule...",
+        "file_path": "src/backend/",
+        "role": "PilarEstrategico",
+        "status": "EnProgreso",
+        "priority": "Alta",
+        "tags": ["backend", "rust"],
+        "children": [
+          {llave_abierta}
+            "title": "Welche Datenbank verwenden?",
+            "notes": "SQLite und PostgreSQL je nach erwarteter Last bewerten",
+            "role": "HipotesisDuda",
+            "status": "DudaBloqueo",
+            "priority": "Critica",
+            "tags": ["database", "frage"]
+          {llave_cerrada}
+        ]
+      {llave_cerrada},
+      {llave_abierta}
+        "title": "Säule 2: Geschäftsmodell",
+        "notes": "Strategie für Monetarisierung und Vertrieb",
+        "role": "PilarEstrategico",
+        "status": "Idea",
+        "priority": "Media",
+        "tags": ["geschäft"]
+      {llave_cerrada}
+    ]
+  {llave_cerrada},
+  "cross_connections": [
+    {llave_abierta}
+      "from_title": "Welche Datenbank verwenden?",
+      "to_title": "Säule 2: Geschäftsmodell",
+      "label": "Hosting-Kosten wirken sich auf den Preis aus",
+      "relation_type": "Dependencia"
+    {llave_cerrada}
+  ]
+{llave_cerrada}
+```
+
+Gültige Werte für die Felder:
+- `role`: "IdeaCentral", "PilarEstrategico", "Subtema", "HipotesisDuda", "AccionTarea", "RecursoHerramienta"
+- `status`: "Idea", "Investigando", "EnProgreso", "DudaBloqueo", "Completado", "Descartado"
+- `priority`: "Baja", "Media", "Alta", "Critica"
+- `relation_type`: "Dependencia", "InspiradoPor", "Bloquea", "AlternativaA", "Sinergia"
+
+Hier sind die Informationen zu meinem Projekt, die umgewandelt werden sollen:
+[FÜGEN SIE HIER IHREN TEXT, IHREN CODE ODER DIE PROJEKTBESCHREIBUNG EIN]"
+---"#,
+            TextoAgente::OrdenDeInicioPorConsola => "Lies die Startakte `{referencia}` und folge ihr. Nutze MCP, um deine Fortschritte an die Mindmap zurückzumelden.",
+            TextoAgente::TituloPorDefectoDeUnMapaDeIa => "KI-Projekt",
+            TextoAgente::AutorPorDefectoDeUnMapaDeIa => "KI-Copilot",
+            TextoAgente::TituloPorDefectoDeUnEsquemaImportado => "Importierte Mindmap",
+        }
+    }
+
+    /// Plantillas en ruso.
+    ///
+    /// Donde el castellano pone una cifra delante de un sustantivo («{nodos} nodos»), aquí la
+    /// cifra va detrás de dos puntos: el ruso declina el sustantivo según el número, y una
+    /// plantilla no sabe qué número llegará.
+    fn ruso(self) -> &'static str {
+        match self {
+            TextoAgente::CatalogoAyudaCampoRuta => "Путь к файлу относительно рабочей области MMCelt. Пути, выходящие за её пределы, не допускаются.",
+            TextoAgente::CatalogoInformacionDelEspacio => "Возвращает разрешённую рабочую папку и список интеллект-карт (.mmcelt) в ней. Вызывай её раньше всех остальных: возвращённые пути нужно без изменений передавать в «file_path». Ничего не изменяет.",
+            TextoAgente::CatalogoCrearMapa => "Создаёт и сохраняет новую интеллект-карту MMCelt (.mmcelt) и её файл Markdown (.md), оптимизированный для ИИ.",
+            TextoAgente::CatalogoNombreDelAgenteQueCrea => "Имя агента, который вернёт карту, например Claude Code, ChatGPT Codex или Gemini Antigravity.",
+            TextoAgente::CatalogoTrabajoTerminado => "Устанавливай true только в последней поставке, когда закончишь всю работу. Пока она не пришла, MMCelt держит карту заблокированной, чтобы человек не редактировал её одновременно с тобой.",
+            TextoAgente::CatalogoTituloDelProyecto => "Название проекта",
+            TextoAgente::CatalogoVisionDelCreador => "Что пользователь хочет выразить и каково видение проекта",
+            TextoAgente::CatalogoObjetivosDelProyecto => "Желаемые цели и результаты",
+            TextoAgente::CatalogoPublicoObjetivo => "Целевая аудитория или контекст применения",
+            TextoAgente::CatalogoDatosDelMapa => "Карта. Содержит «root_node» с иерархией и, при необходимости, «cross_connections».",
+            TextoAgente::CatalogoNodoRaiz => "Корневой узел. Каждый узел допускает: title, notes, file_path (путь к файлу кода), role, status, priority, tags и children. Поля «review_status» и «correction_feedback» здесь отбрасываются: карта, созданная агентом, целиком считается работой ИИ, а исправления пишет человек в программе.",
+            TextoAgente::CatalogoConexionesAlCrear => "Связи между разными ветвями, заданные по названию: from_title, to_title, label и relation_type (Dependencia, InspiradoPor, Bloquea, AlternativaA или Sinergia).",
+            TextoAgente::CatalogoLeerMapa => "Читает интеллект-карту MMCelt (.mmcelt или .md) и возвращает её иерархию, заметки, открытые вопросы и связи. Каждый узел содержит свой «id»: это UUID, по которому «mmcelt_sync_ai_progress» однозначно указывает узел, когда его название повторяется. Каждая связь содержит обе формы сразу —«from» и «to» с UUID, а также «from_title» и «to_title» с названиями,— так что перед записью не нужно вручную сопоставлять таблицы.",
+            TextoAgente::CatalogoCorreccionesHumanas => "Получает исправления, указания и решения, принятые пользователем-человеком в интеллект-карте, чтобы скорректировать направление работы.",
+            TextoAgente::CatalogoSincronizar => "Развивает уже существующую интеллект-карту: обновляет узлы и добавляет твои собственные, с их ролью, тегами и перекрёстными связями. Это инструмент для обогащения карты человека без её замены; «mmcelt_create_mindmap» предназначен только для новых карт. Узлы указываются по UUID или по названию, на выбор: по возможности используй UUID, который возвращает «mmcelt_read_mindmap», потому что названия повторяются, а повторяющееся название приводит к отклонению вызова, а не к самостоятельному выбору. То, что ты добавляешь, помечается как созданное ИИ, ни один узел не перемещается, удалить можно только свои листья, которых никто не касался, и ни один путь, отброшенный пользователем, не открывается заново.",
+            TextoAgente::CatalogoNombreDelAgenteQueModifica => "Имя агента, возвращающего изменение.",
+            TextoAgente::CatalogoActualizacionesDeNodos => "Узлы для обновления. Каждая запись указывает свой узел через «id», через «title» или через оба; нужно указать хотя бы одно. Если названия нет в карте, узел создаётся под «parent_id» или «parent_title», а если ни то ни другое не указано — под корнем. Название, которому соответствует несколько узлов, приводит к отклонению всего вызова без какой-либо записи, а в ответе перечисляются кандидаты с их UUID: тогда повтори вызов с «id». Чтобы добавить только связи, отправь пустой список.",
+            TextoAgente::CatalogoIdDelNodo => "UUID узла в том виде, в каком его возвращает «mmcelt_read_mindmap». Это однозначный способ указать узел и единственный, который работает при повторяющихся названиях. Если такого UUID нет в карте, вызов отклоняется: ничего не создаётся.",
+            TextoAgente::CatalogoTituloDelNodo => "Название узла. Достаточно его одного, пока оно уникально в карте. Если оно сопровождает «id», это должно быть название именно этого узла: при несовпадении вызов отклоняется. Если узла с таким названием нет, создаётся новый.",
+            TextoAgente::CatalogoIdDelPadre => "Только для нового узла: UUID узла, под которым он будет находиться. Имеет приоритет над «parent_title».",
+            TextoAgente::CatalogoTituloDelPadre => "Только для нового узла: название узла, под которым он будет находиться. Если узла с таким названием нет, узел помещается под корень, и об этом сообщается в «parents_not_found»; если таких несколько, вызов отклоняется.",
+            TextoAgente::CatalogoEstadoDelNodo => "Idea, Investigando, EnProgreso, DudaBloqueo, Completado или Descartado.",
+            TextoAgente::CatalogoPrioridadDelNodo => "Baja, Media, Alta или Critica.",
+            TextoAgente::CatalogoRolDelNodo => "IdeaCentral, PilarEstrategico, Subtema, HipotesisDuda, AccionTarea или RecursoHerramienta. Значение не из списка отклоняется с предупреждением: оно не угадывается.",
+            TextoAgente::CatalogoEtiquetasDelNodo => "Тематические теги. Добавляются к уже имеющимся у узла; никогда не заменяют теги, поставленные пользователем.",
+            TextoAgente::CatalogoRutaDeCodigoDelNodo => "Путь к файлу кода, которому соответствует узел, относительно корня проекта.",
+            TextoAgente::CatalogoNuevoTituloDelNodo => "Новое название узла, указанного через «id», которое обязательно для переименования; оно не может быть пустым. «title», если ты его передаёшь, остаётся текущим названием и служит для проверки UUID. Переименование считается изменением ИИ: если человек одобрил узел, он снова ждёт его проверки.",
+            TextoAgente::CatalogoEtiquetasQueQuitar => "Теги, которые нужно убрать из узла, без учёта регистра. Отсутствующие теги игнорируются, а исходный тег «ia_progress» сохраняется всегда. Один и тот же тег не может быть одновременно в «tags» и в «remove_tags». Удаление тега считается изменением ИИ, так же как добавление.",
+            TextoAgente::CatalogoBorrarElNodo => "Установи true, чтобы удалить узел, указанный через «id». Допускается только для листа, созданного ИИ, которого никто не касался (проверка «GeneradoPorIA», без дочерних узлов и без исправления человека), и без других полей, кроме «title». Его перекрёстные связи тоже удаляются. В любом другом случае не удаляй: пометь узел через «status» Descartado, и человек решит.",
+            TextoAgente::CatalogoConexionesAlSincronizar => "Связи между разными ветвями. Каждый конец указывается своим UUID —«from_id», «to_id»— или своим названием —«from_title», «to_title»—, или и тем и другим, и тогда они должны совпадать. Связи обрабатываются после «node_updates», поэтому могут указывать на узел, созданный в этом же вызове. Неоднозначный конец, несуществующий UUID или UUID, не совпадающий со своим названием, приводят к отклонению всего вызова без какой-либо записи. По одной отбрасываются, с сообщением в «connections_not_created», связи, которые называют несуществующее название, соединяют узел с самим собой, затрагивают отброшенный узел или повторяют уже существующую связь.",
+            TextoAgente::CatalogoIdDeOrigen => "UUID исходного узла в том виде, в каком его возвращает «mmcelt_read_mindmap». Имеет приоритет над «from_title».",
+            TextoAgente::CatalogoIdDeDestino => "UUID целевого узла. Имеет приоритет над «to_title».",
+            TextoAgente::CatalogoTituloDeOrigen => "Название исходного узла. Достаточно его одного, пока оно уникально в карте.",
+            TextoAgente::CatalogoTituloDeDestino => "Название целевого узла. Достаточно его одного, пока оно уникально в карте.",
+            TextoAgente::CatalogoMotivoDeLaRelacion => "Почему они связаны.",
+            TextoAgente::CatalogoTipoDeRelacion => "Dependencia, InspiradoPor, Bloquea, AlternativaA или Sinergia.",
+            TextoAgente::CatalogoExportarMarkdown => "Преобразует файл интеллект-карты .mmcelt в обогащённый документ Markdown для ИИ.",
+            TextoAgente::SaludoRecorrido => "Обычный порядок работы: «mmcelt_workspace_info» — чтобы узнать, какие есть карты, «mmcelt_read_mindmap» — чтобы прочитать одну из них, «mmcelt_get_human_feedback» — чтобы узнать исправления человека (выполняй их и не иди ни по одному отброшенному пути), и «mmcelt_sync_ai_progress» — чтобы вернуть свой прогресс в тот же файл.",
+            TextoAgente::SaludoConCarpeta => "MMCelt — программа интеллект-карт, с помощью которой человек направляет и контролирует твою работу.\n\nРазрешённая рабочая папка: {carpeta}\n\nЧитать и писать можно только внутри этой папки. Пути, которые ты передаёшь в «file_path», задаются относительно неё и не могут содержать «..». Не выдумывай пути: сначала вызови «mmcelt_workspace_info», который возвращает разрешённую папку и список доступных карт «.mmcelt», и используй возвращённые пути без изменений.\n\n{recorrido}",
+            TextoAgente::SaludoSinCarpeta => "MMCelt — программа интеллект-карт, с помощью которой человек направляет и контролирует твою работу.\n\nСейчас **рабочая папка не задана**, поэтому этот сервер не может ничего читать или записывать и отклонит любую операцию с файлами. Не предполагай никаких путей. Папка задаётся в переменной окружения {variable}, которую MMCelt записывает в конфигурацию этого агента при подключении через «{menu} → {opcion}»; попроси человека заново подключить агента оттуда и перезапустить его.\n\nКогда она будет задана, «mmcelt_workspace_info» сообщит тебе, какая это папка и какие карты в ней есть. {recorrido}",
+            TextoAgente::LlamadaSinNombre => "«name» отсутствует или не является текстом",
+            TextoAgente::ArgumentosNoSonUnObjeto => "«arguments» должен быть объектом JSON",
+            TextoAgente::RespuestaNoComponible => "Не удалось составить ответ: {error}",
+            TextoAgente::ArgumentosNoValidos => "Недопустимые аргументы: {error}",
+            TextoAgente::HerramientaDesconocida => "Неизвестный инструмент: {nombre}",
+            TextoAgente::ActualizacionSinIdentidad => "В обновлении номер {numero} должен быть указан непустой «id» или «title»",
+            TextoAgente::OrigenDeConexionSinIdentidad => "Для начала связи номер {numero} должен быть указан непустой идентификатор или название",
+            TextoAgente::DestinoDeConexionSinIdentidad => "Для конца связи номер {numero} должен быть указан непустой идентификатор или название",
+            TextoAgente::NuevoTituloSinId => "Обновление номер {numero} содержит «new_title» без «id». Чтобы переименовать узел, укажи его по UUID, который возвращает «mmcelt_read_mindmap». Ничего не записано.",
+            TextoAgente::NuevoTituloVacio => "Обновление номер {numero} содержит пустой «new_title»: узел не может остаться без названия. Ничего не записано.",
+            TextoAgente::EtiquetaParaAnadirYQuitar => "Обновление номер {numero} одновременно добавляет и убирает тег «{etiqueta}» (в «tags» и в «remove_tags»). Выбери что-то одно. Ничего не записано.",
+            TextoAgente::BorradoSinId => "Обновление номер {numero} запрашивает «delete» без «id». Чтобы удалить узел, укажи его по UUID, который возвращает «mmcelt_read_mindmap». Ничего не записано.",
+            TextoAgente::BorradoConOtrosCampos => "Обновление номер {numero} запрашивает «delete» вместе с другими изменениями. Удаление передаётся отдельно: «id», «delete» и, если хочешь проверить, «title». Ничего не записано.",
+            TextoAgente::InstruccionesDelInventario => "Эти пути заданы относительно «workspace» и передаются без изменений в «file_path». Не составляй абсолютные пути и не выходи за пределы папки: любой путь с «..» отклоняется.",
+            TextoAgente::SinTitulo => "(без названия)",
+            TextoAgente::IdentificadorNoValido => "«{campo}» не является допустимым идентификатором: «{valor}». Идентификаторы — это UUID, которые «mmcelt_read_mindmap» возвращает для каждого узла. Ничего не записано.",
+            TextoAgente::IdentificadorInexistente => "В этой карте нет узла с идентификатором {id}. Прочитай её заново с помощью «mmcelt_read_mindmap»: возможно, узла больше нет или этот идентификатор относится к другой карте. Ничего не записано.",
+            TextoAgente::IdentificadorDeOtroTitulo => "Идентификатор {id} принадлежит узлу «{titulo_real}», а не «{titulo}». Если карта изменилась, прочитай её заново с помощью «mmcelt_read_mindmap». Ничего не записано.",
+            TextoAgente::TituloAmbiguo => "Название «{titulo}» носят несколько узлов этой карты (всего: {cuantos}), поэтому его недостаточно, чтобы указать один, и выбор не делается самостоятельно. Повтори вызов, указав в «{campo}» UUID нужного узла. Кандидаты: {candidatos}. Ничего не записано.",
+            TextoAgente::ElDestino => "целевой файл",
+            TextoAgente::ArchivoAjenoNoEsUnMapa => "«{nombre}» уже существует и не является интеллект-картой MMCelt. Файл не перезаписывается: если ты действительно хочешь писать туда, выбери другое имя или сначала убери этот файл.",
+            TextoAgente::MapaConNodosSupervisados => "Этот файл уже содержит карту с узлами, проверенными человеком (затребованные исправления, отбрасывания или одобрения); их число: {nodos}. Создание новой карты поверх удалит их все. Используй «mmcelt_sync_ai_progress», чтобы обновить существующую карту, или создай новую по другому пути.",
+            TextoAgente::MapaConNodosDeLaPersona => "Этот файл содержит карту с узлами, написанными не ИИ; их число: {nodos}. Создание новой карты поверх полностью заменит её. Используй «mmcelt_sync_ai_progress», чтобы добавить свою работу в существующую карту, или создай новую по другому пути.",
+            TextoAgente::RutaVacia => "Путь к файлу не может быть пустым.",
+            TextoAgente::TituloDelProyectoVacio => "Название проекта не может быть пустым.",
+            TextoAgente::AutorPorDefecto => "Агент MCP",
+            TextoAgente::MapaCreado => "Интеллект-карта создана в {ruta}, версия для ИИ — в {ruta_md}",
+            TextoAgente::NoSePudoSerializar => "Не удалось сериализовать: {error}",
+            TextoAgente::ArchivoNoEncontrado => "Файл не найден: {ruta}",
+            TextoAgente::NoSePudoLeer => "Не удалось прочитать: {error}",
+            TextoAgente::InstruccionesDeLasCorrecciones => "Немедленно выполни corrections_required и не иди ни по одному пути, помеченному как discarded. То, что указано в discarded_by_ai_pending_review, отклонил ИИ, и человек ещё может это проверить: не выдавай это за решение человека и не возобновляй по собственной инициативе. То, что указано в corrections_attended_pending_review, уже выполнено и ждёт проверки человеком: не переделывай это, если он не попросит снова.",
+            TextoAgente::ValorNoReconocidoEnNodo => "{campo} «{valor}» в «{titulo}»",
+            TextoAgente::MapaEnElMaximoDeNodos => "Карта достигла максимального числа узлов: {maximo}.",
+            TextoAgente::SinIndicar => "(не указано)",
+            TextoAgente::ConexionSinExtremo => "«{origen}» → «{destino}»: один из концов отсутствует или не существует в карте; укажи его название или UUID.",
+            TextoAgente::ConexionConsigoMismo => "«{origen}» → «{destino}»: узел не соединяется сам с собой.",
+            TextoAgente::ConexionConExtremoDescartado => "«{origen}» → «{destino}»: один из концов отброшен, а агент не открывает заново путь, отброшенный пользователем.",
+            TextoAgente::ValorNoReconocidoEnConexion => "{campo} «{valor}» в «{origen}» → «{destino}»",
+            TextoAgente::ConexionDuplicada => "«{origen}» → «{destino}»: такая связь уже была в карте и не дублируется.",
+            TextoAgente::ConexionRechazadaPorElMapa => "«{origen}» → «{destino}»: карта её отклонила.",
+            TextoAgente::NodoAusenteAlSincronizar => "Узла {id} нет в карте, которую предстояло синхронизировать. Ничего не записано.",
+            TextoAgente::SincronizacionResumen => "Интеллект-карта синхронизирована, обновлений: {actualizaciones}. Пользователь может увидеть её в MMCelt.",
+            TextoAgente::SincronizacionConexionesAnadidas => " Добавлено перекрёстных связей: {conexiones}.",
+            TextoAgente::SincronizacionConexionesNoCreadas => " Внимание: эти перекрёстные связи не созданы: {lista}",
+            TextoAgente::SincronizacionPadresNoEncontrados => " Внимание: этих «parent_title» не было в карте, поэтому их узлы помещены под корень: {lista}.",
+            TextoAgente::SincronizacionValoresNoReconocidos => " Внимание: эти значения перечислений не распознаны и были проигнорированы или заменены значением по умолчанию: {lista}.",
+            TextoAgente::BorradoDeLaRaiz => "Узел «{titulo}» является корнем карты и не может быть удалён. Ничего не записано.",
+            TextoAgente::BorradoDeNodoConHijos => "У узла «{titulo}» есть дочерние узлы ({hijos}), поэтому его нельзя удалить. Сначала удали дочерние узлы или, если этот путь больше не нужен, пометь узел через «status» Descartado. Ничего не записано.",
+            TextoAgente::BorradoDeNodoAjeno => "Узел «{titulo}» нельзя удалить: удаляются только узлы, созданные ИИ, которых не касался человек. Если этот путь больше не нужен, пометь узел через «status» Descartado; человек увидит это и решит. Ничего не записано.",
+            TextoAgente::MarkdownAjeno => "«{nombre}» уже существует и был записан не MMCelt. Файл не перезаписывается: выбери другое имя для экспортируемого документа.",
+            TextoAgente::MarkdownExportado => "Markdown экспортирован в {ruta}",
+            TextoAgente::MetodoNoSoportado => "Метод не поддерживается: {metodo}",
+            TextoAgente::RespuestaNoConvertible => "Не удалось преобразовать ответ в JSON",
+            TextoAgente::PeticionDemasiadoGrande => "Запрос превышает предел безопасности в {limite} байт",
+            TextoAgente::IdentificadorJsonRpcNoValido => "Поле «id» допускает только текст, число или null",
+            TextoAgente::VersionJsonRpcNoValida => "Поле «jsonrpc» должно присутствовать и иметь значение «{version}»",
+            TextoAgente::MetodoJsonRpcNoValido => "Поле «method» должно присутствовать и содержать имя метода в виде текста",
+            TextoAgente::PeticionNoEsUnObjeto => "Запрос не является объектом JSON-RPC: {error}",
+            TextoAgente::JsonMalFormado => "Некорректный JSON: {error}",
+            TextoAgente::EspacioSinDefinir => "Для сервера не задана рабочая папка ({variable}), поэтому он не может ничего читать или записывать. Заново подключи агента из MMCelt через «{menu} → {opcion}», чтобы она была записана в его конфигурацию.",
+            TextoAgente::EspacioInexistente => "Настроенная рабочая папка («{carpeta}») не существует на диске. Создай папку или обнови переменную окружения {variable}.",
+            TextoAgente::EspacioIrresoluble => "Не удалось определить реальный путь рабочей папки («{carpeta}»): {error}",
+            TextoAgente::IdentidadDeOtroEmplazamiento => "Папка сохраняет идентичность другого расположения. Подключи её заново из MMCelt, чтобы подтвердить перенос.",
+            TextoAgente::MapaFueraDelProyecto => "Карта находится за пределами активного проекта.",
+            TextoAgente::ReciboNoCreado => "Не удалось создать квитанцию: {error}",
+            TextoAgente::RutaSinAntepasado => "Невозможно проверить, куда приведёт этот путь: ни одна из его папок не существует. Создай папку назначения внутри рабочей области и попробуй снова.",
+            TextoAgente::RutaFueraDelEspacio => "Путь за пределами разрешённой рабочей области. Работать можно только внутри папки, назначенной агенту.",
+            TextoAgente::CarpetaDeControlReservada => "Папка «.mmcelt» зарезервирована для служебных данных MMCelt и не может изменяться из инструмента MCP.",
+            TextoAgente::CarpetaParaPersonasReservada => "Папка «{carpeta}» — рабочая папка человека с историей заданий, отправками и резервными копиями; её нельзя изменять из инструмента MCP. Записывай карты и их документы вне этой папки.",
+            TextoAgente::RutaQueSubeDeCarpeta => "Путь не может содержать «..». Укажи путь внутри рабочей области.",
+            TextoAgente::NombreConDosPuntos => "Имя файла или папки не может содержать двоеточие. В Windows это обозначает не файл, а скрытый поток данных внутри другого файла.",
+            TextoAgente::NombreIngobernable => "Имя файла или папки не может заканчиваться точкой или пробелом и не может состоять только из точек. В Windows такие имена нельзя обработать или удалить обычными системными средствами.",
+            TextoAgente::ExtensionNoPermitida => "Расширение не допускается для этой операции: «{extension}». Допускаются только: {admitidas}.",
+            TextoAgente::CopiaDeSeguridadNoCreada => "Не удалось создать резервную копию: {error}",
+            TextoAgente::CarpetaDestinoNoCreada => "Не удалось создать папку назначения: {error}",
+            TextoAgente::ArchivoNoEscrito => "Не удалось записать файл: {error}",
+            TextoAgente::PromptMaestro => r#"### 🤖 ИНСТРУКЦИЯ / МАСТЕР-ПРОМПТ ДЛЯ ПРЕВРАЩЕНИЯ ЛЮБОГО ПРОЕКТА В ИНТЕЛЛЕКТ-КАРТУ MMCELT
+
+Скопируйте это сообщение и вставьте его в любую модель искусственного интеллекта (ChatGPT, Claude, Gemini, DeepSeek и т. д.) вместе с информацией о вашем проекте или разговоре:
+
+---
+"Выступи в роли информационного архитектора и стратега проектов. Мне нужно, чтобы ты проанализировал проект/документ/разговор, который я предоставлю ниже, и превратил его в структурированную интеллект-карту, совместимую с приложением MMCelt.
+
+Если в проекте есть код, добавь к каждому узлу поле `file_path` с путём к соответствующему файлу или папке. Именно это позволяет затем пройти по карте до реального кода.
+
+Сгенерируй ТОЛЬКО блок кода JSON со следующей точной структурой:
+
+```json
+{llave_abierta}
+  "title": "Название проекта",
+  "creator_vision": "Подробное объяснение того, что нужно отразить, и стратегическое видение",
+  "project_goals": "Конкретные цели, этапы и ожидаемые результаты",
+  "target_audience_or_context": "Целевая аудитория, пользователи или среда применения",
+  "root_node": {llave_abierta}
+    "title": "Центральная идея",
+    "notes": "Центральное концептуальное описание",
+    "children": [
+      {llave_abierta}
+        "title": "Опора 1: Техническая архитектура",
+        "notes": "Подробности технической опоры...",
+        "file_path": "src/backend/",
+        "role": "PilarEstrategico",
+        "status": "EnProgreso",
+        "priority": "Alta",
+        "tags": ["backend", "rust"],
+        "children": [
+          {llave_abierta}
+            "title": "Какую базу данных использовать?",
+            "notes": "Сравнить SQLite и PostgreSQL с учётом ожидаемой нагрузки",
+            "role": "HipotesisDuda",
+            "status": "DudaBloqueo",
+            "priority": "Critica",
+            "tags": ["database", "вопрос"]
+          {llave_cerrada}
+        ]
+      {llave_cerrada},
+      {llave_abierta}
+        "title": "Опора 2: Бизнес-модель",
+        "notes": "Стратегия монетизации и распространения",
+        "role": "PilarEstrategico",
+        "status": "Idea",
+        "priority": "Media",
+        "tags": ["бизнес"]
+      {llave_cerrada}
+    ]
+  {llave_cerrada},
+  "cross_connections": [
+    {llave_abierta}
+      "from_title": "Какую базу данных использовать?",
+      "to_title": "Опора 2: Бизнес-модель",
+      "label": "Стоимость хостинга влияет на цену",
+      "relation_type": "Dependencia"
+    {llave_cerrada}
+  ]
+{llave_cerrada}
+```
+
+Допустимые значения полей:
+- `role`: "IdeaCentral", "PilarEstrategico", "Subtema", "HipotesisDuda", "AccionTarea", "RecursoHerramienta"
+- `status`: "Idea", "Investigando", "EnProgreso", "DudaBloqueo", "Completado", "Descartado"
+- `priority`: "Baja", "Media", "Alta", "Critica"
+- `relation_type`: "Dependencia", "InspiradoPor", "Bloquea", "AlternativaA", "Sinergia"
+
+Вот информация о моём проекте для преобразования:
+[ВСТАВЬТЕ СЮДА ВАШ ТЕКСТ, КОД ИЛИ ОПИСАНИЕ ПРОЕКТА]"
+---"#,
+            TextoAgente::OrdenDeInicioPorConsola => "Прочитай стартовое досье `{referencia}` и следуй ему. Используй MCP, чтобы передавать ход работы обратно в карту.",
+            TextoAgente::TituloPorDefectoDeUnMapaDeIa => "Проект ИИ",
+            TextoAgente::AutorPorDefectoDeUnMapaDeIa => "ИИ-помощник",
+            TextoAgente::TituloPorDefectoDeUnEsquemaImportado => "Импортированная ментальная карта",
+        }
+    }
+
+    /// Plantillas en chino simplificado.
+    fn chino_simplificado(self) -> &'static str {
+        match self {
+            TextoAgente::CatalogoAyudaCampoRuta => "文件路径，相对于 MMCelt 的工作区。不接受超出工作区的路径。",
+            TextoAgente::CatalogoInformacionDelEspacio => "返回授权的工作文件夹及其中包含的思维导图（.mmcelt）列表。请在调用任何其他工具之前先调用它：它返回的路径就是需要原样填入 «file_path» 的路径。它不会修改任何内容。",
+            TextoAgente::CatalogoCrearMapa => "创建并保存一个新的 MMCelt 思维导图（.mmcelt）及其为 AI 优化的 Markdown 文件（.md）。",
+            TextoAgente::CatalogoNombreDelAgenteQueCrea => "将返回该导图的智能体名称，例如 Claude Code、ChatGPT Codex 或 Gemini Antigravity。",
+            TextoAgente::CatalogoTrabajoTerminado => "仅在你的最后一次交付、完成全部工作时将其设为 true。在此之前，MMCelt 会锁定导图，以免用户与你同时编辑。",
+            TextoAgente::CatalogoTituloDelProyecto => "项目标题",
+            TextoAgente::CatalogoVisionDelCreador => "用户希望表达的内容以及项目愿景",
+            TextoAgente::CatalogoObjetivosDelProyecto => "期望的目标和交付成果",
+            TextoAgente::CatalogoPublicoObjetivo => "目标受众或应用场景",
+            TextoAgente::CatalogoDatosDelMapa => "导图本身。包含带有层级结构的 «root_node»，以及在需要时的 «cross_connections»。",
+            TextoAgente::CatalogoNodoRaiz => "根节点。每个节点可包含：title、notes、file_path（代码文件路径）、role、status、priority、tags 和 children。«review_status» 和 «correction_feedback» 字段在此处会被丢弃：由智能体创建的导图整体视为 AI 的工作，修正由用户在程序中填写。",
+            TextoAgente::CatalogoConexionesAlCrear => "不同分支之间的关系，通过标题表示：from_title、to_title、label 和 relation_type（Dependencia、InspiradoPor、Bloquea、AlternativaA 或 Sinergia）。",
+            TextoAgente::CatalogoLeerMapa => "读取 MMCelt 思维导图（.mmcelt 或 .md），返回其层级结构、备注、未解决的疑问和连接。每个节点都带有其 «id»：这是 «mmcelt_sync_ai_progress» 在标题重复时用来无歧义地指定节点的 UUID。每条连接同时提供两种形式——«from» 和 «to» 为 UUID，«from_title» 和 «to_title» 为标题——因此之后写入时无需手动对照表格。",
+            TextoAgente::CatalogoCorreccionesHumanas => "获取人类用户在思维导图中做出的修正、指示和决定，以调整工作方向。",
+            TextoAgente::CatalogoSincronizar => "扩展一个已存在的思维导图：更新节点并添加你自己的节点，包括其角色、标签和交叉连接。这是在不替换的前提下充实用户导图的工具；«mmcelt_create_mindmap» 仅用于新导图。节点可以通过 UUID 或标题来指定：请尽可能使用 «mmcelt_read_mindmap» 返回的 UUID，因为标题会重复，而重复的标题会导致调用被拒绝，而不是由程序自行选择。你添加的内容会被标记为 AI 生成，不会移动任何节点，只能删除你自己创建、无人改动过且没有子节点的节点，也不会重新开启用户已舍弃的任何路径。",
+            TextoAgente::CatalogoNombreDelAgenteQueModifica => "返回此次修改的智能体名称。",
+            TextoAgente::CatalogoActualizacionesDeNodos => "要更新的节点。每个条目通过 «id»、«title» 或两者来指定其节点；至少需提供其中之一。如果导图中不存在该标题，则会在 «parent_id» 或 «parent_title» 下创建该节点；若两者都未提供，则挂在根节点下。如果某个标题对应多个节点，整个调用会被拒绝且不写入任何内容，响应中会列出各候选节点及其 UUID：此时请使用 «id» 重新调用。若只想添加连接，请发送空列表。",
+            TextoAgente::CatalogoIdDelNodo => "节点的 UUID，与 «mmcelt_read_mindmap» 返回的一致。这是指定节点的无歧义方式，也是标题重复时唯一可用的方式。如果导图中不存在该 UUID，调用会被拒绝：不会创建任何内容。",
+            TextoAgente::CatalogoTituloDelNodo => "节点标题。只要它在导图中唯一，单独使用即可。如果与 «id» 一起提供，它必须是该节点的标题：不一致时调用会被拒绝。如果没有任何节点使用该标题，则会创建一个新节点。",
+            TextoAgente::CatalogoIdDelPadre => "仅当节点为新节点时：其所属父节点的 UUID。优先于 «parent_title»。",
+            TextoAgente::CatalogoTituloDelPadre => "仅当节点为新节点时：其所属父节点的标题。如果没有节点使用该标题，新节点会挂在根节点下，并在 «parents_not_found» 中提示；如果有多个节点使用该标题，调用会被拒绝。",
+            TextoAgente::CatalogoEstadoDelNodo => "Idea、Investigando、EnProgreso、DudaBloqueo、Completado 或 Descartado。",
+            TextoAgente::CatalogoPrioridadDelNodo => "Baja、Media、Alta 或 Critica。",
+            TextoAgente::CatalogoRolDelNodo => "IdeaCentral、PilarEstrategico、Subtema、HipotesisDuda、AccionTarea 或 RecursoHerramienta。不在列表中的值会被拒绝并给出提示：程序不会猜测。",
+            TextoAgente::CatalogoEtiquetasDelNodo => "主题标签。会添加到节点已有的标签中；绝不会替换用户设置的标签。",
+            TextoAgente::CatalogoRutaDeCodigoDelNodo => "节点对应的代码文件路径，相对于项目根目录。",
+            TextoAgente::CatalogoNuevoTituloDelNodo => "为由 «id» 指定的节点设置的新标题，重命名时必须提供 «id»；新标题不能为空。如果同时发送 «title»，它仍是当前标题，用于核对 UUID。重命名算作 AI 的更改：如果用户已批准该节点，它将重新等待用户审核。",
+            TextoAgente::CatalogoEtiquetasQueQuitar => "要从节点移除的标签，不区分大小写。节点没有的标签会被忽略，来源标签 «ia_progress» 始终保留。同一标签不能同时出现在 «tags» 和 «remove_tags» 中。移除标签与添加标签一样，算作 AI 的更改。",
+            TextoAgente::CatalogoBorrarElNodo => "设为 true 可删除由 «id» 指定的节点。仅允许删除由 AI 创建、无人改动过且没有子节点的节点（审核状态为 «GeneradoPorIA»，也没有用户的修正），并且除 «title» 外不能带其他字段。它的交叉连接也会一并删除。其他情况下请不要删除：用 «status» Descartado 标记它，由用户决定。",
+            TextoAgente::CatalogoConexionesAlSincronizar => "不同分支之间的关系。每一端可通过其 UUID（«from_id»、«to_id»）或其标题（«from_title»、«to_title»）指定，也可两者同时提供，此时二者必须一致。连接在 «node_updates» 之后解析，因此可以指向本次调用中新建的节点。如果某一端有歧义、UUID 不存在或 UUID 与其标题不符，整个调用会被拒绝且不写入任何内容。以下连接会被逐条舍弃，并在 «connections_not_created» 中说明：引用了不存在的标题、将节点连接到自身、涉及已舍弃的节点，或重复了已有的关系。",
+            TextoAgente::CatalogoIdDeOrigen => "起始节点的 UUID，与 «mmcelt_read_mindmap» 返回的一致。优先于 «from_title»。",
+            TextoAgente::CatalogoIdDeDestino => "目标节点的 UUID。优先于 «to_title»。",
+            TextoAgente::CatalogoTituloDeOrigen => "起始节点的标题。只要它在导图中唯一，单独使用即可。",
+            TextoAgente::CatalogoTituloDeDestino => "目标节点的标题。只要它在导图中唯一，单独使用即可。",
+            TextoAgente::CatalogoMotivoDeLaRelacion => "它们之间为何存在关联。",
+            TextoAgente::CatalogoTipoDeRelacion => "Dependencia、InspiradoPor、Bloquea、AlternativaA 或 Sinergia。",
+            TextoAgente::CatalogoExportarMarkdown => "将 .mmcelt 思维导图文件转换为面向 AI 的增强版 Markdown 文档。",
+            TextoAgente::SaludoRecorrido => "常规流程：用 «mmcelt_workspace_info» 查看有哪些导图，用 «mmcelt_read_mindmap» 读取其中一个，用 «mmcelt_get_human_feedback» 了解用户的修正——请遵守这些修正，不要沿任何已舍弃的路径继续——再用 «mmcelt_sync_ai_progress» 将你的进展写回同一个文件。",
+            TextoAgente::SaludoConCarpeta => "MMCelt 是一款思维导图程序，用户通过它来指导和监督你的工作。\n\n授权的工作文件夹：{carpeta}\n\n你只能在该文件夹内读写。你在 «file_path» 中发送的路径相对于该文件夹，且不能包含 «..»。不要编造路径：请先调用 «mmcelt_workspace_info»，它会返回授权文件夹以及可访问的 «.mmcelt» 导图列表，然后原样使用它返回的路径。\n\n{recorrido}",
+            TextoAgente::SaludoSinCarpeta => "MMCelt 是一款思维导图程序，用户通过它来指导和监督你的工作。\n\n目前**尚未定义工作文件夹**，因此本服务器无法读写任何内容，并会拒绝任何文件操作。不要假设任何路径。该文件夹由环境变量 {variable} 定义，MMCelt 会在通过 «{menu} → {opcion}» 连接此智能体时将其写入智能体的配置；请告诉用户从那里重新连接智能体并重启它。\n\n定义之后，«mmcelt_workspace_info» 会告诉你是哪个文件夹以及其中有哪些导图。{recorrido}",
+            TextoAgente::LlamadaSinNombre => "缺少 «name»，或其不是文本",
+            TextoAgente::ArgumentosNoSonUnObjeto => "«arguments» 必须是 JSON 对象",
+            TextoAgente::RespuestaNoComponible => "无法生成响应：{error}",
+            TextoAgente::ArgumentosNoValidos => "参数无效：{error}",
+            TextoAgente::HerramientaDesconocida => "未知工具：{nombre}",
+            TextoAgente::ActualizacionSinIdentidad => "第 {numero} 条更新必须提供非空的 «id» 或 «title»",
+            TextoAgente::OrigenDeConexionSinIdentidad => "第 {numero} 条连接的起点必须提供非空的标识符或标题",
+            TextoAgente::DestinoDeConexionSinIdentidad => "第 {numero} 条连接的终点必须提供非空的标识符或标题",
+            TextoAgente::NuevoTituloSinId => "第 {numero} 条更新包含 «new_title» 但没有 «id»。要重命名节点，必须用 «mmcelt_read_mindmap» 返回的 UUID 指定它。未写入任何内容。",
+            TextoAgente::NuevoTituloVacio => "第 {numero} 条更新的 «new_title» 为空：节点不能没有标题。未写入任何内容。",
+            TextoAgente::EtiquetaParaAnadirYQuitar => "第 {numero} 条更新同时要求添加和移除标签 «{etiqueta}»（在 «tags» 和 «remove_tags» 中）。请二选一。未写入任何内容。",
+            TextoAgente::BorradoSinId => "第 {numero} 条更新要求 «delete» 但没有 «id»。要删除节点，必须用 «mmcelt_read_mindmap» 返回的 UUID 指定它。未写入任何内容。",
+            TextoAgente::BorradoConOtrosCampos => "第 {numero} 条更新要求 «delete» 的同时还带有其他更改。删除必须单独发送：«id»、«delete»，如需核对可加 «title»。未写入任何内容。",
+            TextoAgente::InstruccionesDelInventario => "这些路径相对于 «workspace»，请原样填入 «file_path»。不要拼接绝对路径，也不要离开该文件夹：任何包含 «..» 的路径都会被拒绝。",
+            TextoAgente::SinTitulo => "（无标题）",
+            TextoAgente::IdentificadorNoValido => "«{campo}» 不是有效的标识符：«{valor}»。标识符是 «mmcelt_read_mindmap» 为每个节点返回的 UUID。未写入任何内容。",
+            TextoAgente::IdentificadorInexistente => "此导图中没有标识符为 {id} 的节点。请用 «mmcelt_read_mindmap» 重新读取：该节点可能已不存在，或该标识符属于另一个导图。未写入任何内容。",
+            TextoAgente::IdentificadorDeOtroTitulo => "标识符 {id} 对应的节点是 «{titulo_real}»，而不是 «{titulo}»。如果导图已更改，请用 «mmcelt_read_mindmap» 重新读取。未写入任何内容。",
+            TextoAgente::TituloAmbiguo => "标题 «{titulo}» 对应此导图中的 {cuantos} 个节点，因此不足以指定其中一个，程序也不会自行选择。请重新调用，并在 «{campo}» 中填入你想要的节点的 UUID。候选节点：{candidatos}。未写入任何内容。",
+            TextoAgente::ElDestino => "目标文件",
+            TextoAgente::ArchivoAjenoNoEsUnMapa => "«{nombre}» 已存在且不是 MMCelt 思维导图。不会覆盖它：如果你确实想写到那里，请换一个名称，或先移走该文件。",
+            TextoAgente::MapaConNodosSupervisados => "该文件已包含一个导图，其中有 {nodos} 个经用户审阅的节点（要求的修正、舍弃或批准）。在其上创建新导图会将它们全部删除。请使用 «mmcelt_sync_ai_progress» 更新现有导图，或在其他路径创建新导图。",
+            TextoAgente::MapaConNodosDeLaPersona => "该文件包含一个导图，其中有 {nodos} 个不是由 AI 编写的节点。在其上创建新导图会将其整体替换。请使用 «mmcelt_sync_ai_progress» 将你的工作添加到现有导图中，或在其他路径创建新导图。",
+            TextoAgente::RutaVacia => "文件路径不能为空。",
+            TextoAgente::TituloDelProyectoVacio => "项目标题不能为空。",
+            TextoAgente::AutorPorDefecto => "MCP 智能体",
+            TextoAgente::MapaCreado => "思维导图已创建于 {ruta}，AI 版本位于 {ruta_md}",
+            TextoAgente::NoSePudoSerializar => "无法序列化：{error}",
+            TextoAgente::ArchivoNoEncontrado => "未找到文件：{ruta}",
+            TextoAgente::NoSePudoLeer => "无法读取：{error}",
+            TextoAgente::InstruccionesDeLasCorrecciones => "请立即遵守 corrections_required，不要沿任何标记为 discarded 的路径继续。discarded_by_ai_pending_review 中的内容是 AI 放弃的，用户仍可审阅：不要把它说成用户的决定，也不要自行重新启用。corrections_attended_pending_review 中的内容已经处理，正在等待用户审阅：除非用户再次要求，否则不要重做。",
+            TextoAgente::ValorNoReconocidoEnNodo => "{campo} «{valor}»（位于 «{titulo}»）",
+            TextoAgente::MapaEnElMaximoDeNodos => "导图已达到 {maximo} 个节点的上限。",
+            TextoAgente::SinIndicar => "（未指定）",
+            TextoAgente::ConexionSinExtremo => "«{origen}» → «{destino}»：缺少一端或该端在导图中不存在；请提供其标题或 UUID。",
+            TextoAgente::ConexionConsigoMismo => "«{origen}» → «{destino}»：节点不能连接到自身。",
+            TextoAgente::ConexionConExtremoDescartado => "«{origen}» → «{destino}»：其中一端已被舍弃，智能体不会重新开启用户已舍弃的路径。",
+            TextoAgente::ValorNoReconocidoEnConexion => "{campo} «{valor}»（位于 «{origen}» → «{destino}»）",
+            TextoAgente::ConexionDuplicada => "«{origen}» → «{destino}»：该关系已存在于导图中，不会重复创建。",
+            TextoAgente::ConexionRechazadaPorElMapa => "«{origen}» → «{destino}»：导图拒绝了该连接。",
+            TextoAgente::NodoAusenteAlSincronizar => "节点 {id} 不在待同步的导图中。未写入任何内容。",
+            TextoAgente::SincronizacionResumen => "思维导图已同步，共 {actualizaciones} 条更新。用户可以在 MMCelt 中查看。",
+            TextoAgente::SincronizacionConexionesAnadidas => "已添加 {conexiones} 条交叉连接。",
+            TextoAgente::SincronizacionConexionesNoCreadas => "注意：以下交叉连接未创建：{lista}",
+            TextoAgente::SincronizacionPadresNoEncontrados => "注意：以下 «parent_title» 在导图中不存在，因此其节点已挂在根节点下：{lista}。",
+            TextoAgente::SincronizacionValoresNoReconocidos => "注意：以下枚举值未被识别，已被忽略或回退为默认值：{lista}。",
+            TextoAgente::BorradoDeLaRaiz => "节点 «{titulo}» 是导图的根节点，不能删除。未写入任何内容。",
+            TextoAgente::BorradoDeNodoConHijos => "节点 «{titulo}» 有 {hijos} 个子节点，不能删除。请先删除其子节点；如果这条路径已不再有用，请用 «status» Descartado 标记它。未写入任何内容。",
+            TextoAgente::BorradoDeNodoAjeno => "节点 «{titulo}» 不能删除：只能删除由 AI 创建且无人改动过的节点。如果这条路径已不再有用，请用 «status» Descartado 标记它；用户会看到并作出决定。未写入任何内容。",
+            TextoAgente::MarkdownAjeno => "«{nombre}» 已存在且不是由 MMCelt 编写的。不会覆盖它：请为导出的文档换一个名称。",
+            TextoAgente::MarkdownExportado => "Markdown 已导出到 {ruta}",
+            TextoAgente::MetodoNoSoportado => "不支持的方法：{metodo}",
+            TextoAgente::RespuestaNoConvertible => "无法将响应转换为 JSON",
+            TextoAgente::PeticionDemasiadoGrande => "请求超过了 {limite} 字节的安全上限",
+            TextoAgente::IdentificadorJsonRpcNoValido => "«id» 字段只接受文本、数字或 null",
+            TextoAgente::VersionJsonRpcNoValida => "«jsonrpc» 字段必须存在且值为 «{version}»",
+            TextoAgente::MetodoJsonRpcNoValido => "«method» 字段必须存在，且为文本形式的方法名",
+            TextoAgente::PeticionNoEsUnObjeto => "请求不是 JSON-RPC 对象：{error}",
+            TextoAgente::JsonMalFormado => "JSON 格式错误：{error}",
+            TextoAgente::EspacioSinDefinir => "服务器未定义工作文件夹（{variable}），因此无法读写任何内容。请在 MMCelt 中通过 «{menu} → {opcion}» 重新连接智能体，以便将其写入智能体的配置。",
+            TextoAgente::EspacioInexistente => "配置的工作文件夹（«{carpeta}»）在磁盘上不存在。请创建该文件夹或更新环境变量 {variable}。",
+            TextoAgente::EspacioIrresoluble => "无法解析工作文件夹（«{carpeta}»）：{error}",
+            TextoAgente::IdentidadDeOtroEmplazamiento => "该文件夹保留着另一位置的身份信息。请从 MMCelt 重新连接它以确认迁移。",
+            TextoAgente::MapaFueraDelProyecto => "该导图位于当前项目之外。",
+            TextoAgente::ReciboNoCreado => "无法创建回执：{error}",
+            TextoAgente::RutaSinAntepasado => "无法确定该路径最终会指向哪里：它的所有文件夹都不存在。请在工作区内创建目标文件夹后重试。",
+            TextoAgente::RutaFueraDelEspacio => "路径超出了允许的工作区。只允许在分配给智能体的文件夹内操作。",
+            TextoAgente::CarpetaDeControlReservada => "«.mmcelt» 文件夹保留给 MMCelt 的控制数据，不能通过 MCP 工具修改。",
+            TextoAgente::CarpetaParaPersonasReservada => "«{carpeta}» 文件夹是用户的工作文件夹，存放任务历史、发送记录和备份，不能通过 MCP 工具修改。请把导图及其文档写在该文件夹之外。",
+            TextoAgente::RutaQueSubeDeCarpeta => "路径不能包含 «..»。请提供工作区内的路径。",
+            TextoAgente::NombreConDosPuntos => "文件或文件夹的名称不能包含冒号。在 Windows 中，这表示的不是文件，而是隐藏在另一个文件中的数据流。",
+            TextoAgente::NombreIngobernable => "文件或文件夹的名称不能以句点或空格结尾，也不能仅由句点组成。在 Windows 中，此类名称无法用系统常用工具管理或删除。",
+            TextoAgente::ExtensionNoPermitida => "此操作不允许的扩展名：«{extension}»。仅接受：{admitidas}。",
+            TextoAgente::CopiaDeSeguridadNoCreada => "无法创建备份副本：{error}",
+            TextoAgente::CarpetaDestinoNoCreada => "无法创建目标文件夹：{error}",
+            TextoAgente::ArchivoNoEscrito => "无法写入文件：{error}",
+            TextoAgente::PromptMaestro => r#"### 🤖 将任何项目转换为 MMCELT 思维导图的指令 / 主提示词
+
+将此消息连同你的项目或对话信息一起复制并粘贴到任意人工智能模型（ChatGPT、Claude、Gemini、DeepSeek 等）中：
+
+---
+"请扮演信息架构师和项目策略师。我需要你分析我接下来提供的项目/文档/对话，并将其转换为结构化的、与 MMCelt 应用兼容的思维导图。
+
+如果项目包含代码，请为每个节点添加 `file_path` 字段，填写其对应的文件或文件夹路径。这样之后就能沿着导图找到真实的代码。
+
+请只生成一个 JSON 代码块，并严格采用以下结构：
+
+```json
+{llave_abierta}
+  "title": "项目名称",
+  "creator_vision": "详细说明想要表达的内容和战略愿景",
+  "project_goals": "具体目标、里程碑和预期成果",
+  "target_audience_or_context": "目标受众、用户或应用环境",
+  "root_node": {llave_abierta}
+    "title": "核心理念",
+    "notes": "核心概念描述",
+    "children": [
+      {llave_abierta}
+        "title": "支柱 1：技术架构",
+        "notes": "技术支柱的详细信息...",
+        "file_path": "src/backend/",
+        "role": "PilarEstrategico",
+        "status": "EnProgreso",
+        "priority": "Alta",
+        "tags": ["backend", "rust"],
+        "children": [
+          {llave_abierta}
+            "title": "使用哪种数据库？",
+            "notes": "根据预期负载评估 SQLite 与 PostgreSQL",
+            "role": "HipotesisDuda",
+            "status": "DudaBloqueo",
+            "priority": "Critica",
+            "tags": ["database", "疑问"]
+          {llave_cerrada}
+        ]
+      {llave_cerrada},
+      {llave_abierta}
+        "title": "支柱 2：商业模式",
+        "notes": "变现与分发策略",
+        "role": "PilarEstrategico",
+        "status": "Idea",
+        "priority": "Media",
+        "tags": ["商业"]
+      {llave_cerrada}
+    ]
+  {llave_cerrada},
+  "cross_connections": [
+    {llave_abierta}
+      "from_title": "使用哪种数据库？",
+      "to_title": "支柱 2：商业模式",
+      "label": "托管成本会影响价格",
+      "relation_type": "Dependencia"
+    {llave_cerrada}
+  ]
+{llave_cerrada}
+```
+
+各字段的有效值：
+- `role`: "IdeaCentral", "PilarEstrategico", "Subtema", "HipotesisDuda", "AccionTarea", "RecursoHerramienta"
+- `status`: "Idea", "Investigando", "EnProgreso", "DudaBloqueo", "Completado", "Descartado"
+- `priority`: "Baja", "Media", "Alta", "Critica"
+- `relation_type`: "Dependencia", "InspiradoPor", "Bloquea", "AlternativaA", "Sinergia"
+
+以下是我需要转换的项目信息：
+[在此粘贴你的文本、代码或项目描述]"
+---"#,
+            TextoAgente::OrdenDeInicioPorConsola => "请阅读并遵循启动文件 `{referencia}`。使用 MCP 将进展回传到导图。",
+            TextoAgente::TituloPorDefectoDeUnMapaDeIa => "AI 项目",
+            TextoAgente::AutorPorDefectoDeUnMapaDeIa => "AI 助手",
+            TextoAgente::TituloPorDefectoDeUnEsquemaImportado => "导入的思维导图",
+        }
+    }
+}
+
+/// Compone un texto para el agente sustituyendo cada marcador `{nombre}` por su valor.
+///
+/// Es el único sitio donde se componen los textos de [`TextoAgente`]. La sustitución se hace
+/// en una sola pasada sobre la plantilla: el valor insertado no se vuelve a examinar, así que un
+/// título o una ruta del usuario que contengan llaves —`{id}`, por ejemplo— salen tal cual y no
+/// se confunden con un marcador. Una llave sin marcador conocido también se conserva.
+///
+/// # Parámetros
+/// - `texto`: el texto que se quiere decir.
+/// - `idioma`: el idioma de la persona.
+/// - `datos`: pares `(nombre del marcador, valor)`; el nombre va sin llaves.
+///
+/// # Devuelve
+/// El texto listo para entregar al agente.
+pub fn componer_para_el_agente(
+    texto: TextoAgente,
+    idioma: Idioma,
+    datos: &[(&str, &str)],
+) -> String {
+    let plantilla = texto.en(idioma);
+    let mut compuesto = String::with_capacity(plantilla.len());
+    let mut resto = plantilla;
+    while let Some(apertura) = resto.find('{') {
+        compuesto.push_str(&resto[..apertura]);
+        let tras_apertura = &resto[apertura + 1..];
+        let sustitucion = tras_apertura.find('}').and_then(|cierre| {
+            let nombre = &tras_apertura[..cierre];
+            datos
+                .iter()
+                .find(|(clave, _)| *clave == nombre)
+                .map(|(_, valor)| (cierre, *valor))
+        });
+        match sustitucion {
+            Some((cierre, valor)) => {
+                compuesto.push_str(valor);
+                resto = &tras_apertura[cierre + 1..];
+            }
+            None => {
+                compuesto.push('{');
+                resto = tras_apertura;
+            }
+        }
+    }
+    compuesto.push_str(resto);
+    compuesto
 }
 
 #[cfg(test)]

@@ -39,13 +39,19 @@ o sola si usaste el envío automático.
   `🤖 Inteligencia Artificial` → `🛑 Enviar Correcciones y Directivas a la IA...`.
 - **Ver antes de mandar:** con `🤖 Inteligencia Artificial` → `👁️ Previsualizar Markdown de IA (.md)...`
   puedes leer en pantalla el texto exacto generado antes de enviarlo a una consola o copiarlo a un chat.
-- **Qué se le pide esta vez:** en la vista previa del envío, el bloque «Encargo de esta sesión».
-- **Cómo quieres que trabaje siempre:** en esa misma vista previa, el bloque de reglas comunes.
+- **Qué se le pide esta vez:** lo escribes en `🧭 Proyecto e instrucciones para la IA`, pestaña **Plantillas de encargo**, y la vista previa del envío lo muestra, sin dejar cambiarlo, en el bloque «Encargo de esta sesión».
+- **Cómo quieres que trabaje siempre:** lo escribes en esa misma ventana, pestaña **Instrucciones**, y la vista previa lo muestra, también solo para leer, en el bloque «Reglas comunes del proyecto».
 
 Antes del envío también puedes preparar todo desde **`🧭 Proyecto e instrucciones para la IA`**.
 La pestaña **Instrucciones** permite elegir el **Idioma del documento para la IA**, guardar reglas
 comunes y revisar fuentes nativas. La pestaña **Plantillas de encargo** copia una sola ayuda al
 encargo, y **Vista completa** muestra la cadena exacta.
+
+El idioma del documento sigue al de los menús mientras no elijas otro en ese desplegable: abrir y
+cerrar la ventana no lo fija. Todo lo que recibe el agente va en ese idioma: el documento, el contrato,
+la orden de la consola y las respuestas del servidor MCP, que nota el cambio sin reiniciar la sesión.
+Al cambiarlo, las reglas recomendadas y la plantilla de encargo que no hayas tocado se traducen; lo que
+hayas escrito tú se queda como está, y MMCelt te lo avisa.
 
 Una fuente nativa nunca entra por el mero hecho de existir. Primero aparece como **Fuente nueva**;
 después de **Aceptar esta versión** queda preseleccionada mientras sus bytes no cambien. Si cambia,
@@ -65,12 +71,31 @@ nuevo. Son seis herramientas y ninguna más.
 autorizaste, ni **declarar que tú has aprobado algo**. Todo lo que aporte nace marcado como
 generado por IA, y pasar eso a aprobado es una decisión tuya, siempre.
 
-Además queda rastro: el texto exacto que aprobaste se guarda en `.mmcelt/sesiones`, y si un
-cambio automático llega sobre un mapa que tú habías tocado, se guarda antes una copia `.bak`.
+Además queda rastro: el encargo y el texto exacto que aprobaste se guardan en `Trabajo con agentes/Envíos`,
+con el historial de encargos, y si un cambio automático llega sobre un mapa que tú habías tocado,
+se guarda antes una copia en `Trabajo con agentes/Copias de seguridad`.
 
 La confirmación no es una fotografía decorativa. Justo antes de iniciar, MMCelt vuelve a comprobar
 el mapa, las reglas y los archivos fuente. Si alguno cambió, muestra que la confirmación ha
 caducado, no abre el agente y te pide revisar de nuevo.
+
+### 🔁 El segundo encargo, en la misma conversación
+
+El primer envío abre la consola del agente. Los siguientes no abren otra mientras esa siga abierta:
+el encargo llega a la misma conversación, sin copiar ni pegar nada.
+
+- **Claude Code y agy**: al terminar cada encargo, el agente deja esperando en segundo plano una
+  orden de MMCelt, `mmcelt --esperar-encargo`. Cuando envías el siguiente, MMCelt lo deja en
+  `.mmcelt/conversaciones/` y la barra de estado lo dice; la espera lo recoge y el agente se pone
+  con él.
+- **Codex**: al empezar anota su conversación con `mmcelt --anotar-hilo`, y MMCelt le entrega los
+  encargos siguientes en ella con `codex queue`.
+- **Si cerraste la consola**, MMCelt abre otra que continúa la misma conversación con Claude Code
+  y con Codex. Con agy abre una conversación nueva, porque MMCelt no conoce el identificador de la
+  anterior.
+
+Mientras un agente trabaja en el mapa, `📤 Enviar a...` está desactivado y dice por qué: el
+encargo siguiente esperaría a un mapa que el agente aún no ha devuelto.
 
 ### ⚠️ Lo que esto no es
 

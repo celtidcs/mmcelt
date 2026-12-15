@@ -4,8 +4,10 @@ Este documento recoge las versiones exactas necesarias para compilar y ejecutar 
 
 Resumen
 
-Rust, con rustc y cargo, es obligatorio en la versión 1.95 o posterior; el proyecto se ha comprobado
-con la 1.96.0. Git 2.30 o posterior hace falta para clonar el repositorio.
+Rust, con rustc y cargo, es obligatorio en la versión 1.95 o posterior, y el manifiesto Cargo.toml lo
+declara con rust-version, de modo que cargo avisa con un error claro si el Rust instalado es
+anterior. Las comprobaciones de calidad se miden con Rust 1.100.0, y la integración continua usa la
+versión estable más reciente. Git 2.30 o posterior hace falta para clonar el repositorio.
 
 La versión mínima de Rust la imponen eframe y egui 0.37, y también el uso de let ... else,
 estabilizado en Rust 1.65. El proyecto usa la edición 2021 de Rust. No hay archivo
@@ -15,11 +17,11 @@ Sistema operativo
 
 Windows 10 y Windows 11 son la plataforma principal, comprobada en local y en integración continua.
 Linux, con X11 o Wayland, está comprobado y se prueba automáticamente en integración continua sobre
-Ubuntu 24.04. En macOS la arquitectura es compatible y el soporte está previsto.
+Ubuntu 24.04. MMCelt solo se ofrece para estos dos sistemas.
 
 Las bibliotecas egui, eframe, notify y rfd son multiplataforma, y la integración continua del
-proyecto ejecuta en cada envío al repositorio la batería completa de pruebas y clippy en Windows, en
-Linux y en macOS. El formato con cargo fmt y la documentación con cargo doc se comprueban en el
+proyecto ejecuta en cada envío al repositorio la batería completa de pruebas y clippy en Windows y en
+Linux. El formato con cargo fmt y la documentación con cargo doc se comprueban en el
 trabajo de Windows, y cargo audit, en un trabajo de seguridad que se ejecuta en Linux.
 
 En Linux hacen falta además las bibliotecas de desarrollo del sistema de ventanas. La biblioteca
@@ -50,14 +52,14 @@ Todas se descargan solas al compilar; no hay que instalar nada a mano.
 
 eframe 0.37.0 es el marco de la aplicación de escritorio y de la ventana nativa, con el backend glow.
 egui 0.37.0 es la interfaz gráfica de modo inmediato, con la opción monochrome_emoji_fonts para conservar sus emojis en blanco y negro como respaldo. serde 1.0, con la opción derive, serializa el
-modelo, y serde_json 1.0 da el formato JSON de los archivos .mmcelt. rfd 0.18 abre los diálogos
+modelo, y serde_json 1.0 da el formato JSON de los archivos .mmcelt; Cargo.lock fija la 1.0.157, que corrige los avisos de seguridad RUSTSEC-2026-0649 y RUSTSEC-2026-0650. rfd 0.18 abre los diálogos
 nativos de archivo del sistema. uuid 1.10, con las opciones v4 y serde, genera los identificadores
 únicos de los nodos. jiff 1.0, con la opción serde, da las marcas de tiempo en UTC y la hora local. notify 8.0
 vigila el sistema de archivos para cerrar el bucle con los agentes. quick-xml 0.41.0, fijada a
 esa versión exacta, lee y escribe los formatos de intercambio OPML y FreeMind. sha2 0.10 calcula
 huellas SHA-256 con las que se sabe si una configuración o una sesión de agente ha cambiado.
-aviso-version-github 0.2.4 es la biblioteca de la comprobación de versión nueva al arrancar, y
-deteccion-agentes 0.2.1 la que encuentra las cuentas de los agentes de consola; ninguna viene de
+aviso-version-github 0.3.2 es la biblioteca de la comprobación de versión nueva al arrancar,
+deteccion-agentes 0.3.0 la que encuentra las cuentas de los agentes de consola, e inspeccion-egui 0.1.2 la del modo de inspección; ninguna viene de
 crates.io, sino de su carpeta en bibliotecas/ del propio repositorio. Por último, winresource 0.1 solo se usa al compilar en Windows, para incrustar el icono como recurso del
 ejecutable, y no forma parte del programa.
 
@@ -87,8 +89,7 @@ MCP pueden usar el recorrido sin consola, en el que MMCelt prepara el expediente
 ninguna ventana.
 
 El adaptador de consola está comprobado en Windows. El código para las terminales de Linux está
-implementado, pero su recorrido real no está comprobado de principio a fin, y macOS no se anuncia
-para este flujo.
+implementado, pero su recorrido real no está comprobado de principio a fin.
 
 Herramientas de desarrollo
 
@@ -127,17 +128,32 @@ Después el linter, que no debe dar ningún aviso:
 
 cargo clippy --all-targets --all-features -- -D warnings
 
-Después las pruebas:
+Después las pruebas del programa:
 
-cargo test
+cargo test --all-features
+
+Y las de las tres bibliotecas propias que lleva la carpeta bibliotecas, cada una con su manifiesto y
+su propia carpeta de compilación, como hace la integración continua:
+
+cargo test --manifest-path bibliotecas/aviso-version-github/Cargo.toml --target-dir target/aviso-version-github
+
+cargo test --manifest-path bibliotecas/deteccion-agentes/Cargo.toml --target-dir target/deteccion-agentes
+
+cargo test --manifest-path bibliotecas/inspeccion-egui/Cargo.toml --target-dir target/inspeccion-egui
 
 Luego el formato, que no debe mostrar diferencias:
 
 cargo fmt --check
 
-Luego la documentación de la API:
+Luego la documentación de la API, con los avisos convertidos en errores. Sin la variable
+RUSTDOCFLAGS, cargo doc termina bien aunque encuentre enlaces rotos y solo los muestra como avisos.
+En Linux:
 
-cargo doc --all-features --no-deps
+RUSTDOCFLAGS="-D warnings" cargo doc --all-features --no-deps
+
+En PowerShell:
+
+$env:RUSTDOCFLAGS = "-D warnings"; cargo doc --all-features --no-deps
 
 Y por último la auditoría de dependencias, que no debe encontrar vulnerabilidades:
 
@@ -159,7 +175,7 @@ unas veces compila y otras no, lo que hace perder bastante tiempo antes de sospe
 lugar del código.
 
 El código fuente sí puede vivir en la carpeta sincronizada; lo que hay que sacar fuera es la carpeta
-de compilación, y se hace con la variable de entorno CARGO_TARGET_DIR. En Linux o macOS, para fijarla
+de compilación, y se hace con la variable de entorno CARGO_TARGET_DIR. En Linux, para fijarla
 en la sesión actual:
 
 export CARGO_TARGET_DIR="/una/ruta/fuera/de/la/nube/target-mmcelt"

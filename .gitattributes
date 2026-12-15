@@ -7,7 +7,7 @@
 * text=auto
 
 # --- Archivos que EXIGEN finales de línea LF ---------------------------------
-# Un script de shell con finales CRLF falla en Linux y macOS con un error confuso
+# Un script de shell con finales CRLF falla en Linux con un error confuso
 # ("bad interpreter: No such file or directory"), porque el retorno de carro pasa a
 # formar parte del nombre del intérprete en la línea del shebang.
 *.sh text eol=lf

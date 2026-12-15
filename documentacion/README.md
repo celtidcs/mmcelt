@@ -61,7 +61,7 @@ recursos de ayuda e idiomas van integrados en el propio ejecutable.
 
 La guía completa está en el documento guia-de-clonado.md de la carpeta infraestructura. En esa
 misma carpeta hay dos guiones que preparan el entorno de forma automática: preparar-entorno.ps1 para
-Windows y preparar-entorno.sh para Linux y macOS.
+Windows y preparar-entorno.sh para Linux.
 
 Índice de la documentación
 
@@ -71,7 +71,8 @@ usuario, con los flujos de trabajo paso a paso, los atajos de teclado y el traba
 documento arquitectura.md explica el diseño del software, los módulos, la separación de
 responsabilidades y las decisiones técnicas. El documento historial-de-cambios.md recoge los cambios
 de cada versión publicada, y defectos-conocidos.md los comportamientos anómalos conocidos y su
-estado.
+estado. El documento inspeccion.md describe el modo de inspección, que permite manejar la
+aplicación entera desde otro programa, sin ventana, con peticiones en JSON.
 
 La carpeta integraciones reúne las guías de conexión con agentes: Claude Code, Codex CLI y
 Antigravity CLI (agy). La carpeta infraestructura contiene vision-general.md, con el mapa de

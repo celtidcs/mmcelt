@@ -11,20 +11,19 @@ use crate::conectores::{estado_de_la_conexion, Agente, EstadoDeLaConexion};
 use crate::envio_agente::{EstadoEnvio, SolicitudEnvio, TrabajoEnvio};
 use crate::error::{AppError, AppResult, MotivoCarpetaInvalida};
 use crate::model::Proyecto;
-use crate::proyecto_trabajo::RepositorioProyecto;
-use crate::sesiones_agentes::{
-    cargar_reglas_comunes, detectar_fuentes_nativas, BorradorSesion, ConfirmacionSesion,
-};
+use crate::sesiones_agentes::{BorradorSesion, ConfirmacionSesion};
 use crate::textos::Idioma;
 use crate::ui::dialogos;
 use crate::ui::estado_agentes::EstadoAgentes;
 use crate::ui::proyecto_ia_modal::EstadoEditorProyectoIa;
 use crate::ui::sesion_agente_modal::{self, EditorSesionAgente};
 
-/// Prepara en memoria la vista previa de una sesión con un agente de IA sin abrir procesos externos.
+/// Prepara en memoria la vista previa de una sesión con un agente de IA sin abrir procesos externos,
+/// leyendo del disco en el momento.
 ///
-/// Si el mapa activo se encuentra en la raíz de un volumen, o si el agente está vinculado a otra
-/// carpeta, o si no dispone de CLI ni conexión MCP, devuelve el error específico correspondiente.
+/// La aplicación lo reparte entre [`pedir_preparacion`], la lectura en otro hilo y
+/// [`abrir_la_sesion`].
+#[cfg(test)]
 pub(crate) fn preparar_envio(
     agentes: &mut EstadoAgentes,
     agente: &Agente,
@@ -33,62 +32,126 @@ pub(crate) fn preparar_envio(
     es_solo_lectura_por_raiz: bool,
     editor_ia: Option<&EstadoEditorProyectoIa>,
 ) -> AppResult<()> {
+    comprobar_antes_de_preparar(agentes, agente, es_solo_lectura_por_raiz)?;
+    let peticion = peticion_de_preparacion(agentes, agente, idioma_defecto, editor_ia);
+    let lectura = crate::preparacion_del_envio::leer_para_el_envio(&peticion)?;
+    let _ = abrir_la_sesion(agentes, lectura, proyecto, editor_ia);
+    Ok(())
+}
+
+/// Pide preparar la sesión con un agente sin esperar: lo que hay que leer del disco lo lee otro
+/// hilo, y la ventana de la sesión se abre al recogerlo ([`abrir_la_sesion`]).
+///
+/// # Devuelve
+/// `false` si ya había otra preparación en curso.
+///
+/// # Errores
+/// Si el mapa activo se encuentra en la raíz de un volumen, o si el agente está vinculado a otra
+/// carpeta, o si no dispone de CLI ni conexión MCP, el error específico correspondiente.
+pub(crate) fn pedir_preparacion(
+    agentes: &mut EstadoAgentes,
+    agente: &Agente,
+    idioma_defecto: Idioma,
+    es_solo_lectura_por_raiz: bool,
+    editor_ia: Option<&EstadoEditorProyectoIa>,
+) -> AppResult<bool> {
+    comprobar_antes_de_preparar(agentes, agente, es_solo_lectura_por_raiz)?;
+    let peticion = peticion_de_preparacion(agentes, agente, idioma_defecto, editor_ia);
+    Ok(agentes.preparacion.solicitar(peticion))
+}
+
+/// Lo que se pide leer para preparar la sesión con `agente`.
+fn peticion_de_preparacion(
+    agentes: &EstadoAgentes,
+    agente: &Agente,
+    idioma_defecto: Idioma,
+    editor_ia: Option<&EstadoEditorProyectoIa>,
+) -> crate::preparacion_del_envio::PeticionDePreparacion {
+    crate::preparacion_del_envio::PeticionDePreparacion {
+        agente: agente.clone(),
+        espacio: agentes.espacio_de_trabajo.clone(),
+        carpeta_por_defecto: agentes.carpeta_por_defecto.clone(),
+        raiz_del_editor: editor_ia.map(|editor| editor.raiz_proyecto.clone()),
+        idioma_defecto,
+    }
+}
+
+/// Lo que se comprueba en memoria antes de leer nada: el mapa no está en la raíz de un volumen,
+/// el agente no está vinculado a otra carpeta y tiene consola o conexión MCP.
+fn comprobar_antes_de_preparar(
+    agentes: &EstadoAgentes,
+    agente: &Agente,
+    es_solo_lectura_por_raiz: bool,
+) -> AppResult<()> {
     if es_solo_lectura_por_raiz {
         return Err(AppError::CarpetaProyectoInvalida {
             ruta: agentes.espacio_de_trabajo.clone(),
             motivo: MotivoCarpetaInvalida::MapaEnRaizDebeTrasladarse,
         });
     }
-    if estado_de_la_conexion(agente, &agentes.espacio_de_trabajo)
-        == EstadoDeLaConexion::ConectadoAOtraCarpeta
-    {
+    let motivo = match estado_de_la_conexion(agente, &agentes.espacio_de_trabajo) {
+        EstadoDeLaConexion::ConectadoAOtraCarpeta => {
+            Some(MotivoCarpetaInvalida::AgenteRegistradoParaOtraCarpeta)
+        }
+        EstadoDeLaConexion::RegistradoPorOtraCopia => {
+            Some(MotivoCarpetaInvalida::AgenteRegistradoPorOtraCopia)
+        }
+        EstadoDeLaConexion::Conectado | EstadoDeLaConexion::SinConectar => None,
+    };
+    if let Some(motivo) = motivo {
         return Err(AppError::CarpetaProyectoInvalida {
             ruta: agentes.espacio_de_trabajo.clone(),
-            motivo: MotivoCarpetaInvalida::AgenteRegistradoParaOtraCarpeta,
+            motivo,
         });
     }
-    if agente.cli.is_none() && !agente.conectado {
-        return Err(AppError::lectura(
-            "agente de IA",
-            std::io::Error::new(
-                std::io::ErrorKind::NotFound,
-                "no hay consola ni conexión MCP disponibles para el agente",
-            ),
-        ));
-    }
-    let contexto = RepositorioProyecto::contexto_para_vista_previa(&agentes.espacio_de_trabajo)?;
-    let ejecutable_confirmado = agente
-        .cli
-        .as_ref()
-        .map(|_| crate::lanzador_agentes::confirmar_ejecutable(agente, contexto.raiz()))
-        .transpose()?;
-    let (reglas_originales, encargo_original, idioma_documento, fuentes_nativas) =
-        if let Some(ed) = editor_ia.filter(|ed| ed.raiz_proyecto == *contexto.raiz()) {
-            (
-                ed.reglas.clone(),
-                ed.encargo.clone(),
-                ed.idioma_documento,
-                ed.fuentes.clone(),
-            )
-        } else {
-            let reglas = cargar_reglas_comunes(&contexto)?;
-            let fuentes = detectar_fuentes_nativas(&contexto)?;
-            let configuracion_agente =
-                crate::configuracion_agente_proyecto::cargar_configuracion(&contexto)?;
-            let idioma = configuracion_agente
-                .idioma_documento
-                .unwrap_or(idioma_defecto);
+    crate::envio_agente::exigir_consola_o_mcp(agente.cli.is_some(), agente.conectado)
+}
+
+/// Abre la ventana de la sesión con lo leído del disco y el mapa de ahora.
+///
+/// # Devuelve
+/// `Err` con el agente si la lectura daba por buenas las reglas del editor de instrucciones y
+/// ese editor ya no tiene abierto el proyecto: hay que volver a leer.
+pub(crate) fn abrir_la_sesion(
+    agentes: &mut EstadoAgentes,
+    lectura: crate::preparacion_del_envio::LecturaDelEnvio,
+    proyecto: &Proyecto,
+    editor_ia: Option<&EstadoEditorProyectoIa>,
+) -> Result<(), Box<Agente>> {
+    let crate::preparacion_del_envio::LecturaDelEnvio {
+        agente,
+        contexto,
+        ejecutable_confirmado,
+        leido,
+    } = lectura;
+    let (reglas_originales, encargo_original, idioma_documento, fuentes_nativas) = match leido {
+        Some(leido) => {
             let encargo_memoria = agentes.encargo_preparado_para(contexto.raiz());
             let encargo = if !encargo_memoria.is_empty() {
                 encargo_memoria
             } else {
-                configuracion_agente.encargo.clone()
+                leido.encargo
             };
-            (reglas, encargo, idioma, fuentes)
-        };
+            (leido.reglas, encargo, leido.idioma, leido.fuentes)
+        }
+        None => match editor_ia.filter(|ed| ed.raiz_proyecto == *contexto.raiz()) {
+            Some(ed) => (
+                ed.reglas.clone(),
+                ed.encargo.clone(),
+                ed.idioma_documento,
+                ed.fuentes.clone(),
+            ),
+            None => return Err(Box::new(agente)),
+        },
+    };
     let borrador = BorradorSesion {
         agente: agente.id,
-        contrato_mmcelt: crate::ai_export::contrato_mmcelt_para_agente(idioma_documento),
+        contrato_mmcelt: crate::ai_export::contrato_mmcelt_para_agente(idioma_documento)
+            + &crate::envio_agente::contrato_de_los_encargos_siguientes(
+                agente.id,
+                contexto.raiz(),
+                idioma_documento,
+            ),
         reglas_proyecto: reglas_originales.clone(),
         contexto_mapa: crate::ai_export::exportar_contexto_mapa_para_agente(
             proyecto,
@@ -96,6 +159,7 @@ pub(crate) fn preparar_envio(
         ),
         encargo: encargo_original.clone(),
         fuentes_nativas,
+        cabeceras: crate::textos::cabeceras_del_encargo(idioma_documento),
     };
     agentes.editor_sesion = Some(EditorSesionAgente {
         agente: agente.clone(),
@@ -105,6 +169,7 @@ pub(crate) fn preparar_envio(
         idioma_documento,
         ejecutable_confirmado,
         reglas_originales,
+        vista_previa: None,
     });
     Ok(())
 }
@@ -133,14 +198,8 @@ pub(crate) fn solicitud_de_envio(
         &editor.borrador.encargo,
         &editor.borrador.fuentes_nativas,
     );
-    let reglas_actuales = cargar_reglas_comunes(&editor.contexto)?;
-    let fuentes_actuales = detectar_fuentes_nativas(&editor.contexto)?;
-    confirmacion.validar(
-        revision_actual_mapa,
-        &reglas_actuales,
-        &editor.borrador.encargo,
-        &fuentes_actuales,
-    )?;
+    // Las reglas y las fuentes del disco las vuelve a comprobar el hilo del envío.
+    confirmacion.validar_el_mapa_y_el_encargo(revision_actual_mapa, &editor.borrador.encargo)?;
     Ok(Some(SolicitudEnvio {
         contexto: editor.contexto.clone(),
         confirmacion,
@@ -178,7 +237,21 @@ pub(crate) fn construir_trabajo_de_envio(
     }
 }
 
+/// Idioma en que el agente recibe el envío: el `_AI.md`, el expediente y la orden de la consola.
+///
+/// Es el idioma del documento de la sesión que la persona revisó, el mismo del contrato y de
+/// las cabeceras de su vista previa. Sin sesión preparada, el de la interfaz.
+pub(crate) fn idioma_del_envio(agentes: &EstadoAgentes, idioma_de_la_interfaz: Idioma) -> Idioma {
+    agentes
+        .editor_sesion
+        .as_ref()
+        .map_or(idioma_de_la_interfaz, |editor| editor.idioma_documento)
+}
+
 /// Confirma el borrador, solicita la tarea al trabajador en segundo plano y pasa a fase `Preparando`.
+///
+/// `idioma` es el de la interfaz: en él sale el diálogo de guardar. Lo que recibe el agente va
+/// en el idioma del documento ([`idioma_del_envio`]).
 ///
 /// Devuelve `false` si el envío ya está en curso, si no hay borrador o si el usuario canceló el diálogo de guardado.
 pub(crate) fn iniciar_envio_confirmado(
@@ -200,15 +273,22 @@ pub(crate) fn iniciar_envio_confirmado(
     else {
         return Ok(false);
     };
-    let trabajo = construir_trabajo_de_envio(proyecto, idioma, solicitud, ruta_mapa);
+    let idioma_para_el_agente = idioma_del_envio(agentes, idioma);
+    let al_terminar = crate::sesiones_agentes::historial_de_encargos::cerrar_la_sesion_al_terminar(
+        solicitud.contexto.clone(),
+        solicitud.confirmacion.prompt.agente(),
+        idioma_para_el_agente,
+    );
+    let trabajo = construir_trabajo_de_envio(proyecto, idioma_para_el_agente, solicitud, ruta_mapa);
     if !agentes.trabajador.solicitar(trabajo) {
         return Ok(false);
     }
     agentes.envio = EstadoEnvio::Preparando;
-    // Desde aquí el mapa es del agente hasta que diga que ha terminado.
+    // Desde aquí el mapa es del agente hasta que diga que ha terminado. Cuando lo diga, su
+    // expediente se da por terminado.
     agentes
         .bloqueo
-        .bloquear(proyecto, &agentes.espacio_de_trabajo);
+        .bloquear(proyecto, &agentes.espacio_de_trabajo, Some(al_terminar));
     ctx.request_repaint();
     Ok(true)
 }
@@ -233,6 +313,8 @@ pub(crate) enum ReaccionEnvioSegundoPlano {
         mapa_guardado: Option<GuardadoDelEnvio>,
         /// Indica si la vigilancia se activó por primera vez para este mapa.
         iniciada: bool,
+        /// Lo que hay que decir sobre cómo llegó el encargo, si no fue en una consola nueva.
+        aviso: Option<crate::textos::Texto>,
     },
     /// Ocurrió un fallo al ejecutar o al iniciar la vigilancia posterior.
     Fallo {
@@ -261,7 +343,8 @@ pub(crate) fn atender_envio_en_segundo_plano(
         None
     };
     match trabajo.resultado {
-        Ok(_) => {
+        Ok(lanzamiento) => {
+            let aviso = crate::envio_agente::aviso_del_lanzamiento(&lanzamiento);
             // El envío pudo guardar el mapa en una ruta nueva (un mapa sin archivo pide nombre).
             // La vigilancia mira `ruta_actual`: tiene que apuntar ya a esa ruta, o vigilaría la
             // anterior, o nada, y los cambios del agente no llegarían a la pantalla.
@@ -276,6 +359,7 @@ pub(crate) fn atender_envio_en_segundo_plano(
                     ReaccionEnvioSegundoPlano::Exito {
                         mapa_guardado,
                         iniciada,
+                        aviso,
                     }
                 }
                 Err(error) => {
@@ -321,7 +405,7 @@ pub(crate) fn exportar_markdown_para_ia(
     if es_solo_lectura_por_raiz {
         return ResultadoExportacionMarkdown::SoloLecturaPorRaiz;
     }
-    let nombre_propuesto = format!("{}_AI.md", proyecto.title);
+    let nombre_propuesto = crate::model::nombre_del_documento_para_ia(&proyecto.title);
     let Some(ruta) = dialogos::pedir_archivo_para_exportar(&nombre_propuesto, idioma) else {
         return ResultadoExportacionMarkdown::Cancelado;
     };
@@ -367,11 +451,7 @@ impl crate::envio_agente::PersistenciaEnvio for PersistenciaEnvioAplicacion<'_> 
     }
 
     fn exportar(&mut self, ruta_mapa: &Path) -> AppResult<()> {
-        let nombre = ruta_mapa
-            .file_stem()
-            .and_then(|valor| valor.to_str())
-            .unwrap_or("mapa");
-        let ruta_markdown = ruta_mapa.with_file_name(format!("{nombre}_AI.md"));
+        let ruta_markdown = crate::model::ruta_del_documento_para_ia(ruta_mapa);
         (self.exportar_fn)(&ruta_markdown)
     }
 }
@@ -393,8 +473,12 @@ where
     let Some(solicitud) = solicitud_de_envio(agentes, revision_mapa)? else {
         return Ok(false);
     };
+    crate::envio_agente::comprobar_las_instrucciones(&solicitud)?;
     {
-        let lanzador = crate::envio_agente::LanzadorConEjecutor::nuevo(ejecutor);
+        let lanzador = crate::envio_agente::LanzadorConEjecutor::nuevo(
+            ejecutor,
+            crate::textos::Idioma::Espanol,
+        );
         let sesiones = crate::envio_agente::RepositorioSesionesLocal;
         crate::envio_agente::EnvioAAgente::nuevo(&lanzador, persistencia_envio, &sesiones)
             .ejecutar(solicitud)?;

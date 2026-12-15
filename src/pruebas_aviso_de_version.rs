@@ -1,4 +1,4 @@
-//! Aviso de versión nueva con `aviso-version-github` 0.2.4.
+//! Aviso de versión nueva con `aviso-version-github` 0.3.2.
 //!
 //! Las cinco pruebas mínimas que la biblioteca pide a todo programa que la use, más la de las
 //! constantes. Usan una consulta falsa y un registro de prueba: ninguna
@@ -143,6 +143,26 @@ fn las_constantes_y_los_valores_de_fabrica_son_validos() {
     assert_eq!(
         leidas.ajustes_de_version,
         crate::aviso_de_version::ajustes_de_fabrica()
+    );
+}
+
+/// La consulta real se presenta ante GitHub con el nombre y la versión de MMCelt, delante del
+/// de la biblioteca. Se mira sin salir a la red.
+#[test]
+fn la_consulta_real_presenta_a_mmcelt_en_la_cabecera() {
+    let origen =
+        OrigenDeLasVersiones::desde_ajustes(&crate::aviso_de_version::ajustes_de_fabrica())
+            .expect("los ajustes de fábrica son válidos");
+    let cabecera = crate::aviso_de_version::consulta_real(&origen)
+        .cabecera_de_usuario()
+        .expect("la consulta real dice su cabecera");
+    let esperado = format!(
+        "{NOMBRE_DEL_PROGRAMA}/{} aviso-version-github/",
+        crate::version::VERSION
+    );
+    assert!(
+        cabecera.starts_with(&esperado),
+        "la cabecera {cabecera:?} no empieza por {esperado:?}"
     );
 }
 

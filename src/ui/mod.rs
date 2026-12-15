@@ -5,6 +5,7 @@
 //! acceso privilegiado a sus invariantes por la jerarquía de módulos.
 
 pub mod ai_modal;
+pub(crate) mod apertura_del_mapa;
 pub mod ayuda_textos;
 pub mod canvas;
 pub mod conexiones_modal;
@@ -13,26 +14,24 @@ pub mod dialogos;
 pub(crate) mod estado_agentes;
 pub(crate) mod estado_persistencia;
 pub(crate) mod estado_version_nueva;
+pub(crate) mod guardado_del_mapa;
 pub mod help_system;
 pub(crate) mod menu_contextual_nodo;
+pub(crate) mod paso_a_paso;
 pub mod proyecto_ia_modal;
 pub mod sesion_agente_modal;
 pub mod sidebar;
 pub(crate) mod suelta_de_nodo;
 pub mod toolbar;
+/// Vuelta a la ventana de envío después de configurar el encargo desde ella.
+pub(crate) mod vuelta_al_envio;
 
-/// Devuelve la representación legible de una ruta para la interfaz gráfica, retirando
-/// prefijos técnicos del sistema operativo (como el prefijo verbatim `\\?\` en Windows).
-pub(crate) fn limpiar_ruta_para_interfaz(ruta: &std::path::Path) -> String {
-    let texto = ruta.display().to_string();
-    if let Some(resto) = texto.strip_prefix(r"\\?\UNC\") {
-        format!(r"\\{resto}")
-    } else if let Some(resto) = texto.strip_prefix(r"\\?\") {
-        resto.to_string()
-    } else {
-        texto
-    }
-}
+/// Representación legible de una ruta, sin los prefijos técnicos del sistema operativo.
+///
+/// Vive en el modelo, porque también la usan la conexión con los agentes y su lanzador, que no
+/// deben depender de la interfaz; aquí se reexporta para las ventanas que ya la llaman por este
+/// nombre.
+pub(crate) use crate::model::limpiar_ruta_para_interfaz;
 
 #[cfg(test)]
 mod tests {

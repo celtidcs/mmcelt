@@ -5,7 +5,8 @@
 
 use crate::conectores::IdAgente;
 use crate::configuracion_agente_proyecto::EstadoFuenteNativa;
-use crate::error::{AppError, AppResult, CampoEntrada, MotivoEntradaInvalida};
+use crate::error::MotivoSesionInvalida;
+use crate::error::{AppError, AppResult, CampoEntrada, MotivoEntradaInvalida, OperacionDeFormato};
 use crate::proyecto_trabajo::ContextoProyecto;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -13,12 +14,17 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-/// Nombres portables que MMCelt reconoce como instrucciones nativas en la raíz del proyecto.
-pub(crate) const NOMBRES_FUENTES_NATIVAS: [&str; 3] = ["AGENTS.md", "CLAUDE.md", "GEMINI.md"];
+pub(crate) use crate::configuracion_agente_proyecto::NOMBRES_FUENTES_NATIVAS;
 use uuid::Uuid;
 
+/// Dónde y con qué nombres queda cada envío a un agente en la carpeta visible para la persona.
+pub(crate) mod carpeta_del_envio;
+/// Historial de encargos legible para la persona y cierre del expediente cuando el agente termina.
+pub(crate) mod historial_de_encargos;
+
 /// Ruta portable de las instrucciones comunes que el usuario decide compartir con todo agente.
-pub const RUTA_REGLAS_COMUNES: &str = ".mmcelt/instrucciones-agente.md";
+pub const RUTA_REGLAS_COMUNES: &str =
+    crate::proyecto_trabajo::carpeta_de_control!("instrucciones-agente.md");
 
 /// Tamaño máximo de cada bloque que puede escribir directamente la persona.
 pub const BYTES_MAXIMOS_BLOQUE_EDITABLE: usize = 65_536;
@@ -61,6 +67,27 @@ pub struct BorradorSesion {
     pub encargo: String,
     /// Fuentes nativas mostradas aparte y no incorporadas silenciosamente.
     pub fuentes_nativas: Vec<FuenteInstrucciones>,
+    /// Cabeceras del encargo, ya en el idioma del documento.
+    pub cabeceras: CabecerasDelEncargo,
+}
+
+/// Cabeceras de los bloques del encargo de una sesión, ya traducidas.
+///
+/// Este módulo no elige idioma: las entrega `cabeceras_del_encargo`, en el catálogo de textos.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CabecerasDelEncargo {
+    /// Cabecera del contrato MMCelt.
+    pub contrato: &'static str,
+    /// Orden de precedencia entre los bloques.
+    pub precedencia: &'static str,
+    /// Cabecera de las reglas comunes del proyecto.
+    pub reglas: &'static str,
+    /// Cabecera del contexto del mapa.
+    pub contexto: &'static str,
+    /// Cabecera del encargo de la sesión.
+    pub encargo: &'static str,
+    /// Cabecera de cada fuente nativa aceptada; le sigue su nombre.
+    pub fuente_nativa: &'static str,
 }
 
 /// Huella SHA-256 del texto exacto que se mostró antes de confirmar una sesión.
@@ -125,6 +152,7 @@ impl ConfirmacionSesion {
     /// # Errores
     ///
     /// Devuelve [`AppError::ConfirmacionCaducada`] ante la primera diferencia.
+    #[cfg(test)]
     pub fn validar(
         &self,
         revision_mapa: crate::model::RevisionProyecto,
@@ -132,9 +160,37 @@ impl ConfirmacionSesion {
         encargo: &str,
         fuentes: &[FuenteInstrucciones],
     ) -> AppResult<()> {
-        if self.revision_mapa != revision_mapa
-            || self.huella_reglas != huella_texto(reglas)
-            || self.huella_encargo != huella_texto(encargo)
+        self.validar_el_mapa_y_el_encargo(revision_mapa, encargo)?;
+        self.validar_las_instrucciones(reglas, fuentes)
+    }
+
+    /// Comprueba lo que está en memoria: que no cambiaron ni el mapa ni el encargo.
+    ///
+    /// # Errores
+    ///
+    /// Devuelve [`AppError::ConfirmacionCaducada`] si alguno cambió.
+    pub fn validar_el_mapa_y_el_encargo(
+        &self,
+        revision_mapa: crate::model::RevisionProyecto,
+        encargo: &str,
+    ) -> AppResult<()> {
+        if self.revision_mapa != revision_mapa || self.huella_encargo != huella_texto(encargo) {
+            return Err(AppError::ConfirmacionCaducada);
+        }
+        Ok(())
+    }
+
+    /// Comprueba lo que está en el disco: que no cambiaron las reglas ni las fuentes nativas.
+    ///
+    /// # Errores
+    ///
+    /// Devuelve [`AppError::ConfirmacionCaducada`] si alguna cambió.
+    pub fn validar_las_instrucciones(
+        &self,
+        reglas: &str,
+        fuentes: &[FuenteInstrucciones],
+    ) -> AppResult<()> {
+        if self.huella_reglas != huella_texto(reglas)
             || self.huellas_fuentes != huellas_de_fuentes(fuentes)
         {
             return Err(AppError::ConfirmacionCaducada);
@@ -182,7 +238,8 @@ impl PromptSesionCompuesto {
         &self.encargo
     }
 
-    /// Devuelve la cadena exacta que ve el agente y que se guarda en `inicio.md`.
+    /// Devuelve la cadena exacta que ve el agente y que se guarda en las instrucciones completas
+    /// del envío.
     pub fn texto(&self) -> &str {
         &self.texto
     }
@@ -216,23 +273,28 @@ pub fn componer_prompt_validado(borrador: &BorradorSesion) -> AppResult<PromptSe
         .filter(|fuente| fuente.incorporada)
     {
         validar_sin_controles(CampoEntrada::FuenteNativa, &fuente.contenido)?;
-        reglas_proyecto.push_str("\n\n## FUENTE NATIVA ACEPTADA: ");
+        reglas_proyecto.push_str(borrador.cabeceras.fuente_nativa);
         reglas_proyecto.push_str(fuente.nombre);
         reglas_proyecto.push_str("\n\n");
         reglas_proyecto.push_str(&fuente.contenido);
     }
 
+    // El encargo manda sobre las reglas: las reglas dicen cómo trabajar y el encargo, qué hacer.
+    // Va al final para que el agente lo lea el último.
+    let cabeceras = &borrador.cabeceras;
     let mut texto = String::new();
-    texto.push_str("# CONTRATO MMCELT\n\n");
-    texto.push_str(
-        "Precedencia: Correcciones humanas > contrato MMCelt > reglas del proyecto > encargo.\n\n",
-    );
+    texto.push_str(cabeceras.contrato);
+    texto.push_str(cabeceras.precedencia);
     texto.push_str(&borrador.contrato_mmcelt);
-    texto.push_str("\n# REGLAS COMUNES DEL PROYECTO\n\n");
-    texto.push_str(&reglas_proyecto);
-    texto.push_str("\n# CONTEXTO DEL MAPA\n\n");
+    // Sin reglas no hay cabecera: un título seguido de nada hace creer al agente que falta
+    // algo o que las reglas se perdieron por el camino.
+    if !reglas_proyecto.trim().is_empty() {
+        texto.push_str(cabeceras.reglas);
+        texto.push_str(&reglas_proyecto);
+    }
+    texto.push_str(cabeceras.contexto);
     texto.push_str(&borrador.contexto_mapa);
-    texto.push_str("\n# ENCARGO DE ESTA SESIÓN\n\n");
+    texto.push_str(cabeceras.encargo);
     texto.push_str(&borrador.encargo);
     if texto.len() > BYTES_MAXIMOS_PROMPT {
         return Err(AppError::EntradaDemasiadoGrande {
@@ -357,12 +419,6 @@ pub fn detectar_fuentes_nativas(
 
 /// Versión inicial del contrato JSON de los expedientes de sesión.
 const VERSION_FORMATO_SESION: u32 = 1;
-/// Carpeta portable que agrupa las sesiones confirmadas por el usuario.
-const RUTA_SESIONES: &str = ".mmcelt/sesiones";
-/// Nombre del archivo que conserva el prompt exacto aprobado.
-const NOMBRE_PROMPT: &str = "inicio.md";
-/// Nombre del archivo que conserva los datos mínimos del lanzamiento.
-const NOMBRE_METADATOS: &str = "sesion.json";
 
 /// Estado durable del intento de lanzamiento de una consola externa.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -373,6 +429,8 @@ pub enum EstadoLanzamiento {
     Iniciado,
     /// La apertura de la consola devolvió un error.
     Fallido,
+    /// El agente declaró en su recibo que había terminado el encargo sobre el mapa.
+    Terminado,
 }
 
 /// Datos reproducibles de una sesión, sin información de cuenta ni credenciales.
@@ -392,20 +450,28 @@ pub struct MetadatosSesion {
     pub fuentes_incorporadas: Vec<PathBuf>,
     /// Fuentes nativas visibles que la herramienta puede descubrir por su cuenta.
     pub fuentes_nativas_detectadas: Vec<PathBuf>,
-    /// Longitud en bytes UTF-8 del prompt exacto guardado en `inicio.md`.
+    /// Longitud en bytes UTF-8 del prompt exacto guardado en las instrucciones completas.
     pub prompt_bytes: usize,
     /// Último estado persistido del lanzamiento.
     pub estado: EstadoLanzamiento,
+    /// Encargo exacto de este envío, tal como lo confirmó la persona. Los expedientes escritos
+    /// antes de que existiera este campo se leen con el encargo vacío.
+    #[serde(default)]
+    pub encargo: String,
+    /// Momento UTC en que el agente dio por terminado el encargo, si ya lo hizo. Los
+    /// expedientes escritos antes de que existiera este campo se leen sin él.
+    #[serde(default)]
+    pub terminado_utc: Option<Timestamp>,
 }
 
 /// Expediente ya confirmado y cerrado, listo para pasarlo al lanzador de consola.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SesionPreparada {
-    /// Carpeta definitiva de esta sesión.
+    /// Carpeta definitiva de esta sesión, dentro de la carpeta de envíos.
     pub carpeta: PathBuf,
-    /// Archivo que contiene el prompt aprobado.
+    /// Archivo con las instrucciones completas que lee el agente: el prompt aprobado.
     pub ruta_inicio: PathBuf,
-    /// Archivo JSON cuyos cambios de estado se escriben atómicamente.
+    /// Archivo JSON con los datos del envío, cuyos cambios de estado se escriben atómicamente.
     pub ruta_metadatos: PathBuf,
     /// Copia en memoria de los mismos metadatos persistidos.
     pub metadatos: MetadatosSesion,
@@ -414,8 +480,11 @@ pub struct SesionPreparada {
 /// Persiste un prompt confirmado antes de abrir ningún proceso externo.
 ///
 /// Primero valida el mapa y todas las fuentes. Después escribe dentro de una carpeta temporal y
-/// solo la renombra al nombre definitivo cuando ambos archivos están cerrados. Un error retira
-/// exclusivamente los dos archivos conocidos y esa carpeta temporal ya validada.
+/// solo la renombra al nombre definitivo cuando los tres archivos están cerrados. Un error retira
+/// exclusivamente los archivos conocidos y esa carpeta temporal ya validada.
+///
+/// El idioma de los nombres es el elegido por el usuario y la hora del nombre de la carpeta, la
+/// del equipo; ver [`preparar_sesion_en`].
 ///
 /// # Errores
 ///
@@ -424,61 +493,107 @@ pub struct SesionPreparada {
 ///
 /// # Efectos secundarios
 ///
-/// Crea una carpeta bajo `.mmcelt/sesiones` y guarda en ella el prompt aprobado y sus metadatos.
+/// Crea una carpeta en la carpeta de envíos de la carpeta visible para la persona y guarda en
+/// ella el encargo, el prompt aprobado y sus metadatos. Pone al día el léame de esa carpeta.
 pub fn preparar_sesion(
     contexto: &ContextoProyecto,
     ruta_mapa: &Path,
     prompt: &PromptSesionCompuesto,
+) -> AppResult<SesionPreparada> {
+    preparar_sesion_en(
+        contexto,
+        ruta_mapa,
+        prompt,
+        &carpeta_del_envio::entorno_del_sistema(),
+    )
+}
+
+/// Persiste un prompt confirmado con un idioma, una zona horaria y un momento dados.
+///
+/// La carpeta del envío se llama con la fecha y la hora local, el agente y el mapa
+/// ([`carpeta_del_envio::nombre_de_la_carpeta`]); si ya existe una con ese nombre, se le añade
+/// ` (2)`, ` (3)`...
+///
+/// # Errores
+///
+/// Los de [`preparar_sesion`].
+///
+/// # Efectos secundarios
+///
+/// Los de [`preparar_sesion`].
+pub(crate) fn preparar_sesion_en(
+    contexto: &ContextoProyecto,
+    ruta_mapa: &Path,
+    prompt: &PromptSesionCompuesto,
+    entorno: &carpeta_del_envio::EntornoDelEnvio,
 ) -> AppResult<SesionPreparada> {
     let mapa_absoluto = resolver_ruta_del_mapa(contexto, ruta_mapa)?;
     let mapa_relativo = hacer_relativa(contexto, &mapa_absoluto)?;
     let fuentes_incorporadas = rutas_relativas_de_fuentes(contexto, prompt, true)?;
     let fuentes_nativas_detectadas = rutas_relativas_de_fuentes(contexto, prompt, false)?;
     let id_sesion = Uuid::new_v4();
-    let fecha_utc = Timestamp::now();
     let metadatos = MetadatosSesion {
         version_formato: VERSION_FORMATO_SESION,
         id_sesion,
-        fecha_utc,
+        fecha_utc: entorno.ahora,
         agente: prompt.agente,
         mapa_relativo,
         fuentes_incorporadas,
         fuentes_nativas_detectadas,
         prompt_bytes: prompt.texto.len(),
         estado: EstadoLanzamiento::Preparado,
+        encargo: prompt.encargo.clone(),
+        terminado_utc: None,
     };
-    let json = serde_json::to_vec_pretty(&metadatos)
-        .map_err(|error| AppError::formato("al serializar el expediente de sesión", error))?;
+    let json = serde_json::to_vec_pretty(&metadatos).map_err(|error| {
+        AppError::formato(OperacionDeFormato::SerializarExpedienteSesion, error)
+    })?;
 
-    let carpeta_sesiones = contexto.resolver_relativa(Path::new(RUTA_SESIONES))?;
-    let nombre_final = nombre_de_sesion(fecha_utc, prompt.agente, id_sesion);
-    let carpeta_final = carpeta_sesiones.join(nombre_final);
-    let carpeta_temporal = carpeta_sesiones.join(format!(".tmp-{id_sesion}"));
-    comprobar_ruta_interior(contexto, &carpeta_final)?;
+    let carpeta_de_envios =
+        carpeta_del_envio::carpeta_de_los_envios(contexto.raiz(), entorno.idioma);
+    let nombre_final = carpeta_del_envio::nombre_de_la_carpeta(&metadatos, &entorno.zona);
+    let carpeta_prevista =
+        carpeta_del_envio::primera_carpeta_libre(&carpeta_de_envios, &nombre_final);
+    let carpeta_temporal = carpeta_de_envios.join(format!(".tmp-{id_sesion}"));
+    comprobar_ruta_interior(contexto, &carpeta_prevista)?;
     comprobar_ruta_interior(contexto, &carpeta_temporal)?;
 
-    std::fs::create_dir_all(&carpeta_sesiones)
-        .map_err(|error| AppError::escritura(&carpeta_sesiones, error))?;
+    std::fs::create_dir_all(&carpeta_de_envios)
+        .map_err(|error| AppError::escritura(&carpeta_de_envios, error))?;
     std::fs::create_dir(&carpeta_temporal)
         .map_err(|error| AppError::escritura(&carpeta_temporal, error))?;
 
-    let ruta_inicio_temporal = carpeta_temporal.join(NOMBRE_PROMPT);
-    let ruta_metadatos_temporal = carpeta_temporal.join(NOMBRE_METADATOS);
-    let escritura = (|| -> AppResult<()> {
-        crate::storage::escribir_de_forma_atomica(&ruta_inicio_temporal, prompt.texto.as_bytes())?;
-        crate::storage::escribir_de_forma_atomica(&ruta_metadatos_temporal, &json)?;
-        std::fs::rename(&carpeta_temporal, &carpeta_final)
-            .map_err(|error| AppError::escritura(&carpeta_final, error))?;
-        Ok(())
+    let archivos = carpeta_del_envio::archivos_del_envio(entorno.idioma);
+    let escritura = (|| -> AppResult<PathBuf> {
+        crate::storage::escribir_de_forma_atomica(
+            &carpeta_temporal.join(archivos.encargo),
+            prompt.encargo.as_bytes(),
+        )?;
+        crate::storage::escribir_de_forma_atomica(
+            &carpeta_temporal.join(archivos.instrucciones),
+            prompt.texto.as_bytes(),
+        )?;
+        crate::storage::escribir_de_forma_atomica(&carpeta_temporal.join(archivos.datos), &json)?;
+        // Otro envío del mismo minuto puede ocupar el nombre previsto entre la elección y el
+        // renombrado: se reintenta con el siguiente nombre libre.
+        carpeta_del_envio::mover_a_la_primera_carpeta_libre(
+            &carpeta_temporal,
+            &carpeta_de_envios,
+            &nombre_final,
+        )
     })();
-    if let Err(error) = escritura {
-        limpiar_temporal_conocido(&carpeta_temporal);
-        return Err(error);
-    }
+    let carpeta_final = match escritura {
+        Ok(carpeta_final) => carpeta_final,
+        Err(error) => {
+            limpiar_temporal_conocido(&carpeta_temporal, archivos);
+            return Err(error);
+        }
+    };
+    carpeta_del_envio::actualizar_el_leeme(contexto.raiz(), entorno.idioma);
 
     Ok(SesionPreparada {
-        ruta_inicio: carpeta_final.join(NOMBRE_PROMPT),
-        ruta_metadatos: carpeta_final.join(NOMBRE_METADATOS),
+        ruta_inicio: carpeta_final.join(archivos.instrucciones),
+        ruta_metadatos: carpeta_final.join(archivos.datos),
         carpeta: carpeta_final,
         metadatos,
     })
@@ -493,7 +608,8 @@ pub fn preparar_sesion(
 ///
 /// # Efectos secundarios
 ///
-/// Reemplaza de forma atómica `sesion.json`; la copia en memoria solo cambia si la escritura acaba.
+/// Reemplaza de forma atómica los datos del envío; la copia en memoria solo cambia si la
+/// escritura acaba.
 pub fn actualizar_estado(
     contexto: &ContextoProyecto,
     sesion: &mut SesionPreparada,
@@ -503,50 +619,117 @@ pub fn actualizar_estado(
     let mut actualizados = sesion.metadatos.clone();
     actualizados.estado = estado;
     let json = serde_json::to_vec_pretty(&actualizados)
-        .map_err(|error| AppError::formato("al serializar el estado de la sesión", error))?;
+        .map_err(|error| AppError::formato(OperacionDeFormato::SerializarEstadoSesion, error))?;
     crate::storage::escribir_de_forma_atomica(&sesion.ruta_metadatos, &json)?;
     sesion.metadatos = actualizados;
     Ok(())
 }
 
+/// Elige el expediente que hay que dar por terminado cuando un agente termina su encargo.
+///
+/// Es el más reciente de los que siguen abiertos para ese agente y ese mapa: en
+/// [`EstadoLanzamiento::Iniciado`], si MMCelt abrió la consola del agente, o en
+/// [`EstadoLanzamiento::Preparado`], si el envío quedó preparado para que el agente lo recogiera
+/// por MCP sin consola. Un expediente fallido o ya terminado no se toca.
+///
+/// # Parámetros
+/// - `sesiones`: los metadatos de los expedientes del proyecto, en cualquier orden.
+/// - `agente`: el agente que ha terminado.
+/// - `mapa_relativo`: el mapa sobre el que trabajaba, relativo a la raíz del proyecto.
+///
+/// # Devuelve
+/// La posición del expediente en `sesiones`, o `None` si ninguno corresponde.
+pub fn sesion_que_termina(
+    sesiones: &[MetadatosSesion],
+    agente: IdAgente,
+    mapa_relativo: &Path,
+) -> Option<usize> {
+    sesiones
+        .iter()
+        .enumerate()
+        .filter(|(_, sesion)| {
+            matches!(
+                sesion.estado,
+                EstadoLanzamiento::Iniciado | EstadoLanzamiento::Preparado
+            ) && sesion.agente == agente
+                && sesion.mapa_relativo == mapa_relativo
+        })
+        .max_by_key(|(_, sesion)| sesion.fecha_utc)
+        .map(|(posicion, _)| posicion)
+}
+
+/// Lee los metadatos de todos los expedientes del proyecto que se pueden leer, nuevos y de las
+/// versiones anteriores.
+///
+/// # Devuelve
+/// Los archivos de datos de los expedientes y sus metadatos, en el mismo orden. Sin
+/// expedientes, las dos listas vacías.
+///
+/// # Errores
+///
+/// Devuelve un error si una carpeta de envíos existe y no se puede listar.
+fn leer_los_expedientes(
+    contexto: &ContextoProyecto,
+) -> AppResult<(Vec<PathBuf>, Vec<MetadatosSesion>)> {
+    let mut archivos = Vec::new();
+    let mut sesiones = Vec::new();
+    for archivo in carpeta_del_envio::archivos_de_datos_existentes(contexto.raiz())? {
+        let Ok(datos) = std::fs::read(&archivo) else {
+            continue;
+        };
+        let Ok(metadatos) = serde_json::from_slice::<MetadatosSesion>(&datos) else {
+            continue;
+        };
+        archivos.push(archivo);
+        sesiones.push(metadatos);
+    }
+    Ok((archivos, sesiones))
+}
+
 /// Comprueba que una transición solo pueda reescribir el JSON del expediente que la originó.
+///
+/// El expediente tiene que estar en una carpeta de envíos del proyecto, sus dos archivos tienen
+/// que llamarse como los de un envío y estar en esa carpeta, y los datos del disco tienen que
+/// ser los mismos que los de memoria: así un expediente no puede apuntar a los archivos de otro.
 fn validar_destinos_sesion(contexto: &ContextoProyecto, sesion: &SesionPreparada) -> AppResult<()> {
     comprobar_ruta_interior(contexto, &sesion.carpeta)?;
     comprobar_ruta_interior(contexto, &sesion.ruta_inicio)?;
     comprobar_ruta_interior(contexto, &sesion.ruta_metadatos)?;
-    let carpeta_sesiones = contexto.resolver_relativa(Path::new(RUTA_SESIONES))?;
-    let base_canonica = carpeta_sesiones
-        .canonicalize()
-        .map_err(|error| AppError::lectura(&carpeta_sesiones, error))?;
-    let carpeta_canonica = sesion
-        .carpeta
-        .canonicalize()
-        .map_err(|error| AppError::lectura(&sesion.carpeta, error))?;
-    let nombre_esperado = nombre_de_sesion(
-        sesion.metadatos.fecha_utc,
-        sesion.metadatos.agente,
-        sesion.metadatos.id_sesion,
-    );
-    let estructura_valida = carpeta_canonica.parent() == Some(base_canonica.as_path())
-        && sesion
-            .carpeta
-            .file_name()
-            .and_then(|nombre| nombre.to_str())
-            == Some(nombre_esperado.as_str())
-        && sesion.ruta_inicio == sesion.carpeta.join(NOMBRE_PROMPT)
-        && sesion.ruta_metadatos == sesion.carpeta.join(NOMBRE_METADATOS);
+    let nombre_en = |ruta: &Path, es_valido: fn(&str) -> bool| {
+        ruta.parent() == Some(sesion.carpeta.as_path())
+            && ruta
+                .file_name()
+                .and_then(|nombre| nombre.to_str())
+                .is_some_and(es_valido)
+    };
+    let estructura_valida =
+        carpeta_del_envio::es_carpeta_de_un_envio(contexto.raiz(), &sesion.carpeta)?
+            && nombre_en(
+                &sesion.ruta_inicio,
+                carpeta_del_envio::es_archivo_de_instrucciones,
+            )
+            && nombre_en(
+                &sesion.ruta_metadatos,
+                carpeta_del_envio::es_archivo_de_datos,
+            );
     if !estructura_valida {
-        return Err(AppError::RutaFueraDelProyecto);
+        return Err(AppError::SesionInvalida {
+            ruta: sesion.carpeta.clone(),
+            motivo: MotivoSesionInvalida::ExpedienteAlterado,
+        });
     }
 
     let json_existente = std::fs::read(&sesion.ruta_metadatos)
         .map_err(|error| AppError::lectura(&sesion.ruta_metadatos, error))?;
     let metadatos_existentes: MetadatosSesion = serde_json::from_slice(&json_existente)
-        .map_err(|error| AppError::formato("al validar el expediente de sesión", error))?;
+        .map_err(|error| AppError::formato(OperacionDeFormato::ValidarExpedienteSesion, error))?;
     if metadatos_existentes == sesion.metadatos {
         Ok(())
     } else {
-        Err(AppError::RutaFueraDelProyecto)
+        Err(AppError::SesionInvalida {
+            ruta: sesion.carpeta.clone(),
+            motivo: MotivoSesionInvalida::ExpedienteAlterado,
+        })
     }
 }
 
@@ -565,13 +748,10 @@ fn resolver_ruta_del_mapa(contexto: &ContextoProyecto, ruta: &Path) -> AppResult
     if canonica.is_file() {
         Ok(canonica)
     } else {
-        Err(AppError::lectura(
-            &canonica,
-            std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "la ruta de la sesión no es un archivo de mapa",
-            ),
-        ))
+        Err(AppError::SesionInvalida {
+            ruta: canonica,
+            motivo: MotivoSesionInvalida::NoEsUnMapa,
+        })
     }
 }
 
@@ -606,9 +786,19 @@ fn rutas_relativas_de_fuentes(
         .collect()
 }
 
-/// Forma un nombre portable sin títulos, encargos ni ningún otro texto del usuario.
-fn nombre_de_sesion(fecha: Timestamp, agente: IdAgente, id: Uuid) -> String {
-    let agente = match agente {
+/// Nombre con que la persona reconoce al agente en el historial y en la carpeta de un envío.
+///
+/// El de la interfaz para las herramientas con consola; para las identidades históricas, que
+/// ya no se ofrecen, su identificador estable.
+fn nombre_visible_del_agente(agente: IdAgente) -> &'static str {
+    crate::conectores::nombre_visible_de_la_herramienta(agente)
+        .unwrap_or_else(|| identificador_en_archivos(agente))
+}
+
+/// Nombre estable y sin espacios de un agente, el que lo identifica cuando no tiene nombre en
+/// la interfaz.
+fn identificador_en_archivos(agente: IdAgente) -> &'static str {
+    match agente {
         IdAgente::ClaudeCode => "claude-code",
         IdAgente::ClaudeDesktop => "claude-desktop",
         IdAgente::Antigravity => "antigravity",
@@ -616,13 +806,13 @@ fn nombre_de_sesion(fecha: Timestamp, agente: IdAgente, id: Uuid) -> String {
         IdAgente::Windsurf => "windsurf",
         IdAgente::CodexCli => "codex-cli",
         IdAgente::Agy => "agy",
-    };
-    format!("{}-{agente}-{id}", fecha.strftime("%Y%m%dT%H%M%S%.3fZ"))
+    }
 }
 
 /// Retira solo los archivos que esta operación conoce y después intenta retirar su carpeta vacía.
-fn limpiar_temporal_conocido(carpeta: &Path) {
-    let _ = std::fs::remove_file(carpeta.join(NOMBRE_PROMPT));
-    let _ = std::fs::remove_file(carpeta.join(NOMBRE_METADATOS));
+fn limpiar_temporal_conocido(carpeta: &Path, archivos: carpeta_del_envio::ArchivosDelEnvio) {
+    let _ = std::fs::remove_file(carpeta.join(archivos.encargo));
+    let _ = std::fs::remove_file(carpeta.join(archivos.instrucciones));
+    let _ = std::fs::remove_file(carpeta.join(archivos.datos));
     let _ = std::fs::remove_dir(carpeta);
 }

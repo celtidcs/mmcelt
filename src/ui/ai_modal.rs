@@ -72,7 +72,7 @@ pub fn dibujar_modal_recuperacion(app: &mut AplicacionMapaMental, ctx: &egui::Co
         return;
     };
 
-    let descripcion = recuperacion.descripcion();
+    let descripcion = recuperacion.descripcion(idioma);
     let total_nodos = recuperacion.proyecto.nodes.len();
     let titulo_mapa = recuperacion.proyecto.title.clone();
 
@@ -133,7 +133,7 @@ pub fn dibujar_modal_acerca_de(app: &mut AplicacionMapaMental, ctx: &egui::Conte
         });
 
     if copiar {
-        ctx.copy_text(crate::version::detalle_completo());
+        ctx.copy_text(crate::version::detalle_completo_en(idioma));
         app.establecer_estado(Texto::ModalDatosDeLaCompilacion.en(idioma));
     }
 
@@ -382,11 +382,11 @@ fn dibujar_modal_prompt_maestro(app: &mut AplicacionMapaMental, ctx: &egui::Cont
             ui.label(RichText::new(Texto::ModalUsaEstaInstruccionPara.en(idioma)).strong());
             ui.add_space(8.0);
 
-            let master_prompt = prompt_maestro_para_ia();
+            let master_prompt = prompt_maestro_para_ia(idioma);
 
             ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
                 ui.add(
-                    egui::TextEdit::multiline(&mut master_prompt.to_string())
+                    egui::TextEdit::multiline(&mut master_prompt.clone())
                         .desired_rows(14)
                         .desired_width(f32::INFINITY)
                         .interactive(false),
@@ -401,7 +401,7 @@ fn dibujar_modal_prompt_maestro(app: &mut AplicacionMapaMental, ctx: &egui::Cont
                     )
                     .clicked()
                 {
-                    ctx.copy_text(master_prompt.to_string());
+                    ctx.copy_text(master_prompt.clone());
                     app.establecer_estado(Texto::ModalPromptMaestroCopiadoAl.en(idioma));
                 }
 
@@ -434,6 +434,9 @@ pub(crate) const INTERVALO_ENTRE_COMPROBACIONES: Duration = Duration::from_milli
 pub struct DocumentoEnPantalla {
     /// Huella del mapa con el que se generó, para saber si sigue valiendo.
     huella: u64,
+    /// Idioma en que se compuso: al cambiarlo, el documento deja de valer aunque el mapa no
+    /// haya cambiado.
+    idioma: crate::textos::Idioma,
     /// El documento ya compuesto.
     pub(crate) texto: String,
     /// Cuándo se comprobó por última vez si el mapa había cambiado.
@@ -453,6 +456,8 @@ pub struct DocumentoEnPantalla {
 /// - `componer`: la función que genera el documento a partir del mapa. Se toma como `impl Fn`
 ///   y no como puntero porque desde que el documento va en el idioma del usuario, quien llama
 ///   pasa un cierre que lleva capturado ese idioma.
+/// - `idioma`: el idioma que lleva capturado `componer`. Si no es el del documento guardado,
+///   se recompone en el acto, sin esperar al intervalo entre comprobaciones.
 /// - `ahora`: el instante en curso. Lo recibe en vez de leerlo del reloj para que el
 ///   espaciado entre comprobaciones se pueda comprobar sin esperar en una prueba.
 ///
@@ -462,9 +467,10 @@ pub(crate) fn tomar_documento_al_dia(
     proyecto: &crate::model::Proyecto,
     almacen: &mut Option<DocumentoEnPantalla>,
     componer: impl Fn(&crate::model::Proyecto) -> String,
+    idioma: crate::textos::Idioma,
     ahora: Instant,
 ) -> DocumentoEnPantalla {
-    if let Some(guardado) = almacen.take() {
+    if let Some(guardado) = almacen.take().filter(|guardado| guardado.idioma == idioma) {
         // Todavía no toca mirar si el mapa ha cambiado: se devuelve tal cual.
         if ahora.duration_since(guardado.ultima_comprobacion) < INTERVALO_ENTRE_COMPROBACIONES {
             return guardado;
@@ -481,6 +487,7 @@ pub(crate) fn tomar_documento_al_dia(
 
     DocumentoEnPantalla {
         huella: crate::autoguardado::calcular_huella(proyecto),
+        idioma,
         texto: componer(proyecto),
         ultima_comprobacion: ahora,
     }
@@ -507,6 +514,7 @@ fn dibujar_modal_vista_previa_markdown(app: &mut AplicacionMapaMental, ctx: &egu
             mapa.proyecto(),
             presentacion.vista_previa_para_ia(),
             |proyecto| exportar_markdown_para_ia(proyecto, idioma),
+            idioma,
             Instant::now(),
         )
     };
@@ -547,6 +555,7 @@ fn dibujar_modal_correcciones(app: &mut AplicacionMapaMental, ctx: &egui::Contex
             mapa.proyecto(),
             presentacion.vista_previa_de_correcciones(),
             |proyecto| exportar_correcciones_del_usuario(proyecto, idioma),
+            idioma,
             Instant::now(),
         )
     };
@@ -770,6 +779,16 @@ fn selector_del_tipo_de_relacion(
         });
 }
 
+/// Dibuja el contenido real de la ventana de importar de la IA, para las pruebas.
+#[cfg(test)]
+pub(crate) fn contenido_del_modal_importar_para_prueba(
+    app: &mut AplicacionMapaMental,
+    ui: &mut egui::Ui,
+) {
+    let idioma = app.idioma();
+    contenido_del_modal_importar(app, ui, idioma);
+}
+
 /// Dibuja el selector real del tipo de relación dentro del arnés de interfaz.
 #[cfg(test)]
 pub(crate) fn dibujar_selector_tipo_relacion_para_prueba(
@@ -893,16 +912,15 @@ fn olvidar_la_conexion_en_curso(app: &mut AplicacionMapaMental) {
 /// Hacen falta tres formas porque no todas las teclas se dicen igual en los seis idiomas.
 /// `Ctrl + S` es `Ctrl + S` en todas partes; «Supr» y «Espacio» no.
 pub(crate) enum TeclaDelAtajo {
-    /// El nombre es el mismo en cualquier idioma: `Tab`, `Enter`, `Ctrl + S`.
+    /// El nombre es el mismo en cualquier idioma: `Ctrl + S`.
     Literal(&'static str),
     /// El nombre se traduce, porque cambia de un idioma a otro.
     Traducible(Texto),
     /// Un nombre traducible seguido de una alternativa que no se traduce, como
     /// «Supr / Backspace».
     TraducibleMas(Texto, &'static str),
-    /// Un nombre que no se traduce seguido de una alternativa traducible, como
-    /// «Tab / Insertar».
-    LiteralMas(&'static str, Texto),
+    /// Dos nombres traducibles, la tecla y su alternativa, como «Tabulador / Insertar».
+    DosTraducibles(Texto, Texto),
 }
 
 impl TeclaDelAtajo {
@@ -920,8 +938,8 @@ impl TeclaDelAtajo {
             TeclaDelAtajo::TraducibleMas(texto, sufijo) => {
                 format!("{} / {sufijo}", texto.en(idioma))
             }
-            TeclaDelAtajo::LiteralMas(prefijo, texto) => {
-                format!("{prefijo} / {}", texto.en(idioma))
+            TeclaDelAtajo::DosTraducibles(tecla, alternativa) => {
+                format!("{} / {}", tecla.en(idioma), alternativa.en(idioma))
             }
         }
     }
@@ -939,11 +957,11 @@ impl TeclaDelAtajo {
 /// ratón, y al final los `Ctrl` de archivo, deshacer y tamaño.
 pub(crate) const ATAJOS_DE_TECLADO: [(TeclaDelAtajo, Texto); 15] = [
     (
-        TeclaDelAtajo::LiteralMas("Tab", Texto::TeclaInsertar),
+        TeclaDelAtajo::DosTraducibles(Texto::TeclaTabulador, Texto::TeclaInsertar),
         Texto::ModalAnadirNodoHijoAl,
     ),
     (
-        TeclaDelAtajo::Literal("Enter"),
+        TeclaDelAtajo::Traducible(Texto::TeclaIntro),
         Texto::ModalAnadirNodoHermanoMismo,
     ),
     (
@@ -1123,18 +1141,24 @@ fn contenido_del_modal_importar(
             )
             .clicked()
         {
-            match importar_de_texto_de_ia(app.presentacion_mut().texto_para_importar()) {
-                Ok(proyecto_importado) => {
+            match importar_de_texto_de_ia(app.presentacion_mut().texto_para_importar(), idioma) {
+                Ok(importacion) => {
                     // El mapa abierto se pierde al importar, así que pasa por el
                     // camino común, que deja copia de recuperación del anterior. Este
                     // fue el primer sitio donde se resolvió —un mapa con horas de
                     // trabajo desaparecía sin más al pegar la respuesta de un
                     // modelo—, y durante un tiempo fue el único.
-                    let aviso = Texto::AvisoMapaImportado.en(app.idioma());
-                    app.sustituir_el_mapa_abierto(proyecto_importado, None, aviso);
-                    app.presentacion_mut().texto_para_importar().clear();
-                    *app.presentacion_mut().error_de_importacion() = None;
-                    app.presentacion_mut().ventanas().modal_importar = false;
+                    // Lo que no se ha podido crear tal como venía va con el aviso: antes se
+                    // descartaba en silencio.
+                    let aviso = importacion
+                        .aviso_para_la_barra(Texto::AvisoMapaImportado.en(idioma), idioma);
+                    // Con el mapa bloqueado por un agente no se sustituye, y entonces se
+                    // conserva lo pegado para importarlo cuando termine.
+                    if app.sustituir_el_mapa_abierto(importacion.proyecto, None, &aviso) {
+                        app.presentacion_mut().texto_para_importar().clear();
+                        *app.presentacion_mut().error_de_importacion() = None;
+                        app.presentacion_mut().ventanas().modal_importar = false;
+                    }
                 }
                 Err(e) => {
                     // La capa de interfaz es el único punto donde un error se
@@ -1220,9 +1244,10 @@ fn contenido_del_modal_correcciones(
             .clicked()
         {
             if let Some(path) = crate::ui::dialogos::pedir_archivo_para_exportar(
-                &format!(
-                    "{}_Correcciones_IA.md",
-                    app.mapa_mut().proyecto_para_editar().title
+                &crate::model::nombre_de_archivo_propuesto(
+                    &app.mapa_mut().proyecto_para_editar().title,
+                    Texto::SufijoArchivoCorrecciones.en(idioma),
+                    crate::model::EXTENSION_MARKDOWN,
                 ),
                 idioma,
             ) {
@@ -1241,7 +1266,7 @@ fn contenido_del_modal_correcciones(
                         &path.display().to_string(),
                         1,
                     )),
-                    Err(e) => app.reportar_error(&e, Texto::ModalGuardarLasDirectivasDe.en(idioma)),
+                    Err(e) => app.reportar_error(&e, Texto::ModalGuardarLasDirectivasDe),
                 }
             }
         }
@@ -1299,7 +1324,9 @@ fn contenido_de_la_vista_previa(
             .clicked()
         {
             if let Some(path) = crate::ui::dialogos::pedir_archivo_para_exportar(
-                &format!("{}_AI.md", app.mapa_mut().proyecto_para_editar().title),
+                &crate::model::nombre_del_documento_para_ia(
+                    &app.mapa_mut().proyecto_para_editar().title,
+                ),
                 idioma,
             ) {
                 match app.exportar_mapa_para_agente(&path, idioma) {
@@ -1310,7 +1337,7 @@ fn contenido_de_la_vista_previa(
                             1,
                         ));
                     }
-                    Err(e) => app.reportar_error(&e, Texto::ModalExportarElMarkdownPara.en(idioma)),
+                    Err(e) => app.reportar_error(&e, Texto::ModalExportarElMarkdownPara),
                 }
             }
         }

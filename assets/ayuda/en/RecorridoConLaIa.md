@@ -39,13 +39,19 @@ or automatically if you used automated dispatch.
   `🤖 Artificial Intelligence` → `🛑 Send Corrections and Directives to the AI...`.
 - **Preview before sending:** with `🤖 Artificial Intelligence` → `👁️ Preview AI Markdown (.md)...`
   you can read on screen the exact generated text before dispatching to a console or copying to a chat.
-- **What is requested this time:** in the dispatch preview, the “This session's prompt” block.
-- **How you want it to always work:** in that same preview, the common rules block.
+- **What is requested this time:** you write it in `🧭 Project and instructions for AI`, on the **Task templates** tab, and the dispatch preview shows it, read-only, in the “Task for this session” block.
+- **How you want it to always work:** you write it in that same window, on the **Instructions** tab, and the preview shows it, also read-only, in the “Common project rules” block.
 
 Before dispatch you can also prepare everything from **`🧭 Project and instructions for AI`**.
 The **Instructions** tab lets you select the **AI document language**, save common rules,
-and inspect native prompt sources. The **Prompt templates** tab copies a single recipe to the prompt,
-and **Full view** displays the exact prompt text.
+and inspect native prompt sources. The **Task templates** tab copies a single recipe to the task,
+and **Full preview** displays the exact prompt text.
+
+The document language follows the menu language until you pick another one in that list: opening and
+closing the window does not fix it. Everything the agent receives is in that language: the document, the
+contract, the console command and the MCP server's replies, which notice the change without restarting
+the session. When you change it, the recommended rules and any prompt template you have not edited are
+translated; whatever you wrote yourself stays as it is, and MMCelt tells you so.
 
 A native prompt file is never included simply because it exists on disk. First it appears as **New source**;
 after clicking **Accept this version** it remains preselected as long as its bytes do not change. If it changes,
@@ -65,12 +71,31 @@ map. There are six tools and no more.
 or **claim that you have approved something**. Everything it contributes is born marked as
 AI-generated, and promoting that to approved is your decision, always.
 
-Furthermore, an audit trail is preserved: the exact text you approved is saved in `.mmcelt/sesiones`,
-and if an automated change arrives on a map you modified, a `.bak` backup copy is saved first.
+Furthermore, an audit trail is preserved: the task and the exact text you approved are saved in `Work with agents/Sent requests`,
+along with the request history, and if an automated change arrives on a map you modified,
+a copy is saved first in `Work with agents/Backups`.
 
 Confirmation is not a decorative snapshot. Right before starting, MMCelt rechecks the map,
 rules, and source files. If any of them changed, it shows that the confirmation has expired,
 does not launch the agent, and asks you to review again.
+
+### 🔁 The second task, in the same conversation
+
+The first send opens the agent's console. The next ones do not open another while that one is
+still open: the task reaches the same conversation, with no copying or pasting.
+
+- **Claude Code and agy**: when each task is done, the agent leaves an MMCelt command waiting in
+  the background, `mmcelt --esperar-encargo`. When you send the next one, MMCelt drops it into
+  `.mmcelt/conversaciones/` and the status bar says so; the waiting command picks it up and the
+  agent gets to work on it.
+- **Codex**: when it starts, it records its conversation with `mmcelt --anotar-hilo`, and MMCelt
+  delivers the next tasks into it with `codex queue`.
+- **If you closed the console**, MMCelt opens another one that continues the same conversation
+  with Claude Code and with Codex. With agy it opens a new conversation, because MMCelt does not
+  know the identifier of the previous one.
+
+While an agent is working on the map, `📤 Send to...` is disabled and says why: the next task
+would be waiting for a map the agent has not returned yet.
 
 ### ⚠️ What this is not
 

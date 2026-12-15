@@ -4,9 +4,55 @@ use super::tipos::{
     Nodo, Proyecto, LONGITUD_MAXIMA_NOTAS, LONGITUD_MAXIMA_TEXTO_DESCRIPTIVO,
     LONGITUD_MAXIMA_TITULO, NODOS_MAXIMOS, PROFUNDIDAD_MAXIMA,
 };
-use crate::error::{AppError, AppResult, FalloEstructural};
+use crate::error::{AppError, AppResult, FalloEstructural, NodoSenalado};
 use std::collections::HashSet;
 use uuid::Uuid;
+
+/// Dice si un mapa importado se rechaza solo porque la raíz nueva que une las del documento
+/// añade un nivel.
+///
+/// Es así cuando el fallo es de profundidad, el documento tenía varias raíces y el árbol mide
+/// exactamente un nivel más que [`PROFUNDIDAD_MAXIMA`]: sin la raíz nueva habría cabido. Si una
+/// rama ya no cabía sola, o el fallo es otro, el rechazo no es culpa de la unión.
+///
+/// # Parámetros
+/// - `proyecto`: el mapa ya unido bajo la raíz nueva.
+/// - `raices_del_documento`: cuántas raíces de primer nivel traía el documento.
+/// - `error`: el fallo de [`Proyecto::validar_estructura`].
+pub fn la_union_de_raices_paso_del_limite(
+    proyecto: &Proyecto,
+    raices_del_documento: usize,
+    error: &AppError,
+) -> bool {
+    raices_del_documento > 1
+        && matches!(
+            error,
+            AppError::EstructuraInvalida {
+                fallo: FalloEstructural::ProfundidadExcesiva { .. }
+            }
+        )
+        && profundidad_del_arbol(proyecto) == PROFUNDIDAD_MAXIMA + 1
+}
+
+/// Nivel del nodo más hondo bajo la raíz, que está en el cero.
+///
+/// Recorre sin recursión y sin volver a un nodo ya visto, porque se usa con árboles que no han
+/// pasado la validación.
+fn profundidad_del_arbol(proyecto: &Proyecto) -> usize {
+    let mut visitados: HashSet<Uuid> = HashSet::with_capacity(proyecto.nodes.len());
+    let mut pila = vec![(proyecto.root_id, 0_usize)];
+    let mut mayor = 0;
+    while let Some((id, nivel)) = pila.pop() {
+        if !visitados.insert(id) {
+            continue;
+        }
+        mayor = mayor.max(nivel);
+        if let Some(nodo) = proyecto.nodes.get(&id) {
+            pila.extend(nodo.children.iter().map(|hijo| (*hijo, nivel + 1)));
+        }
+    }
+    mayor
+}
 
 impl Proyecto {
     /// Comprueba que el proyecto describe un árbol válido antes de usarlo.
@@ -124,7 +170,7 @@ impl Proyecto {
                 // Solo alcanzable desde un `children` colgante, comprobado más abajo;
                 // se mantiene por prudencia ante futuras rutas de entrada.
                 return Err(AppError::estructura(FalloEstructural::HijoInexistente {
-                    padre: "desconocido".to_string(),
+                    padre: NodoSenalado::Desconocido,
                     hijo: id_actual.to_string(),
                 }));
             };
@@ -165,13 +211,13 @@ impl Proyecto {
             if !padre.children.contains(&id_actual) {
                 return Err(AppError::estructura(FalloEstructural::PadreNoReciproco {
                     nodo: id_actual.to_string(),
-                    padre: id_padre.to_string(),
+                    padre: NodoSenalado::Id(id_padre.to_string()),
                 }));
             }
         } else {
             return Err(AppError::estructura(FalloEstructural::PadreNoReciproco {
                 nodo: id_actual.to_string(),
-                padre: "ninguno".to_string(),
+                padre: NodoSenalado::Ninguno,
             }));
         }
 
@@ -199,7 +245,7 @@ impl Proyecto {
         for &id_hijo in &nodo.children {
             let Some(hijo) = self.nodes.get(&id_hijo) else {
                 return Err(AppError::estructura(FalloEstructural::HijoInexistente {
-                    padre: id_actual.to_string(),
+                    padre: NodoSenalado::Id(id_actual.to_string()),
                     hijo: id_hijo.to_string(),
                 }));
             };
@@ -231,8 +277,8 @@ impl Proyecto {
                 .nodes
                 .keys()
                 .find(|id| !visitados.contains(id))
-                .map(|id| id.to_string())
-                .unwrap_or_else(|| "desconocido".to_string());
+                .map(|id| NodoSenalado::Id(id.to_string()))
+                .unwrap_or(NodoSenalado::Desconocido);
 
             return Err(AppError::estructura(FalloEstructural::NodosHuerfanos {
                 cantidad: self.nodes.len() - visitados.len(),

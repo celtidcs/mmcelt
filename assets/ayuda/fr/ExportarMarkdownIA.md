@@ -9,11 +9,12 @@ Le texte produit n'est pas une liste désordonnée ; il adopte une structure l
 2. **Vision du projet :** Intègre la description rédigée dans l'onglet Projet pour que l'IA ne perde jamais de vue l'objectif global.
 3. **Résumé de l'état :** Métriques clés de la carte (nombre de tâches en attente, terminées ou en cours d'étude).
 4. **Structure hiérarchique de la carte :** Chaque nœud, sous-tâche et note explicative organisés par niveaux d'en-têtes.
-5. **Directives humaines :** Signale clairement quelles parties vous avez validées et lesquelles requièrent des corrections.
+5. **Directives humaines :** Signale clairement quelles parties vous avez validées, lesquelles requièrent des corrections et quelles voies vous avez écartées. Des listes à part regroupent les voies que l'IA a elle-même écartées et les corrections qu'elle a déjà traitées, qui attendent votre révision et ne sont pas présentées comme vos ordres.
 6. **Connexions croisées et dépendances :** Décrit les relations entre différentes branches pour que l'IA comprenne ce qui bloque quoi.
 7. **Doutes et blocages :** Met en lumière les points marqués de doutes afin que le modèle leur accorde la priorité.
 8. **Diagramme Mermaid intégré :** Un organigramme textuel que de nombreuses IA peuvent afficher graphiquement dans leurs interfaces de chat.
 9. **Prompts d'action prêts à l'emploi :** Modèles de requêtes fréquentes à copier-coller dans un chat (audit technique, planification par phases, etc.).
+10. **Comment rendre le travail :** Les instructions pour qu'un agent connecté renvoie son avancement dans la même carte par le serveur MCP de MMCelt, avec les outils, les règles de supervision et les valeurs qu'accepte chaque champ.
 
 ### ⚡ Prévisualisation et exportation rapide :
 

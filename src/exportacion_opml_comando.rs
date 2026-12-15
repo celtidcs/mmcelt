@@ -26,15 +26,16 @@ pub fn exportar(app: &mut AplicacionMapaMental) {
         return;
     };
 
-    let xml = crate::exportacion_opml::exportar_a_opml(app.mapa().proyecto());
-    match app.guardar_documento_auxiliar(&ruta, xml.as_bytes()) {
+    let guardado = crate::exportacion_opml::exportar_a_opml(app.mapa().proyecto())
+        .and_then(|xml| app.guardar_documento_auxiliar(&ruta, xml.as_bytes()));
+    match guardado {
         Ok(()) => {
             let aviso = Texto::AvisoOpmlExportado
                 .en(idioma)
                 .replace("{}", &ruta.display().to_string());
             app.establecer_estado(aviso);
         }
-        Err(e) => app.reportar_error(&e, Texto::ContextoExportarOpml.en(idioma)),
+        Err(e) => app.reportar_error(&e, Texto::ContextoExportarOpml),
     }
 }
 
@@ -49,24 +50,65 @@ pub fn importar(app: &mut AplicacionMapaMental) {
     let Some(ruta) = crate::ui::dialogos::pedir_archivo_opml_para_importar(idioma) else {
         return;
     };
+    crate::ui::apertura_del_mapa::pedir_apertura(
+        app,
+        crate::apertura_en_segundo_plano::ClaseDeApertura::ImportarOpml,
+        ruta,
+    );
+}
 
-    let contenido = match crate::storage::leer_bytes(&ruta) {
-        Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
-        Err(e) => {
-            app.reportar_error(&e, Texto::ContextoImportarOpml.en(idioma));
-            return;
+/// Importa el documento de `ruta` y, si es un mapa válido, sustituye con él el mapa abierto.
+///
+/// Separada de [`importar`] para comprobarla sin diálogo. El mapa reconstruido se valida
+/// antes de colocarlo o sustituir nada: un documento con identificadores repetidos,
+/// conexiones colgantes o más profundidad o nodos de los admitidos se guardaba sin queja y
+/// después no se podía volver a abrir.
+#[cfg(test)]
+pub(crate) fn importar_desde_ruta(app: &mut AplicacionMapaMental, ruta: &std::path::Path) {
+    let preparado = preparar_importacion(ruta, app.idioma());
+    crate::ui::apertura_del_mapa::colocar_mapa_abierto(app, preparado);
+}
+
+/// Lee, interpreta y valida el documento de `ruta` y prepara el mapa y su aviso, sin tocar la
+/// aplicación: es lo que hace el trabajador de aperturas.
+pub(crate) fn preparar_importacion(
+    ruta: &std::path::Path,
+    idioma: crate::textos::Idioma,
+) -> crate::apertura_en_segundo_plano::MapaAbierto {
+    use crate::apertura_en_segundo_plano::MapaAbierto;
+    let contenido = match crate::storage::leer_documento_de_texto(ruta) {
+        Ok(texto) => texto,
+        Err(error) => {
+            return MapaAbierto::Fallo {
+                error,
+                contexto: Texto::ContextoImportarOpml,
+            }
         }
     };
 
-    match crate::exportacion_opml::importar_desde_opml(&contenido) {
-        Ok(importado) => {
-            let ruta_texto = ruta.display().to_string();
-            let (preparado, aviso) = preparar_mapa_importado(importado, idioma, &ruta_texto);
-            app.sustituir_el_mapa_abierto(preparado.proyecto, None, &aviso);
-        }
-        Err(_) => {
-            app.establecer_estado(Texto::AvisoOpmlNoSePudoInterpretar.en(idioma));
-        }
+    let importado = match crate::exportacion_opml::importar_desde_opml(&contenido) {
+        Ok(importado) => importado,
+        Err(_) => return MapaAbierto::SinInterpretar(Texto::AvisoOpmlNoSePudoInterpretar),
+    };
+    if let Err(error) = importado.proyecto.validar_estructura() {
+        // Unir varias raíces añade un nivel: si es eso lo que pasa del límite, se dice.
+        let contexto = if crate::exportacion_opml::la_union_de_raices_paso_del_limite(
+            &importado.proyecto,
+            importado.raices_del_documento,
+            &error,
+        ) {
+            Texto::ContextoImportarOpmlVariasRaicesAlTope
+        } else {
+            Texto::ContextoImportarOpml
+        };
+        return MapaAbierto::Fallo { error, contexto };
+    }
+    let ruta_texto = ruta.display().to_string();
+    let (preparado, aviso) = preparar_mapa_importado(importado, idioma, &ruta_texto);
+    MapaAbierto::Listo {
+        proyecto: Box::new(preparado.proyecto),
+        archivo: None,
+        aviso,
     }
 }
 
@@ -80,7 +122,7 @@ fn preparar_mapa_importado(
     idioma: crate::textos::Idioma,
     ruta_texto: &str,
 ) -> (crate::exportacion_opml::ProyectoImportado, String) {
-    let aviso = if importado.trae_metadatos_mmcelt {
+    let mut aviso = if importado.trae_metadatos_mmcelt {
         Texto::AvisoOpmlImportado
             .en(idioma)
             .replace("{}", ruta_texto)
@@ -90,6 +132,15 @@ fn preparar_mapa_importado(
             .en(idioma)
             .replace("{}", ruta_texto)
     };
+    // Con varias raíces se dice que se han unido bajo una nueva: antes se perdían en silencio.
+    if importado.raices_del_documento > 1 {
+        aviso.push(' ');
+        aviso.push_str(
+            &Texto::AvisoImportacionVariasRaices
+                .en(idioma)
+                .replace("{}", &importado.raices_del_documento.to_string()),
+        );
+    }
     (importado, aviso)
 }
 
@@ -136,7 +187,8 @@ mod pruebas {
         let hijo_id = original.anadir_hijo(raiz_id, "Hijo");
         original.nodes.get_mut(&hijo_id).unwrap().pos = [77.0, -33.0];
 
-        let xml = crate::exportacion_opml::exportar_a_opml(&original);
+        let xml =
+            crate::exportacion_opml::exportar_a_opml(&original).expect("exportar el documento");
         let importado = crate::exportacion_opml::importar_desde_opml(&xml).unwrap();
         assert!(importado.trae_metadatos_mmcelt);
 

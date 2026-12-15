@@ -73,7 +73,7 @@ pub(crate) enum AccionProyectoIa {
     Ninguna,
     /// Cambiar y persistir el idioma del documento para la IA.
     CambiarIdiomaDocumento(Idioma),
-    /// Guardar las reglas y el idioma elegidos para este proyecto.
+    /// Guardar las reglas comunes de este proyecto.
     GuardarReglas,
     /// Aceptar la versión actual de una fuente nativa concreta.
     AceptarFuente(String),
@@ -124,7 +124,10 @@ pub fn dibujar_modal_proyecto_ia(app: &mut AplicacionMapaMental, ctx: &egui::Con
             }
             Err(error) => {
                 app.presentacion_mut().ventanas().modal_datos_del_proyecto = false;
-                app.reportar_error(&error, "abrir proyecto e instrucciones para la IA");
+                // La ventana no ha llegado a usarse: con su carpeta sin valer, el envío
+                // tampoco se podría preparar, y lo que se ve es el aviso del error.
+                app.agentes_mut().vuelta_al_envio.olvidar();
+                app.reportar_error(&error, Texto::ContextoAbrirProyectoIa);
                 app.mostrar_aviso_error_proyecto_ia(&error);
                 return;
             }
@@ -132,11 +135,10 @@ pub fn dibujar_modal_proyecto_ia(app: &mut AplicacionMapaMental, ctx: &egui::Con
     }
 
     let idioma = app.idioma();
-    let mut editor = app
-        .presentacion_mut()
-        .editor_proyecto_ia()
-        .take()
-        .expect("el editor acaba de inicializarse");
+    // Si el editor faltara, la ventana no se dibuja y queda cerrada.
+    let Some(mut editor) = app.presentacion_mut().editor_proyecto_ia().take() else {
+        return;
+    };
     let mut abierta = true;
     let mut accion = AccionProyectoIa::Ninguna;
     egui::Window::new(Texto::ModalProyectoEInstruccionesIa.en(idioma))
@@ -150,16 +152,40 @@ pub fn dibujar_modal_proyecto_ia(app: &mut AplicacionMapaMental, ctx: &egui::Con
         accion = AccionProyectoIa::Cerrar;
     }
 
-    let conservar = aplicar_accion(app, &mut editor, accion, idioma);
-    if conservar {
+    concluir_la_accion(app, editor, accion, idioma);
+}
+
+/// Aplica la acción pedida en el fotograma y conserva el editor, o cierra la ventana si la
+/// acción la cierra.
+fn concluir_la_accion(
+    app: &mut AplicacionMapaMental,
+    mut editor: EstadoEditorProyectoIa,
+    accion: AccionProyectoIa,
+    idioma: Idioma,
+) {
+    if aplicar_accion(app, &mut editor, accion, idioma) {
         *app.presentacion_mut().editor_proyecto_ia() = Some(editor);
     } else {
-        app.presentacion_mut().ventanas().modal_datos_del_proyecto = false;
+        cerrar_la_ventana(app);
     }
 }
 
+/// Cierra la ventana, ya guardado lo que había que guardar. Si se abrió desde la ventana de
+/// envío para configurar el encargo, vuelve a ese envío.
+fn cerrar_la_ventana(app: &mut AplicacionMapaMental) {
+    app.presentacion_mut().ventanas().modal_datos_del_proyecto = false;
+    super::vuelta_al_envio::volver_al_envio_si_se_dejo(app);
+}
+
 /// Carga los borradores y consentimientos antes de prestar la aplicación al dibujante.
+///
+/// Si la carpeta de trabajo es la de mapas que MMCelt propone por omisión y todavía no existe,
+/// la crea antes de validarla. Cualquier otra carpeta que falte sigue dando el aviso de siempre.
 pub(crate) fn cargar_editor(app: &AplicacionMapaMental) -> AppResult<EstadoEditorProyectoIa> {
+    crate::proyecto_trabajo::carpeta_por_defecto::crear_la_carpeta_por_defecto_si_falta(
+        &app.agentes().espacio_de_trabajo,
+        app.agentes().carpeta_por_defecto.as_deref(),
+    )?;
     let contexto = crate::proyecto_trabajo::RepositorioProyecto::contexto_para_vista_previa(
         &app.agentes().espacio_de_trabajo,
     )?;
@@ -175,9 +201,10 @@ pub(crate) fn cargar_editor(app: &AplicacionMapaMental) -> AppResult<EstadoEdito
         pestana: PestanaProyectoIa::Proyecto,
         reglas: crate::sesiones_agentes::cargar_reglas_comunes(&contexto)?,
         encargo,
-        idioma_documento: configuracion
-            .idioma_documento
-            .unwrap_or_else(|| app.idioma()),
+        idioma_documento: crate::configuracion_agente_proyecto::idioma_del_documento(
+            &configuracion,
+            app.idioma(),
+        ),
         fuentes: crate::sesiones_agentes::detectar_fuentes_nativas(&contexto)?,
         indice_plantilla_seleccionada: 0,
         nombre_nueva_plantilla: String::new(),
@@ -191,31 +218,37 @@ fn aplicar_accion(
     accion: AccionProyectoIa,
     idioma: Idioma,
 ) -> bool {
-    let toco_proyecto = editor.pestana == PestanaProyectoIa::Proyecto
-        || matches!(accion, AccionProyectoIa::GuardarProyecto);
-
     let resultado = match &accion {
         AccionProyectoIa::Ninguna => return true,
+        // Si no se puede guardar, la ventana sigue abierta: al cerrarla se perderían las reglas
+        // y el encargo que la persona acaba de escribir.
         AccionProyectoIa::Cerrar => {
-            let res = persistir_cierre(app, editor, toco_proyecto);
+            let res = persistir_cierre(app, editor);
             if let Err(error) = res {
-                app.reportar_error(&error, Texto::ModalProyectoEInstruccionesIa.en(idioma));
+                app.reportar_error(&error, Texto::ModalProyectoEInstruccionesIa);
+                return true;
             }
             return false;
         }
         AccionProyectoIa::GuardarProyecto => {
-            let res = persistir_cierre(app, editor, true);
+            let res = persistir_cierre(app, editor);
             if let Err(error) = res {
-                app.reportar_error(&error, Texto::ModalProyectoEInstruccionesIa.en(idioma));
-            } else {
-                app.establecer_estado(Texto::ModalMetadatosYVisionDel.en(idioma));
+                app.reportar_error(&error, Texto::ModalProyectoEInstruccionesIa);
+                return true;
             }
+            if app.persistencia().ruta_actual.is_some() {
+                app.solicitar_guardar();
+            }
+            app.establecer_estado(Texto::ModalMetadatosYVisionDel.en(idioma));
             return false;
         }
         AccionProyectoIa::CambiarIdiomaDocumento(nuevo_idioma) => {
-            cambiar_idioma_documento(app, editor, *nuevo_idioma)
+            if adaptar_al_idioma_del_documento(app, editor, *nuevo_idioma) {
+                app.establecer_estado(Texto::ProyectoIaTextosPropiosSinTraducir.en(idioma));
+            }
+            cambiar_idioma_documento(editor, *nuevo_idioma)
         }
-        AccionProyectoIa::GuardarReglas => guardar_reglas(app, editor),
+        AccionProyectoIa::GuardarReglas => guardar_reglas(editor),
         AccionProyectoIa::AceptarFuente(nombre) => aceptar_y_recargar(app, editor, nombre),
         AccionProyectoIa::GuardarComoPlantilla(nombre) => {
             guardar_como_plantilla(app, editor, nombre.clone())
@@ -231,66 +264,115 @@ fn aplicar_accion(
             true
         }
         Err(error) => {
-            app.reportar_error(&error, Texto::ModalProyectoEInstruccionesIa.en(idioma));
+            app.reportar_error(&error, Texto::ModalProyectoEInstruccionesIa);
             true
         }
     }
 }
 
 /// Persiste en disco encargo, reglas y estado al cerrar el modal de proyecto e instrucciones.
+///
+/// Solo escribe lo que cambió. El mapa no se guarda aquí: lo editado en «Proyecto» ya está en el
+/// mapa como un cambio sin guardar, y se guarda como cualquier otro.
 fn persistir_cierre(
     app: &mut AplicacionMapaMental,
     editor: &EstadoEditorProyectoIa,
-    toco_proyecto: bool,
 ) -> AppResult<()> {
     let contexto = crate::proyecto_trabajo::RepositorioProyecto::contexto_para_vista_previa(
         &editor.raiz_proyecto,
     )?;
 
-    // 1. Persistir encargo e idioma en .mmcelt/configuracion-agente.json
+    // 1. Persistir el encargo en .mmcelt/configuracion-agente.json. El idioma se elige en el
+    // desplegable, que ya lo guarda al cambiarlo; aquí solo se guarda si el del editor no es el
+    // que resulta de lo guardado. Abrir y cerrar la ventana sin tocarlo no lo fija, y así el
+    // documento sigue al idioma de la interfaz.
     let mut configuracion = crate::configuracion_agente_proyecto::cargar_configuracion(&contexto)?;
-    configuracion.encargo = editor.encargo.clone();
-    configuracion.idioma_documento = Some(editor.idioma_documento);
-    crate::configuracion_agente_proyecto::guardar_configuracion(&contexto, &configuracion)?;
+    let idioma_cambiado =
+        crate::configuracion_agente_proyecto::idioma_del_documento(&configuracion, app.idioma())
+            != editor.idioma_documento;
+    if configuracion.encargo != editor.encargo || idioma_cambiado {
+        configuracion.encargo = editor.encargo.clone();
+        if idioma_cambiado {
+            crate::configuracion_agente_proyecto::elegir_idioma_del_documento(
+                &mut configuracion,
+                editor.idioma_documento,
+            );
+        }
+        crate::configuracion_agente_proyecto::guardar_configuracion(&contexto, &configuracion)?;
+    }
 
-    // 2. Persistir reglas comunes en .mmcelt/instrucciones-agente.md
-    crate::sesiones_agentes::guardar_reglas_comunes(&contexto, &editor.reglas)?;
+    // 2. Persistir reglas comunes en .mmcelt/instrucciones-agente.md. Si no se pueden leer, se
+    // escriben: la persona ve en la ventana las que quiere conservar.
+    let reglas_en_disco = crate::sesiones_agentes::cargar_reglas_comunes(&contexto).ok();
+    if reglas_en_disco.as_deref() != Some(editor.reglas.as_str()) {
+        crate::sesiones_agentes::guardar_reglas_comunes(&contexto, &editor.reglas)?;
+    }
 
     // 3. Sincronizar en memoria para la sesión activa
     app.agentes_mut()
         .conservar_encargo_preparado(editor.raiz_proyecto.clone(), editor.encargo.clone());
 
-    // 4. Si tocó «Proyecto», guardar el mapa si tiene ruta asignada
-    if toco_proyecto && app.persistencia().ruta_actual.is_some() {
-        app.solicitar_guardado(false);
-    }
-
     Ok(())
 }
 
+/// Pasa al idioma nuevo las reglas recomendadas y la plantilla de encargo que la persona no ha
+/// tocado, solo en memoria; lo escrito por ella se queda como está.
+///
+/// # Devuelve
+/// `true` si queda texto propio sin traducir, para avisar a la persona.
+///
+/// # Efectos secundarios
+/// Cambia `editor.reglas` y `editor.encargo` cuando corresponde. Se guardan al cerrar la
+/// ventana, como cualquier otro cambio del editor.
+fn adaptar_al_idioma_del_documento(
+    app: &AplicacionMapaMental,
+    editor: &mut EstadoEditorProyectoIa,
+    nuevo_idioma: Idioma,
+) -> bool {
+    let cambio = crate::ai_export::textos_al_cambiar_de_idioma(
+        &editor.reglas,
+        &editor.encargo,
+        app.mapa().proyecto(),
+        nuevo_idioma,
+    );
+    if let Some(reglas) = cambio.reglas {
+        editor.reglas = reglas;
+    }
+    if let Some(encargo) = cambio.encargo {
+        editor.encargo = encargo;
+    }
+    cambio.queda_texto_propio
+}
+
 /// Persiste de inmediato el idioma elegido para el documento del proyecto en curso.
+///
+/// # Efectos secundarios
+/// Fija también el idioma del editor y lo marca como elegido en la configuración del proyecto,
+/// para que deje de seguir al idioma de la interfaz.
 fn cambiar_idioma_documento(
-    _app: &AplicacionMapaMental,
-    editor: &EstadoEditorProyectoIa,
+    editor: &mut EstadoEditorProyectoIa,
     nuevo_idioma: Idioma,
 ) -> AppResult<()> {
+    editor.idioma_documento = nuevo_idioma;
     let contexto = crate::proyecto_trabajo::RepositorioProyecto::contexto_para_vista_previa(
         &editor.raiz_proyecto,
     )?;
     let mut configuracion = crate::configuracion_agente_proyecto::cargar_configuracion(&contexto)?;
-    configuracion.idioma_documento = Some(nuevo_idioma);
+    crate::configuracion_agente_proyecto::elegir_idioma_del_documento(
+        &mut configuracion,
+        nuevo_idioma,
+    );
     crate::configuracion_agente_proyecto::guardar_configuracion(&contexto, &configuracion)
 }
 
-/// Persiste reglas e idioma únicamente tras la acción de guardado.
-fn guardar_reglas(_app: &AplicacionMapaMental, editor: &EstadoEditorProyectoIa) -> AppResult<()> {
+/// Persiste las reglas comunes únicamente tras la acción de guardado.
+///
+/// El idioma no se toca aquí: lo guarda el desplegable al elegirlo.
+fn guardar_reglas(editor: &EstadoEditorProyectoIa) -> AppResult<()> {
     let contexto = crate::proyecto_trabajo::RepositorioProyecto::contexto_para_vista_previa(
         &editor.raiz_proyecto,
     )?;
-    crate::sesiones_agentes::guardar_reglas_comunes(&contexto, &editor.reglas)?;
-    let mut configuracion = crate::configuracion_agente_proyecto::cargar_configuracion(&contexto)?;
-    configuracion.idioma_documento = Some(editor.idioma_documento);
-    crate::configuracion_agente_proyecto::guardar_configuracion(&contexto, &configuracion)
+    crate::sesiones_agentes::guardar_reglas_comunes(&contexto, &editor.reglas)
 }
 
 /// Acepta desde disco y vuelve a comparar todas las fuentes para actualizar la vista.
@@ -326,13 +408,9 @@ fn guardar_como_plantilla(
             contenido: editor.encargo.clone(),
         });
     }
-    if let Err(error) = app.guardar_preferencias() {
-        if !error
-            .to_string()
-            .contains("no se pudo determinar dónde guardar")
-        {
-            return Err(error);
-        }
+    // Sin carpeta de datos no hay dónde guardar las preferencias: la plantilla queda en memoria.
+    if app.persistencia().carpeta_datos.is_some() {
+        app.guardar_preferencias()?;
     }
     editor.nombre_nueva_plantilla.clear();
     Ok(())
@@ -386,9 +464,11 @@ fn dibujar_contenido(
         if editor.idioma_documento != idioma_previo {
             accion = AccionProyectoIa::CambiarIdiomaDocumento(editor.idioma_documento);
         }
-        if ui
-            .button(RichText::new(Texto::SesionAgenteGuardarReglas.en(idioma)).strong())
-            .clicked()
+        // Las reglas solo se editan en la pestaña Instrucciones: el botón solo sale allí.
+        if editor.pestana == PestanaProyectoIa::Instrucciones
+            && ui
+                .button(RichText::new(Texto::SesionAgenteGuardarReglas.en(idioma)).strong())
+                .clicked()
         {
             accion = AccionProyectoIa::GuardarReglas;
         }
@@ -405,6 +485,10 @@ fn dibujar_proyecto(
     idioma: Idioma,
     ui: &mut egui::Ui,
 ) -> AccionProyectoIa {
+    // Con un agente trabajando, los datos del proyecto se leen pero no se cambian.
+    if !crate::aplicacion::AccionSobreElMapa::Editar.se_permite_en(app) {
+        ui.disable();
+    }
     let proyecto = app.mapa_mut().proyecto_para_editar();
     let mut cambio = false;
     let mut guardar = false;
@@ -625,6 +709,7 @@ fn dibujar_vista_completa(
         ),
         encargo: editor.encargo.clone(),
         fuentes_nativas: editor.fuentes.clone(),
+        cabeceras: crate::textos::cabeceras_del_encargo(editor.idioma_documento),
     };
     match crate::sesiones_agentes::componer_prompt_validado(&borrador) {
         Ok(compuesto) => {
@@ -677,6 +762,18 @@ pub(crate) fn aplicar_accion_para_prueba(
     idioma: Idioma,
 ) -> bool {
     aplicar_accion(app, editor, accion, idioma)
+}
+
+/// Aplica una acción igual que al final de un fotograma de la ventana: conserva el editor o
+/// cierra la ventana, con todo lo que el cierre arrastra.
+#[cfg(test)]
+pub(crate) fn concluir_la_accion_para_prueba(
+    app: &mut AplicacionMapaMental,
+    editor: EstadoEditorProyectoIa,
+    accion: AccionProyectoIa,
+    idioma: Idioma,
+) {
+    concluir_la_accion(app, editor, accion, idioma);
 }
 
 /// Reconstruye el editor desde el estado real para comprobar su reapertura.

@@ -29,6 +29,7 @@ impl AgenteTemporal {
                 conectado: false,
                 cli: None,
                 espacio_registrado: None,
+                registrado_por_otra_copia: false,
                 existe_configuracion: false,
                 cuenta: deteccion_agentes::Cuenta {
                     herramienta: deteccion_agentes::Herramienta::ClaudeCode,

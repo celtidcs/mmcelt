@@ -9,11 +9,12 @@ The generated text is not a disordered list; it follows a carefully crafted logi
 2. **Project vision:** Includes the description you wrote in the Project tab so the AI never loses sight of the overall goal.
 3. **Status summary:** Key map metrics (how many tasks are pending, completed, or in research).
 4. **Hierarchical map structure:** Every node, subtask, and explanatory note organized by heading levels.
-5. **Human directives:** Clearly highlights which parts you have approved and which parts you marked as needing correction.
+5. **Human directives:** Clearly highlights which parts you have approved, which parts you marked as needing correction and which paths you dismissed. Separate lists hold the paths the AI itself dismissed and the corrections the AI has already handled, which await your review and are not presented as your orders.
 6. **Cross connections and dependencies:** Describes relationships between different branches so the AI understands what blocks what.
 7. **Blockers and questions:** Highlights points marked with doubts so the model gives them top priority.
 8. **Embedded Mermaid diagram:** A text-based flowchart that many web AIs can render visually in their chat interfaces.
 9. **Ready-to-use action prompts:** Frequently asked question templates that you can copy and paste into a chat (technical audit, phased planning, etc.).
+10. **How to return the work:** The instructions for a connected agent to send its progress back to the same map through MMCelt's MCP server, with the tools, the supervision rules and the values each field accepts.
 
 ### ⚡ Quick preview and export:
 

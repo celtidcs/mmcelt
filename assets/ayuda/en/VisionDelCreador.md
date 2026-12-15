@@ -96,7 +96,7 @@ preferences to `.mmcelt/instrucciones-agente.md`. The preview itself has only tw
 
 **Read through it at least once.** If the map, rules, or a source file change after opening the
 confirmation dialog, MMCelt marks the preview as expired and requires you to review again. This guarantees
-that `inicio.md` and the agent receive the exact same bytes you inspected on screen.
+that the send's full instructions file and the agent receive the exact same bytes you inspected on screen.
 
 ### 🤔 If you have never worked like this before
 

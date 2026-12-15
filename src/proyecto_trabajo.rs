@@ -1,14 +1,42 @@
 //! Identidad estable y límite seguro de la carpeta de un proyecto.
 
-use crate::error::{AppError, AppResult, MotivoCarpetaInvalida};
+use crate::error::{AppError, AppResult, MotivoCarpetaInvalida, OperacionDeFormato};
 use serde::{Deserialize, Serialize};
 use std::path::{Component, Path, PathBuf};
 use uuid::Uuid;
 
+/// Creación, solo cuando hace falta, de la carpeta de mapas que MMCelt propone por omisión.
+pub(crate) mod carpeta_por_defecto;
+
 /// Versión inicial de la identidad portable de una carpeta de proyecto.
 const VERSION_CONFIGURACION_PROYECTO: u32 = 1;
+
+/// Nombre de la carpeta portable de control, o una ruta dentro de ella.
+///
+/// Es una macro, y no una constante, para que las rutas de cada archivo de la carpeta se
+/// compongan en tiempo de compilación en un único sitio: `carpeta_de_control!()` es la carpeta y
+/// `carpeta_de_control!("sesiones")` es `.mmcelt/sesiones`. Así ningún módulo vuelve a escribir
+/// `.mmcelt` por su cuenta. Las dos ramas tienen que nombrar la misma carpeta; una prueba lo
+/// comprueba.
+macro_rules! carpeta_de_control {
+    () => {
+        ".mmcelt"
+    };
+    ($nombre:literal) => {
+        concat!(".mmcelt/", $nombre)
+    };
+}
+pub(crate) use carpeta_de_control;
+
+/// Carpeta portable de control dentro de cada proyecto: identidad, sesiones y recibos.
+///
+/// Está reservada al programa; el servidor MCP no deja que un agente escriba dentro.
+pub(crate) const CARPETA_DE_CONTROL: &str = carpeta_de_control!();
+
 /// Ruta fija de la identidad dentro de la carpeta autorizada.
-const RUTA_CONFIGURACION_PROYECTO: &str = ".mmcelt/configuracion.json";
+///
+/// Su presencia es lo que distingue una carpeta ya confirmada desde MMCelt de una nueva.
+pub(crate) const RUTA_CONFIGURACION_PROYECTO: &str = carpeta_de_control!("configuracion.json");
 
 /// Identificador estable de un proyecto, independiente de la carpeta que lo contiene.
 ///
@@ -50,23 +78,23 @@ impl ContextoProyecto {
         let nombre = nombre.trim();
         let raiz_ref = raiz.as_ref();
         if nombre.is_empty() {
-            return Err(AppError::CarpetaProyectoInvalida {
-                ruta: raiz_ref.to_path_buf(),
-                motivo: MotivoCarpetaInvalida::NombreVacio,
-            });
+            return Err(AppError::carpeta_proyecto_invalida(
+                raiz_ref.to_path_buf(),
+                MotivoCarpetaInvalida::NombreVacio,
+            ));
         }
 
-        let raiz = raiz_ref
-            .canonicalize()
-            .map_err(|_| AppError::CarpetaProyectoInvalida {
-                ruta: raiz_ref.to_path_buf(),
-                motivo: MotivoCarpetaInvalida::NoExisteONoSePuedeLeer,
-            })?;
+        let raiz = raiz_ref.canonicalize().map_err(|_| {
+            AppError::carpeta_proyecto_invalida(
+                raiz_ref.to_path_buf(),
+                MotivoCarpetaInvalida::NoExisteONoSePuedeLeer,
+            )
+        })?;
         if !raiz.is_dir() || raiz.parent().is_none() {
-            return Err(AppError::CarpetaProyectoInvalida {
-                ruta: raiz,
-                motivo: MotivoCarpetaInvalida::UbicacionDemasiadoAmplia,
-            });
+            return Err(AppError::carpeta_proyecto_invalida(
+                raiz,
+                MotivoCarpetaInvalida::UbicacionDemasiadoAmplia,
+            ));
         }
 
         Ok(Self {
@@ -147,7 +175,8 @@ impl ContextoProyecto {
         } else {
             self.raiz.join(ruta)
         };
-        let comprobada = canonizar_hasta_ancestro_existente(&absoluta)?;
+        let comprobada =
+            canonizar_hasta_ancestro_existente(&absoluta).ok_or(AppError::RutaFueraDelProyecto)?;
         Ok(comprobada.starts_with(&self.raiz))
     }
 }
@@ -179,16 +208,16 @@ impl ConfiguracionProyecto {
     /// Rechaza contratos desconocidos o datos básicos incompletos antes de usarlos.
     fn validar(&self) -> AppResult<()> {
         if self.version_formato != VERSION_CONFIGURACION_PROYECTO {
-            return Err(AppError::CarpetaProyectoInvalida {
-                ruta: self.ultima_raiz_confirmada.clone(),
-                motivo: MotivoCarpetaInvalida::VersionNoCompatible,
-            });
+            return Err(AppError::carpeta_proyecto_invalida(
+                self.ultima_raiz_confirmada.clone(),
+                MotivoCarpetaInvalida::VersionNoCompatible,
+            ));
         }
         if self.nombre.trim().is_empty() || !self.ultima_raiz_confirmada.is_absolute() {
-            return Err(AppError::CarpetaProyectoInvalida {
-                ruta: self.ultima_raiz_confirmada.clone(),
-                motivo: MotivoCarpetaInvalida::IdentidadIncompleta,
-            });
+            return Err(AppError::carpeta_proyecto_invalida(
+                self.ultima_raiz_confirmada.clone(),
+                MotivoCarpetaInvalida::IdentidadIncompleta,
+            ));
         }
         Ok(())
     }
@@ -227,10 +256,10 @@ impl RepositorioProyecto {
         if ruta.exists() {
             return match Self::cargar(raiz)? {
                 CargaProyecto::Confirmado(contexto) => Ok(contexto),
-                CargaProyecto::Trasladado { .. } => Err(AppError::CarpetaProyectoInvalida {
-                    ruta: raiz.to_path_buf(),
-                    motivo: MotivoCarpetaInvalida::UbicacionNoConfirmada,
-                }),
+                CargaProyecto::Trasladado { .. } => Err(AppError::carpeta_proyecto_invalida(
+                    raiz.to_path_buf(),
+                    MotivoCarpetaInvalida::UbicacionNoConfirmada,
+                )),
             };
         }
         contexto_nuevo_para_raiz(raiz)
@@ -245,7 +274,7 @@ impl RepositorioProyecto {
     ///
     /// # Efectos secundarios
     ///
-    /// En una carpeta nueva crea `.mmcelt/proyecto.json`; nunca confirma por sí solo un traslado.
+    /// En una carpeta nueva crea `.mmcelt/configuracion.json`; nunca confirma por sí solo un traslado.
     pub fn abrir_o_inicializar(raiz: &Path) -> AppResult<CargaProyecto> {
         let ruta = raiz.join(RUTA_CONFIGURACION_PROYECTO);
         if ruta.is_file() {
@@ -265,16 +294,16 @@ impl RepositorioProyecto {
     /// Devuelve un error si la raíz o el archivo no se pueden leer, el JSON es inválido o usa una
     /// versión de contrato desconocida.
     pub fn cargar(raiz: &Path) -> AppResult<CargaProyecto> {
-        let raiz_detectada =
-            raiz.canonicalize()
-                .map_err(|_| AppError::CarpetaProyectoInvalida {
-                    ruta: raiz.to_path_buf(),
-                    motivo: MotivoCarpetaInvalida::NoExisteONoSePuedeLeer,
-                })?;
+        let raiz_detectada = raiz.canonicalize().map_err(|_| {
+            AppError::carpeta_proyecto_invalida(
+                raiz.to_path_buf(),
+                MotivoCarpetaInvalida::NoExisteONoSePuedeLeer,
+            )
+        })?;
         let ruta = raiz_detectada.join(RUTA_CONFIGURACION_PROYECTO);
         let bytes = std::fs::read(&ruta).map_err(|error| AppError::lectura(&ruta, error))?;
         let configuracion: ConfiguracionProyecto = serde_json::from_slice(&bytes)
-            .map_err(|error| AppError::formato("al leer la identidad del proyecto", error))?;
+            .map_err(|error| AppError::formato(OperacionDeFormato::LeerIdentidadProyecto, error))?;
         configuracion.validar()?;
 
         if configuracion.ultima_raiz_confirmada == raiz_detectada {
@@ -300,7 +329,7 @@ impl RepositorioProyecto {
     ///
     /// # Efectos secundarios
     ///
-    /// Actualiza `.mmcelt/proyecto.json` con la nueva raíz y conserva la identidad anterior.
+    /// Actualiza `.mmcelt/configuracion.json` con la nueva raíz y conserva la identidad anterior.
     pub fn confirmar_traslado(
         mut configuracion: ConfiguracionProyecto,
         raiz_detectada: &Path,
@@ -319,8 +348,9 @@ impl RepositorioProyecto {
         let ruta = contexto.resolver_relativa(Path::new(RUTA_CONFIGURACION_PROYECTO))?;
         let carpeta = ruta.parent().ok_or(AppError::RutaFueraDelProyecto)?;
         std::fs::create_dir_all(carpeta).map_err(|error| AppError::escritura(carpeta, error))?;
-        let contenido = serde_json::to_vec_pretty(configuracion)
-            .map_err(|error| AppError::formato("al guardar la identidad del proyecto", error))?;
+        let contenido = serde_json::to_vec_pretty(configuracion).map_err(|error| {
+            AppError::formato(OperacionDeFormato::GuardarIdentidadProyecto, error)
+        })?;
         crate::storage::escribir_de_forma_atomica(&ruta, &contenido)
     }
 }
@@ -332,25 +362,40 @@ fn contexto_nuevo_para_raiz(raiz: &Path) -> AppResult<ContextoProyecto> {
         .and_then(|valor| valor.to_str())
         .map(str::trim)
         .filter(|valor| !valor.is_empty())
-        .unwrap_or("Proyecto MMCelt");
+        .unwrap_or_else(|| {
+            crate::textos::Texto::ProyectoSinNombreDeCarpeta
+                .en(crate::preferencias::idioma_elegido())
+        });
     ContextoProyecto::nuevo(IdProyecto::nuevo(), nombre, raiz)
 }
 
-/// Canoniza una ruta futura conservando los tramos que todavía no existen.
-fn canonizar_hasta_ancestro_existente(ruta: &Path) -> AppResult<PathBuf> {
+/// Canoniza una ruta que puede no existir todavía, apoyándose en su antepasado existente.
+///
+/// `Path::canonicalize` deshace los enlaces y las uniones, pero **solo funciona sobre algo que
+/// exista**. Para una ruta que se va a crear hay que subir hasta el antepasado más profundo que
+/// ya esté en el disco, resolver ese, y volver a colgar de él los tramos que faltaban. Así el
+/// resultado tiene los enlaces deshechos aunque el destino sea nuevo, y la comprobación de
+/// contención decide sobre la ruta real y no sobre el texto.
+///
+/// Es la única implementación: la usan el límite del proyecto y el servidor MCP, cada uno con
+/// su propio error.
+///
+/// # Devuelve
+/// La ruta resuelta, o `None` si ningún antepasado existe, si un tramo pendiente no tiene nombre
+/// (como `..`) o si el antepasado existente no se puede resolver. Sin un punto de apoyo real no
+/// hay forma de saber adónde apunta, y adivinar es lo que abriría un escape.
+pub(crate) fn canonizar_hasta_ancestro_existente(ruta: &Path) -> Option<PathBuf> {
     let mut ancestro = ruta;
     let mut pendientes = Vec::new();
     while !ancestro.exists() {
-        let nombre = ancestro.file_name().ok_or(AppError::RutaFueraDelProyecto)?;
-        pendientes.push(nombre.to_os_string());
-        ancestro = ancestro.parent().ok_or(AppError::RutaFueraDelProyecto)?;
+        pendientes.push(ancestro.file_name()?.to_os_string());
+        ancestro = ancestro.parent()?;
     }
 
-    let mut resultado = ancestro
-        .canonicalize()
-        .map_err(|_| AppError::RutaFueraDelProyecto)?;
+    let mut resultado = ancestro.canonicalize().ok()?;
+    // Se apilaron de dentro hacia fuera, así que se devuelven al revés.
     for nombre in pendientes.iter().rev() {
         resultado.push(nombre);
     }
-    Ok(resultado)
+    Some(resultado)
 }

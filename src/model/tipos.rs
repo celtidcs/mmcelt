@@ -25,10 +25,12 @@
 //! La serialización sigue emitiendo siempre el nombre canónico, así que el formato en
 //! disco no cambia.
 
+use super::atribucion::AtribucionDeLaRevision;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 use uuid::Uuid;
 
 /// Profundidad máxima admitida para el árbol de un mapa mental.
@@ -149,53 +151,21 @@ impl EstadoNodo {
     /// `Idioma::Espanol` a propósito**: lo que lee la máquina no debe cambiar porque la
     /// persona haya cambiado el idioma de su pantalla. Está explicado en `ai_export.rs`.
     ///
+    /// Los textos viven en el catálogo de `textos`; aquí solo se elige cuál corresponde.
+    ///
     /// # Parámetros
     /// - `idioma`: el elegido por el usuario.
     pub fn nombre_para_interfaz(&self, idioma: crate::textos::Idioma) -> &'static str {
-        use crate::textos::Idioma;
-        match (self, idioma) {
-            (EstadoNodo::Idea, Idioma::Espanol) => "💡 Idea",
-            (EstadoNodo::Investigando, Idioma::Espanol) => "🔍 Investigando",
-            (EstadoNodo::EnProgreso, Idioma::Espanol) => "⏳ En Progreso",
-            (EstadoNodo::DudaBloqueo, Idioma::Espanol) => "❓ Duda / Bloqueo",
-            (EstadoNodo::Completado, Idioma::Espanol) => "✅ Completado",
-            (EstadoNodo::Descartado, Idioma::Espanol) => "⛔ Descartado",
-
-            (EstadoNodo::Idea, Idioma::Ingles) => "💡 Idea",
-            (EstadoNodo::Investigando, Idioma::Ingles) => "🔍 Researching",
-            (EstadoNodo::EnProgreso, Idioma::Ingles) => "⏳ In Progress",
-            (EstadoNodo::DudaBloqueo, Idioma::Ingles) => "❓ Blocker / Question",
-            (EstadoNodo::Completado, Idioma::Ingles) => "✅ Completed",
-            (EstadoNodo::Descartado, Idioma::Ingles) => "⛔ Dismissed",
-
-            (EstadoNodo::Idea, Idioma::Frances) => "💡 Idée",
-            (EstadoNodo::Investigando, Idioma::Frances) => "🔍 En étude",
-            (EstadoNodo::EnProgreso, Idioma::Frances) => "⏳ En cours",
-            (EstadoNodo::DudaBloqueo, Idioma::Frances) => "❓ Blocage / Question",
-            (EstadoNodo::Completado, Idioma::Frances) => "✅ Terminé",
-            (EstadoNodo::Descartado, Idioma::Frances) => "⛔ Écarté",
-
-            (EstadoNodo::Idea, Idioma::Aleman) => "💡 Idee",
-            (EstadoNodo::Investigando, Idioma::Aleman) => "🔍 In Recherche",
-            (EstadoNodo::EnProgreso, Idioma::Aleman) => "⏳ In Bearbeitung",
-            (EstadoNodo::DudaBloqueo, Idioma::Aleman) => "❓ Blockade / Frage",
-            (EstadoNodo::Completado, Idioma::Aleman) => "✅ Abgeschlossen",
-            (EstadoNodo::Descartado, Idioma::Aleman) => "⛔ Verworfen",
-
-            (EstadoNodo::Idea, Idioma::Ruso) => "💡 Идея",
-            (EstadoNodo::Investigando, Idioma::Ruso) => "🔍 Исследование",
-            (EstadoNodo::EnProgreso, Idioma::Ruso) => "⏳ В работе",
-            (EstadoNodo::DudaBloqueo, Idioma::Ruso) => "❓ Блокер / Вопрос",
-            (EstadoNodo::Completado, Idioma::Ruso) => "✅ Завершено",
-            (EstadoNodo::Descartado, Idioma::Ruso) => "⛔ Отклонено",
-
-            (EstadoNodo::Idea, Idioma::ChinoSimplificado) => "💡 构思",
-            (EstadoNodo::Investigando, Idioma::ChinoSimplificado) => "🔍 调研中",
-            (EstadoNodo::EnProgreso, Idioma::ChinoSimplificado) => "⏳ 进行中",
-            (EstadoNodo::DudaBloqueo, Idioma::ChinoSimplificado) => "❓ 阻塞 / 待决",
-            (EstadoNodo::Completado, Idioma::ChinoSimplificado) => "✅ 已完成",
-            (EstadoNodo::Descartado, Idioma::ChinoSimplificado) => "⛔ 已弃用",
-        }
+        use crate::textos::Texto;
+        let texto = match self {
+            EstadoNodo::Idea => Texto::EstadoNodoIdea,
+            EstadoNodo::Investigando => Texto::EstadoNodoInvestigando,
+            EstadoNodo::EnProgreso => Texto::EstadoNodoEnProgreso,
+            EstadoNodo::DudaBloqueo => Texto::EstadoNodoDudaBloqueo,
+            EstadoNodo::Completado => Texto::EstadoNodoCompletado,
+            EstadoNodo::Descartado => Texto::EstadoNodoDescartado,
+        };
+        texto.en(idioma)
     }
 
     /// Devuelve el emoji representativo del estado.
@@ -316,7 +286,7 @@ impl EstadoRevision {
     /// sincronización con la IA pueda o no sobrescribir un nodo. Una traducción que difumine
     /// esa distinción —«validado» a secas, sin decir contra qué— es un fallo de seguridad,
     /// no de estilo. Las seis columnas se verificaron contra corpus normativos antes de
-    /// integrarse.
+    /// integrarse. Viven en el catálogo de `textos`; aquí solo se elige cuál corresponde.
     ///
     /// Lo que se traduce es **solo** este nombre. El nombre canónico con el que el estado
     /// viaja en el archivo `.mmcelt` y por el protocolo MCP lo da `como_texto`/`desde_texto`
@@ -325,44 +295,15 @@ impl EstadoRevision {
     /// # Parámetros
     /// - `idioma`: el elegido por el usuario.
     pub fn nombre_para_interfaz(&self, idioma: crate::textos::Idioma) -> &'static str {
-        use crate::textos::Idioma;
-        match (self, idioma) {
-            (EstadoRevision::SinMarcar, Idioma::Espanol) => "⚪ Sin marcar",
-            (EstadoRevision::GeneradoPorIA, Idioma::Espanol) => "🤖 Generado por IA",
-            (EstadoRevision::PendienteRevision, Idioma::Espanol) => "⏳ Pendiente de Revisión",
-            (EstadoRevision::AprobadoPorHumano, Idioma::Espanol) => "🛡️ Aprobado por Usuario",
-            (EstadoRevision::RequiereCorreccion, Idioma::Espanol) => "⚠️ Requiere Corrección",
-
-            (EstadoRevision::SinMarcar, Idioma::Ingles) => "⚪ Unmarked",
-            (EstadoRevision::GeneradoPorIA, Idioma::Ingles) => "🤖 AI Generated",
-            (EstadoRevision::PendienteRevision, Idioma::Ingles) => "⏳ Pending Human Review",
-            (EstadoRevision::AprobadoPorHumano, Idioma::Ingles) => "🛡️ Human Approved",
-            (EstadoRevision::RequiereCorreccion, Idioma::Ingles) => "⚠️ Requires Correction",
-
-            (EstadoRevision::SinMarcar, Idioma::Frances) => "⚪ Non marqué",
-            (EstadoRevision::GeneradoPorIA, Idioma::Frances) => "🤖 Généré par l'IA",
-            (EstadoRevision::PendienteRevision, Idioma::Frances) => "⏳ En attente de révision",
-            (EstadoRevision::AprobadoPorHumano, Idioma::Frances) => "🛡️ Approuvé par l'humain",
-            (EstadoRevision::RequiereCorreccion, Idioma::Frances) => "⚠️ Correction requise",
-
-            (EstadoRevision::SinMarcar, Idioma::Aleman) => "⚪ Nicht markiert",
-            (EstadoRevision::GeneradoPorIA, Idioma::Aleman) => "🤖 KI-generiert",
-            (EstadoRevision::PendienteRevision, Idioma::Aleman) => "⏳ Ausstehende Prüfung",
-            (EstadoRevision::AprobadoPorHumano, Idioma::Aleman) => "🛡️ Menschlich freigegeben",
-            (EstadoRevision::RequiereCorreccion, Idioma::Aleman) => "⚠️ Korrektur erforderlich",
-
-            (EstadoRevision::SinMarcar, Idioma::Ruso) => "⚪ Без отметки",
-            (EstadoRevision::GeneradoPorIA, Idioma::Ruso) => "🤖 Создано ИИ",
-            (EstadoRevision::PendienteRevision, Idioma::Ruso) => "⏳ Ожидает проверки",
-            (EstadoRevision::AprobadoPorHumano, Idioma::Ruso) => "🛡️ Одобрено человеком",
-            (EstadoRevision::RequiereCorreccion, Idioma::Ruso) => "⚠️ Требует исправления",
-
-            (EstadoRevision::SinMarcar, Idioma::ChinoSimplificado) => "⚪ 未标记",
-            (EstadoRevision::GeneradoPorIA, Idioma::ChinoSimplificado) => "🤖 AI生成",
-            (EstadoRevision::PendienteRevision, Idioma::ChinoSimplificado) => "⏳ 待人工复核",
-            (EstadoRevision::AprobadoPorHumano, Idioma::ChinoSimplificado) => "🛡️ 人工已核准",
-            (EstadoRevision::RequiereCorreccion, Idioma::ChinoSimplificado) => "⚠️ 需修正",
-        }
+        use crate::textos::Texto;
+        let texto = match self {
+            EstadoRevision::SinMarcar => Texto::RevisionSinMarcar,
+            EstadoRevision::GeneradoPorIA => Texto::RevisionGeneradaPorIa,
+            EstadoRevision::PendienteRevision => Texto::RevisionPendiente,
+            EstadoRevision::AprobadoPorHumano => Texto::RevisionAprobadaPorHumano,
+            EstadoRevision::RequiereCorreccion => Texto::RevisionRequiereCorreccion,
+        };
+        texto.en(idioma)
     }
 
     /// Devuelve el emoji del estado de revisión.
@@ -479,41 +420,19 @@ impl PrioridadNodo {
     /// El exportador de Markdown la llama con `Idioma::Espanol` fijo, por lo mismo que
     /// `EstadoNodo::nombre_para_interfaz`.
     ///
+    /// Los textos viven en el catálogo de `textos`; aquí solo se elige cuál corresponde.
+    ///
     /// # Parámetros
     /// - `idioma`: el elegido por el usuario.
     pub fn nombre_para_interfaz(&self, idioma: crate::textos::Idioma) -> &'static str {
-        use crate::textos::Idioma;
-        match (self, idioma) {
-            (PrioridadNodo::Baja, Idioma::Espanol) => "🔽 Baja",
-            (PrioridadNodo::Media, Idioma::Espanol) => "🔷 Media",
-            (PrioridadNodo::Alta, Idioma::Espanol) => "⚡ Alta",
-            (PrioridadNodo::Critica, Idioma::Espanol) => "🔥 Crítica",
-
-            (PrioridadNodo::Baja, Idioma::Ingles) => "🔽 Low",
-            (PrioridadNodo::Media, Idioma::Ingles) => "🔷 Medium",
-            (PrioridadNodo::Alta, Idioma::Ingles) => "⚡ High",
-            (PrioridadNodo::Critica, Idioma::Ingles) => "🔥 Critical",
-
-            (PrioridadNodo::Baja, Idioma::Frances) => "🔽 Basse",
-            (PrioridadNodo::Media, Idioma::Frances) => "🔷 Moyenne",
-            (PrioridadNodo::Alta, Idioma::Frances) => "⚡ Haute",
-            (PrioridadNodo::Critica, Idioma::Frances) => "🔥 Critique",
-
-            (PrioridadNodo::Baja, Idioma::Aleman) => "🔽 Niedrig",
-            (PrioridadNodo::Media, Idioma::Aleman) => "🔷 Mittel",
-            (PrioridadNodo::Alta, Idioma::Aleman) => "⚡ Hoch",
-            (PrioridadNodo::Critica, Idioma::Aleman) => "🔥 Kritisch",
-
-            (PrioridadNodo::Baja, Idioma::Ruso) => "🔽 Низкий",
-            (PrioridadNodo::Media, Idioma::Ruso) => "🔷 Средний",
-            (PrioridadNodo::Alta, Idioma::Ruso) => "⚡ Высокий",
-            (PrioridadNodo::Critica, Idioma::Ruso) => "🔥 Критический",
-
-            (PrioridadNodo::Baja, Idioma::ChinoSimplificado) => "🔽 低",
-            (PrioridadNodo::Media, Idioma::ChinoSimplificado) => "🔷 中",
-            (PrioridadNodo::Alta, Idioma::ChinoSimplificado) => "⚡ 高",
-            (PrioridadNodo::Critica, Idioma::ChinoSimplificado) => "🔥 紧急",
-        }
+        use crate::textos::Texto;
+        let texto = match self {
+            PrioridadNodo::Baja => Texto::PrioridadNodoBaja,
+            PrioridadNodo::Media => Texto::PrioridadNodoMedia,
+            PrioridadNodo::Alta => Texto::PrioridadNodoAlta,
+            PrioridadNodo::Critica => Texto::PrioridadNodoCritica,
+        };
+        texto.en(idioma)
     }
 
     /// Símbolo visual o emoji representativo de la prioridad para destacar en el lienzo.
@@ -641,56 +560,21 @@ impl RolNodo {
 
     /// El nombre del rol, en el idioma que el usuario tenga elegido.
     ///
-    /// Sigue el mismo criterio que `TipoRelacion::nombre_para_interfaz`: el nombre pertenece
-    /// al rol, no a la pantalla que lo dibuja, así que vive en el modelo y no en `textos.rs`.
+    /// Los textos viven en el catálogo de `textos`; aquí solo se elige cuál corresponde.
     ///
     /// # Parámetros
     /// - `idioma`: el elegido por el usuario.
     pub fn nombre_para_interfaz(&self, idioma: crate::textos::Idioma) -> &'static str {
-        use crate::textos::Idioma;
-        match (self, idioma) {
-            (RolNodo::IdeaCentral, Idioma::Espanol) => "🎯 Idea Central",
-            (RolNodo::PilarEstrategico, Idioma::Espanol) => "🏛️ Pilar Estratégico",
-            (RolNodo::Subtema, Idioma::Espanol) => "📌 Subtema / Módulo",
-            (RolNodo::HipotesisDuda, Idioma::Espanol) => "❓ Hipótesis / Duda",
-            (RolNodo::AccionTarea, Idioma::Espanol) => "⚡ Tarea / Acción",
-            (RolNodo::RecursoHerramienta, Idioma::Espanol) => "🔧 Recurso / Herramienta",
-
-            (RolNodo::IdeaCentral, Idioma::Ingles) => "🎯 Central Idea",
-            (RolNodo::PilarEstrategico, Idioma::Ingles) => "🏛️ Strategic Pillar",
-            (RolNodo::Subtema, Idioma::Ingles) => "📌 Subtopic / Module",
-            (RolNodo::HipotesisDuda, Idioma::Ingles) => "❓ Hypothesis / Question",
-            (RolNodo::AccionTarea, Idioma::Ingles) => "⚡ Task / Action",
-            (RolNodo::RecursoHerramienta, Idioma::Ingles) => "🔧 Resource / Tool",
-
-            (RolNodo::IdeaCentral, Idioma::Frances) => "🎯 Idée centrale",
-            (RolNodo::PilarEstrategico, Idioma::Frances) => "🏛️ Pilier stratégique",
-            (RolNodo::Subtema, Idioma::Frances) => "📌 Sous-thème / Module",
-            (RolNodo::HipotesisDuda, Idioma::Frances) => "❓ Hypothèse / Question",
-            (RolNodo::AccionTarea, Idioma::Frances) => "⚡ Tâche / Action",
-            (RolNodo::RecursoHerramienta, Idioma::Frances) => "🔧 Ressource / Outil",
-
-            (RolNodo::IdeaCentral, Idioma::Aleman) => "🎯 Zentrale Idee",
-            (RolNodo::PilarEstrategico, Idioma::Aleman) => "🏛️ Strategische Säule",
-            (RolNodo::Subtema, Idioma::Aleman) => "📌 Unterthema / Modul",
-            (RolNodo::HipotesisDuda, Idioma::Aleman) => "❓ Hypothese / Frage",
-            (RolNodo::AccionTarea, Idioma::Aleman) => "⚡ Aufgabe / Aktion",
-            (RolNodo::RecursoHerramienta, Idioma::Aleman) => "🔧 Ressource / Werkzeug",
-
-            (RolNodo::IdeaCentral, Idioma::Ruso) => "🎯 Главная идея",
-            (RolNodo::PilarEstrategico, Idioma::Ruso) => "🏛️ Стратегический модуль",
-            (RolNodo::Subtema, Idioma::Ruso) => "📌 Подраздел / Модуль",
-            (RolNodo::HipotesisDuda, Idioma::Ruso) => "❓ Гипотеза / Вопрос",
-            (RolNodo::AccionTarea, Idioma::Ruso) => "⚡ Задача / Действие",
-            (RolNodo::RecursoHerramienta, Idioma::Ruso) => "🔧 Ресурс / Инструмент",
-
-            (RolNodo::IdeaCentral, Idioma::ChinoSimplificado) => "🎯 核心概念",
-            (RolNodo::PilarEstrategico, Idioma::ChinoSimplificado) => "🏛️ 战略支柱",
-            (RolNodo::Subtema, Idioma::ChinoSimplificado) => "📌 子主题 / 模块",
-            (RolNodo::HipotesisDuda, Idioma::ChinoSimplificado) => "❓ 假设 / 疑问",
-            (RolNodo::AccionTarea, Idioma::ChinoSimplificado) => "⚡ 任务 / 执行项",
-            (RolNodo::RecursoHerramienta, Idioma::ChinoSimplificado) => "🔧 资源 / 工具",
-        }
+        use crate::textos::Texto;
+        let texto = match self {
+            RolNodo::IdeaCentral => Texto::RolNodoIdeaCentral,
+            RolNodo::PilarEstrategico => Texto::RolNodoPilarEstrategico,
+            RolNodo::Subtema => Texto::RolNodoSubtema,
+            RolNodo::HipotesisDuda => Texto::RolNodoHipotesisDuda,
+            RolNodo::AccionTarea => Texto::RolNodoAccionTarea,
+            RolNodo::RecursoHerramienta => Texto::RolNodoRecursoHerramienta,
+        };
+        texto.en(idioma)
     }
 }
 
@@ -797,50 +681,20 @@ impl TipoRelacion {
     /// interfaz en inglés, crear una conexión escribía en la barra de estado «Cross link
     /// added: Dependencia (Requiere)».
     ///
-    /// No va en el módulo de textos porque es un dato del modelo, no un rótulo de la
-    /// interfaz: el nombre pertenece a la relación, igual que su símbolo.
+    /// Los textos viven en el catálogo de `textos`; aquí solo se elige cuál corresponde.
     ///
     /// # Parámetros
     /// - `idioma`: el elegido por el usuario.
     pub fn nombre_para_interfaz(&self, idioma: crate::textos::Idioma) -> &'static str {
-        use crate::textos::Idioma;
-        match (self, idioma) {
-            (TipoRelacion::Dependencia, Idioma::Espanol) => "Dependencia (Requiere)",
-            (TipoRelacion::InspiradoPor, Idioma::Espanol) => "Inspirado por",
-            (TipoRelacion::Bloquea, Idioma::Espanol) => "Bloquea a",
-            (TipoRelacion::AlternativaA, Idioma::Espanol) => "Alternativa a",
-            (TipoRelacion::Sinergia, Idioma::Espanol) => "Sinergia con",
-
-            (TipoRelacion::Dependencia, Idioma::Ingles) => "Dependency (requires)",
-            (TipoRelacion::InspiradoPor, Idioma::Ingles) => "Inspired by",
-            (TipoRelacion::Bloquea, Idioma::Ingles) => "Blocks",
-            (TipoRelacion::AlternativaA, Idioma::Ingles) => "Alternative to",
-            (TipoRelacion::Sinergia, Idioma::Ingles) => "Synergy with",
-
-            (TipoRelacion::Dependencia, Idioma::Frances) => "Dépendance (requiert)",
-            (TipoRelacion::InspiradoPor, Idioma::Frances) => "Inspiré par",
-            (TipoRelacion::Bloquea, Idioma::Frances) => "Bloque",
-            (TipoRelacion::AlternativaA, Idioma::Frances) => "Alternative à",
-            (TipoRelacion::Sinergia, Idioma::Frances) => "Synergie avec",
-
-            (TipoRelacion::Dependencia, Idioma::Aleman) => "Abhängigkeit (benötigt)",
-            (TipoRelacion::InspiradoPor, Idioma::Aleman) => "Inspiriert von",
-            (TipoRelacion::Bloquea, Idioma::Aleman) => "Blockiert",
-            (TipoRelacion::AlternativaA, Idioma::Aleman) => "Alternative zu",
-            (TipoRelacion::Sinergia, Idioma::Aleman) => "Synergie mit",
-
-            (TipoRelacion::Dependencia, Idioma::Ruso) => "Зависимость (требует)",
-            (TipoRelacion::InspiradoPor, Idioma::Ruso) => "Вдохновлено",
-            (TipoRelacion::Bloquea, Idioma::Ruso) => "Блокирует",
-            (TipoRelacion::AlternativaA, Idioma::Ruso) => "Альтернатива",
-            (TipoRelacion::Sinergia, Idioma::Ruso) => "Синергия с",
-
-            (TipoRelacion::Dependencia, Idioma::ChinoSimplificado) => "依赖（需要）",
-            (TipoRelacion::InspiradoPor, Idioma::ChinoSimplificado) => "灵感来自",
-            (TipoRelacion::Bloquea, Idioma::ChinoSimplificado) => "阻塞",
-            (TipoRelacion::AlternativaA, Idioma::ChinoSimplificado) => "替代方案",
-            (TipoRelacion::Sinergia, Idioma::ChinoSimplificado) => "协同于",
-        }
+        use crate::textos::Texto;
+        let texto = match self {
+            TipoRelacion::Dependencia => Texto::RelacionDependencia,
+            TipoRelacion::InspiradoPor => Texto::RelacionInspiradoPor,
+            TipoRelacion::Bloquea => Texto::RelacionBloquea,
+            TipoRelacion::AlternativaA => Texto::RelacionAlternativaA,
+            TipoRelacion::Sinergia => Texto::RelacionSinergia,
+        };
+        texto.en(idioma)
     }
 
     /// Símbolo visual de la relación.
@@ -900,8 +754,9 @@ pub enum ModoDisposicion {
 }
 
 impl ModoDisposicion {
-    /// Nombre en español para el selector de la barra de herramientas.
     /// El nombre del modo de disposición, en el idioma que el usuario tenga elegido.
+    ///
+    /// Los textos viven en el catálogo de `textos`; aquí solo se elige cuál corresponde.
     ///
     /// # Cuidado al cambiar el de `FreeDrag`
     ///
@@ -917,32 +772,13 @@ impl ModoDisposicion {
     /// # Parámetros
     /// - `idioma`: el elegido por el usuario.
     pub fn nombre_para_interfaz(&self, idioma: crate::textos::Idioma) -> &'static str {
-        use crate::textos::Idioma;
-        match (self, idioma) {
-            (ModoDisposicion::HorizontalTree, Idioma::Espanol) => "Árbol Balanceado (Izq/Der)",
-            (ModoDisposicion::RadialTree, Idioma::Espanol) => "Radial / Circular",
-            (ModoDisposicion::FreeDrag, Idioma::Espanol) => "Posición Libre Manual",
-
-            (ModoDisposicion::HorizontalTree, Idioma::Ingles) => "Balanced Tree (L/R)",
-            (ModoDisposicion::RadialTree, Idioma::Ingles) => "Radial / Circular",
-            (ModoDisposicion::FreeDrag, Idioma::Ingles) => "Free Drag",
-
-            (ModoDisposicion::HorizontalTree, Idioma::Frances) => "Arbre équilibré (G/D)",
-            (ModoDisposicion::RadialTree, Idioma::Frances) => "Radial / Circulaire",
-            (ModoDisposicion::FreeDrag, Idioma::Frances) => "Position libre manuelle",
-
-            (ModoDisposicion::HorizontalTree, Idioma::Aleman) => "Ausgeglichener Baum (Li/Re)",
-            (ModoDisposicion::RadialTree, Idioma::Aleman) => "Radial / Kreisförmig",
-            (ModoDisposicion::FreeDrag, Idioma::Aleman) => "Freie manuelle Position",
-
-            (ModoDisposicion::HorizontalTree, Idioma::Ruso) => "Сбалансированное дерево (Л/П)",
-            (ModoDisposicion::RadialTree, Idioma::Ruso) => "Радиальное / Круговое",
-            (ModoDisposicion::FreeDrag, Idioma::Ruso) => "Свободное перемещение вручную",
-
-            (ModoDisposicion::HorizontalTree, Idioma::ChinoSimplificado) => "平衡树（左/右）",
-            (ModoDisposicion::RadialTree, Idioma::ChinoSimplificado) => "放射状 / 环形",
-            (ModoDisposicion::FreeDrag, Idioma::ChinoSimplificado) => "自由手动拖拽",
-        }
+        use crate::textos::Texto;
+        let texto = match self {
+            ModoDisposicion::HorizontalTree => Texto::DisposicionArbolBalanceado,
+            ModoDisposicion::RadialTree => Texto::DisposicionRadial,
+            ModoDisposicion::FreeDrag => Texto::DisposicionLibre,
+        };
+        texto.en(idioma)
     }
 }
 
@@ -982,6 +818,21 @@ pub struct Nodo {
     /// como `false`.
     #[serde(default, skip_serializing_if = "es_falso")]
     pub nuevo_de_la_ia: bool,
+    /// Una persona ha tocado este nodo después del último cambio de la IA.
+    ///
+    /// Es la marca de contacto humano que el estado de revisión no puede dar por sí solo:
+    /// «Pendiente de revisión» lo pone tanto la IA al cambiar un nodo que ya existía como la
+    /// persona al editar uno de la IA o al elegirlo a mano. La pone
+    /// [`Nodo::marcar_editado_por_una_persona`] (y las operaciones de la persona que pasan por
+    /// ella) y la quita [`Nodo::registrar_un_cambio_de_la_ia`]. La lee
+    /// [`Nodo::la_ultima_mano_es_de_la_ia`], que es el único criterio para saber de quién es un
+    /// descarte y si un agente puede borrar el nodo.
+    ///
+    /// Es privada para que nadie la escriba sin pasar por esas operaciones. Solo se escribe en
+    /// el archivo cuando es `true`: los mapas que nadie ha tocado no cambian, y un archivo sin
+    /// el campo la lee como `false`.
+    #[serde(default, skip_serializing_if = "es_falso")]
+    tocado_por_una_persona: bool,
     /// Coordenadas `[X, Y]` del nodo en el lienzo 2D infinito.
     pub pos: [f32; 2],
     /// Indica si sus ramas hijas están plegadas/ocultas.
@@ -992,8 +843,9 @@ impl Nodo {
     /// Deja constancia de que una persona ha escrito en este nodo.
     ///
     /// Hay que llamarla desde **todas** las puertas por las que se edita el contenido de un
-    /// nodo en la aplicación: el título en el lienzo, el título en su puerta común y las
-    /// notas del inspector.
+    /// nodo en la aplicación: el título en el lienzo, el título en su puerta común y, a través
+    /// de [`Self::registrar_la_edicion_de_una_persona`], todo lo que se cambia en el inspector y
+    /// en el menú contextual.
     ///
     /// # Por qué existe
     ///
@@ -1014,20 +866,126 @@ impl Nodo {
     /// Solo asciende desde [`EstadoRevision::GeneradoPorIA`]. Un nodo ya aprobado o marcado
     /// para corrección se queda como está: eso lo decide la persona en el desplegable de
     /// «Control Humano», y escribir una coma en las notas no debe deshacerlo.
+    ///
+    /// Además deja la marca de contacto humano que lee [`Self::la_ultima_mano_es_de_la_ia`]:
+    /// sin ella, un nodo de la IA que la persona descarta o edita quedaría «Pendiente de
+    /// revisión» igual que uno que ha cambiado la IA, y su descarte se atribuiría a la IA.
     pub fn marcar_editado_por_una_persona(&mut self) {
         if self.review_status == EstadoRevision::GeneradoPorIA {
             self.review_status = EstadoRevision::PendienteRevision;
         }
+        self.tocado_por_una_persona = true;
+    }
+
+    /// Deja constancia de lo que una persona ha cambiado en el nodo, comparándolo con como
+    /// estaba antes de que lo tocara.
+    ///
+    /// Es la puerta común del inspector y de las operaciones de clasificación del menú
+    /// contextual: cualquier cambio de contenido (título, notas, ruta, etiquetas, estado,
+    /// prioridad, rol, revisión o corrección) cuenta como contacto humano.
+    ///
+    /// - Si la persona ha elegido a mano el estado de revisión, se respeta tal cual lo eligió
+    ///   y solo se deja la marca de contacto humano: ascenderlo desde «Generado por IA»
+    ///   desharía su elección.
+    /// - Cualquier otro cambio pasa por [`Self::marcar_editado_por_una_persona`].
+    /// - Sin cambios de contenido no se marca nada: abrir el nodo no es editarlo.
+    ///
+    /// # Parámetros
+    /// - `antes`: copia del nodo tomada antes de que la persona lo editara.
+    pub fn registrar_la_edicion_de_una_persona(&mut self, antes: &Nodo) {
+        if self.mismo_contenido_que(antes) {
+            return;
+        }
+        if self.review_status != antes.review_status {
+            self.tocado_por_una_persona = true;
+        } else {
+            self.marcar_editado_por_una_persona();
+        }
+    }
+
+    /// Deja constancia de que la IA acaba de cambiar este nodo.
+    ///
+    /// Sin esto, un agente podía reescribir las notas de un nodo que el usuario había marcado
+    /// como «Aprobado por humano» y el nodo seguía luciendo esa aprobación. El usuario veía su
+    /// propio visto bueno sobre un texto que no había leído nunca, que es justo lo contrario de
+    /// lo que este programa promete.
+    ///
+    /// Lo mismo vale para un nodo «Sin marcar», que es el que escribió la persona, y para uno
+    /// que «Requiere corrección»: la IA lo ha cambiado y alguien tiene que mirarlo. Un nodo
+    /// «Generado por IA» sigue siéndolo, con su resalte tal como estuviera, y uno pendiente
+    /// sigue pendiente. `correction_feedback` se conserva siempre, para que no se pierda lo que
+    /// el usuario exigió.
+    ///
+    /// La última mano pasa a ser de la IA: se quita la marca de contacto humano, para que un
+    /// descarte que la IA haga ahora sobre un nodo que la persona editó antes se le atribuya a
+    /// la IA y no a la persona.
+    pub fn registrar_un_cambio_de_la_ia(&mut self) {
+        match self.review_status {
+            EstadoRevision::SinMarcar
+            | EstadoRevision::AprobadoPorHumano
+            | EstadoRevision::RequiereCorreccion => {
+                self.review_status = EstadoRevision::PendienteRevision;
+            }
+            EstadoRevision::GeneradoPorIA | EstadoRevision::PendienteRevision => {}
+        }
+        self.tocado_por_una_persona = false;
+    }
+
+    /// Indica si la última mano que ha cambiado este nodo es la de la IA.
+    ///
+    /// Es el único criterio de contacto humano del programa. Lo usan
+    /// [`Self::atribucion_de_la_revision`], para saber si un descarte o una corrección atendida
+    /// son de la IA, y el servidor MCP, para decidir si un agente puede borrar el nodo.
+    ///
+    /// Es `true` cuando el estado de revisión es uno que solo deja la IA sin que la persona lo
+    /// haya revisado («Generado por IA» o «Pendiente de revisión») y ninguna persona ha tocado
+    /// el nodo desde el último cambio de la IA. Un nodo que la persona descarta, edita o marca
+    /// a mano como pendiente da `false`.
+    pub fn la_ultima_mano_es_de_la_ia(&self) -> bool {
+        matches!(
+            self.review_status,
+            EstadoRevision::GeneradoPorIA | EstadoRevision::PendienteRevision
+        ) && !self.tocado_por_una_persona
+    }
+
+    /// Indica si una persona ha tocado el nodo desde el último cambio de la IA.
+    ///
+    /// Solo sirve para guardar la marca en un formato que no es el de MMCelt y recuperarla al
+    /// importarlo con [`Self::recuperar_el_contacto_humano`]. Para decidir de quién es el nodo,
+    /// usa [`Self::la_ultima_mano_es_de_la_ia`].
+    pub fn lo_ha_tocado_una_persona(&self) -> bool {
+        self.tocado_por_una_persona
+    }
+
+    /// Recupera la marca de contacto humano guardada en una exportación a otro formato.
+    ///
+    /// No es una edición: el nodo se está reconstruyendo tal como estaba al exportarlo.
+    ///
+    /// # Parámetros
+    /// - `tocado`: lo que devolvió [`Self::lo_ha_tocado_una_persona`] al exportar.
+    pub fn recuperar_el_contacto_humano(&mut self, tocado: bool) {
+        self.tocado_por_una_persona = tocado;
+    }
+
+    /// Compara lo que la persona puede editar de dos nodos, sin la posición, el plegado ni el
+    /// resalte de nodo nuevo, que no son contenido.
+    fn mismo_contenido_que(&self, otro: &Nodo) -> bool {
+        self.title == otro.title
+            && self.notes == otro.notes
+            && self.file_path == otro.file_path
+            && self.tags == otro.tags
+            && self.status == otro.status
+            && self.priority == otro.priority
+            && self.role == otro.role
+            && self.review_status == otro.review_status
+            && self.correction_feedback == otro.correction_feedback
     }
 
     /// Indica si la persona ha dejado en este nodo algo que la IA deba acatar.
     ///
-    /// Cuenta como corrección cualquiera de estas tres cosas, y basta con una:
-    ///
-    /// - que el nodo esté marcado como que **requiere corrección**;
-    /// - que tenga escrito un comentario de corrección, sea cual sea su estado de revisión;
-    /// - que el nodo esté **descartado**, porque descartar es la forma más rotunda de decir
-    ///   que no se siga por ahí.
+    /// Es `true` cuando [`Self::atribucion_de_la_revision`] da una corrección exigida o un
+    /// descarte de la persona. Lo que descartó la IA y lo que la IA ya atendió no cuentan:
+    /// no son órdenes de la persona, aunque los dos sigan pendientes de que ella los revise.
     ///
     /// Vive aquí, y no en quien exporta, porque el criterio estaba escrito por triplicado: en
     /// las dos rutas de exportación a Markdown y en la herramienta que responde a los agentes
@@ -1035,9 +993,54 @@ impl Nodo {
     /// documento que él copia a mano y no en lo que recibe el agente, o al revés. Esa
     /// asimetría es exactamente contra lo que existe este programa.
     pub fn exige_correccion_del_usuario(&self) -> bool {
-        self.review_status == EstadoRevision::RequiereCorreccion
-            || !self.correction_feedback.trim().is_empty()
-            || self.status == EstadoNodo::Descartado
+        matches!(
+            self.atribucion_de_la_revision(),
+            Some(AtribucionDeLaRevision::CorreccionExigida)
+                | Some(AtribucionDeLaRevision::DescartadoPorLaPersona)
+        )
+    }
+
+    /// Clasifica lo que este nodo le dice a la IA y de quién viene.
+    ///
+    /// Es el único criterio que usan el documento Markdown para la IA y la herramienta
+    /// `mmcelt_get_human_feedback`, para que los dos caminos digan lo mismo. Se decide en este
+    /// orden, y gana la primera regla que se cumple:
+    ///
+    /// 1. Marcado como que **requiere corrección**: corrección exigida.
+    /// 2. **Descartado**: si la última mano es de la IA
+    ///    ([`Self::la_ultima_mano_es_de_la_ia`]), el descarte es de la IA y la persona aún no
+    ///    lo ha revisado; si una persona ha tocado el nodo (lo descartó ella, lo editó o eligió
+    ///    a mano su revisión) o lo ha revisado, el descarte es de la persona.
+    /// 3. Con una corrección escrita: si está «Pendiente de revisión» y la última mano es de la
+    ///    IA, la IA ya la atendió y espera a la persona; si no, la corrección sigue exigida.
+    ///
+    /// La corrección escrita es siempre de la persona: el servidor MCP no deja que un agente la
+    /// escriba. Por eso un nodo «Generado por IA» con una corrección escrita cuenta como
+    /// corrección exigida.
+    ///
+    /// # Devuelve
+    /// `None` si el nodo no pide nada a la IA.
+    pub fn atribucion_de_la_revision(&self) -> Option<AtribucionDeLaRevision> {
+        let revisado_solo_por_la_ia = self.la_ultima_mano_es_de_la_ia();
+
+        if self.review_status == EstadoRevision::RequiereCorreccion {
+            return Some(AtribucionDeLaRevision::CorreccionExigida);
+        }
+        if self.status == EstadoNodo::Descartado {
+            return Some(if revisado_solo_por_la_ia {
+                AtribucionDeLaRevision::DescartadoPorLaIa
+            } else {
+                AtribucionDeLaRevision::DescartadoPorLaPersona
+            });
+        }
+        if self.correction_feedback.trim().is_empty() {
+            return None;
+        }
+        if self.review_status == EstadoRevision::PendienteRevision && revisado_solo_por_la_ia {
+            Some(AtribucionDeLaRevision::CorreccionAtendida)
+        } else {
+            Some(AtribucionDeLaRevision::CorreccionExigida)
+        }
     }
 
     /// Crea un nuevo nodo con valores predeterminados.
@@ -1069,6 +1072,7 @@ impl Nodo {
             review_status: EstadoRevision::default(),
             correction_feedback: String::new(),
             nuevo_de_la_ia: false,
+            tocado_por_una_persona: false,
             pos,
             collapsed: false,
         }
@@ -1087,12 +1091,23 @@ impl Nodo {
 }
 
 /// Para `skip_serializing_if`: no escribe en el archivo un indicador que vale `false`.
-fn es_falso(valor: &bool) -> bool {
+///
+/// La usan también los metadatos que viajan en las exportaciones a OPML y FreeMind.
+pub(super) fn es_falso(valor: &bool) -> bool {
     !*valor
 }
 
 /// Versión vigente del esquema persistente `.mmcelt`.
 pub const VERSION_ESQUEMA: u32 = 1;
+
+/// Posición del nodo raíz de un mapa nuevo, y la del padre que no se encuentra.
+const ORIGEN_DEL_LIENZO: [f32; 2] = [0.0, 0.0];
+
+/// Distancia horizontal, en puntos del lienzo, entre un nodo y el hijo que se le añade.
+///
+/// Es solo la posición de partida: la disposición automática la recalcula después. Basta con
+/// que el hijo no nazca encima del padre.
+const SEPARACION_HORIZONTAL_DEL_HIJO: f32 = 180.0;
 
 /// Identifica el programa que escribió el archivo sin confundirlo con su formato.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1129,11 +1144,20 @@ impl RevisionProyecto {
     /// Revisión con la que nace o se deserializa un proyecto.
     pub const INICIAL: Self = Self(0);
 
-    /// Devuelve la revisión siguiente, evitando desbordamientos observables.
+    /// Devuelve una revisión que ningún proyecto de este proceso ha tenido antes.
+    ///
+    /// El número sale de un contador común y no de `self + 1`: deshacer y rehacer restauran
+    /// instantáneas con la revisión con la que se tomaron, y con `self + 1` una edición
+    /// posterior podía repetir un número ya visto con otro contenido. Quien compara revisiones
+    /// (el aviso al cerrar, el autoguardado) daba entonces por guardado un mapa que no lo estaba.
     fn siguiente(self) -> Self {
-        Self(self.0.saturating_add(1))
+        Self(ULTIMA_REVISION_DEL_PROCESO.fetch_add(1, Ordering::Relaxed) + 1)
     }
 }
+
+/// Última revisión repartida en este proceso. Empieza en la [`RevisionProyecto::INICIAL`], que
+/// es la de todo proyecto recién creado o leído, así que ninguna edición la repite.
+static ULTIMA_REVISION_DEL_PROCESO: AtomicU64 = AtomicU64::new(0);
 
 /// Representa el proyecto completo de mapa mental y sus metadatos estratégicos.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1206,7 +1230,7 @@ impl Proyecto {
     pub fn nuevo_vacio(title: impl Into<String>) -> Self {
         let title_str = title.into();
         let root_id = Uuid::new_v4();
-        let mut nodo_raiz = Nodo::new(title_str.clone(), None, [0.0, 0.0]);
+        let mut nodo_raiz = Nodo::new(title_str.clone(), None, ORIGEN_DEL_LIENZO);
         nodo_raiz.id = root_id;
         nodo_raiz.role = RolNodo::IdeaCentral;
         nodo_raiz.notes = String::new();
@@ -1281,11 +1305,14 @@ impl Proyecto {
             .nodes
             .get(&parent_id)
             .map(|p| p.pos)
-            .unwrap_or([0.0, 0.0]);
+            .unwrap_or(ORIGEN_DEL_LIENZO);
         let mut child = Nodo::new(
             title,
             Some(parent_id),
-            [parent_pos[0] + 180.0, parent_pos[1]],
+            [
+                parent_pos[0] + SEPARACION_HORIZONTAL_DEL_HIJO,
+                parent_pos[1],
+            ],
         );
         let id_del_hijo = child.id;
 
@@ -1487,32 +1514,7 @@ impl Proyecto {
     /// El conjunto de identificadores que hay que saltarse al dibujar. Los nodos plegados no
     /// están dentro: son los que hay que seguir viendo, con su `+` para desplegarlos.
     pub fn nodos_ocultos_por_plegado(&self) -> HashSet<Uuid> {
-        let mut ocultos: HashSet<Uuid> = HashSet::new();
-        let mut visitados: HashSet<Uuid> = HashSet::new();
-        visitados.insert(self.root_id);
-
-        // Cada entrada lleva si el nodo queda oculto por lo que hay por encima de él.
-        let mut pendientes: Vec<(Uuid, bool)> = vec![(self.root_id, false)];
-
-        while let Some((actual, oculto)) = pendientes.pop() {
-            if oculto {
-                ocultos.insert(actual);
-            }
-
-            let Some(nodo) = self.nodes.get(&actual) else {
-                continue;
-            };
-
-            // Los hijos se ocultan si ya venían ocultos o si este nodo está plegado.
-            let ocultar_hijos = oculto || nodo.collapsed;
-            for &id_hijo in &nodo.children {
-                if visitados.insert(id_hijo) {
-                    pendientes.push((id_hijo, ocultar_hijos));
-                }
-            }
-        }
-
-        ocultos
+        super::vecindario::nodos_ocultos_por_plegado_salvo(self, &HashSet::new())
     }
 
     /// Calcula a qué profundidad se encuentra un nodo, contando desde la raíz.
@@ -1606,31 +1608,29 @@ impl Proyecto {
         }
     }
 
-    /// Deduce la carpeta del proyecto de código al que se refiere el mapa.
+    /// Deduce la carpeta del proyecto de código al que se refiere el mapa, sin tocar el disco.
     ///
     /// Muchos mapas describen un proyecto real: los que genera el escáner de repositorios
     /// y los que produce una IA que está trabajando sobre un código concreto llevan la
     /// ruta del archivo correspondiente en el campo `file_path` de sus nodos.
     ///
     /// Esta función busca el **prefijo común más largo** de todas esas rutas, que es la
-    /// carpeta raíz del proyecto.
+    /// carpeta raíz del proyecto. Lo que necesita saber del disco —si una ruta es una carpeta—
+    /// se lo pregunta a `es_carpeta`, que pone quien llama: el modelo no hace entrada ni
+    /// salida. La versión que mira el disco de verdad es `Proyecto::carpeta_proyecto_sugerida`,
+    /// en la capa de persistencia.
     ///
-    /// # Para qué sirve
-    ///
-    /// Para **proponer** un destino al guardar, no para elegirlo. Un mapa de un proyecto
-    /// suele querer vivir junto a ese proyecto, y sugerir esa carpeta ahorra al usuario
-    /// navegar hasta ella.
-    ///
-    /// La sugerencia nunca se aplica sola. Escribir por iniciativa propia en una carpeta
-    /// deducida podría colar archivos dentro de un repositorio ajeno sin que el usuario
-    /// se diera cuenta, así que la decisión sigue siendo suya: la carpeta solo llega
-    /// preseleccionada al diálogo de guardar.
+    /// # Parámetros
+    /// - `es_carpeta`: dice si una ruta es una carpeta que existe.
     ///
     /// # Devuelve
     /// La carpeta común a todas las rutas del mapa, o `None` si el mapa no referencia
     /// ningún archivo, si las rutas no comparten raíz (por ejemplo, unidades distintas en
-    /// Windows) o si la carpeta deducida ya no existe en el disco.
-    pub fn carpeta_proyecto_sugerida(&self) -> Option<std::path::PathBuf> {
+    /// Windows) o si `es_carpeta` dice que la carpeta deducida no existe.
+    pub fn carpeta_comun_de_los_archivos(
+        &self,
+        es_carpeta: impl Fn(&std::path::Path) -> bool,
+    ) -> Option<std::path::PathBuf> {
         use std::path::{Component, Path, PathBuf};
 
         // Se parte de las rutas absolutas existentes: una ruta relativa como
@@ -1653,7 +1653,7 @@ impl Proyecto {
         let carpetas: Vec<Vec<Component>> = rutas
             .iter()
             .map(|ruta| {
-                let base = if ruta.is_dir() {
+                let base = if es_carpeta(ruta.as_path()) {
                     ruta.as_path()
                 } else {
                     ruta.parent().unwrap_or(ruta.as_path())
@@ -1680,7 +1680,7 @@ impl Proyecto {
         // La raíz de un disco no es «la carpeta del proyecto»: es demasiado genérica para
         // proponerla, y abrir ahí el diálogo de guardado desconcierta.
         //
-        // Contar componentes no bastaba. En Linux y macOS `/` es uno solo, pero en Windows
+        // Contar componentes no bastaba. En Linux `/` es uno solo, pero en Windows
         // `C:\` son **dos** —el prefijo del disco y la raíz—, así que pasaba el filtro: bastaba
         // con que el mapa tuviera rutas absolutas bajo dos carpetas distintas del mismo disco
         // para que el diálogo se abriera en la raíz. Se comprueba, en su lugar, si queda algo
@@ -1697,7 +1697,7 @@ impl Proyecto {
 
         // Solo se sugiere si existe de verdad: la ruta pudo escribirla una IA que se la
         // inventó, o proceder de otro equipo.
-        if carpeta.is_dir() {
+        if es_carpeta(carpeta.as_path()) {
             Some(carpeta)
         } else {
             None

@@ -15,6 +15,8 @@ You don't need to edit complex configuration files. You can connect your agents 
 
 If you install a new assistant later, simply reopen that window: detection runs each time you open it. The “Connected” state guarantees that the assistant knows where to find MMCelt and how to communicate with it using `--mcp-server`.
 
+By default, the agent asks your permission every time it wants to use an MMCelt tool. The **Let the agent use MMCelt's tools without asking** checkbox is one setting for all agents. When it is ticked, MMCelt approves the tools when connecting: in Codex CLI it writes into its `config.toml` the approval of MMCelt's tools and trust in the work folder, and in Claude Code it adds the `mcp__mmcelt__*` rule to the `.claude/settings.local.json` file of the work folder. In Antigravity CLI it changes nothing. The checkbox starts unticked. When you tick or untick it, MMCelt reconnects at once, with the new permission, the agents already connected to the work folder, and reports it in the status bar. When you untick it, MMCelt removes the `mcp__mmcelt__*` rule from Claude Code and the `default_tools_approval_mode = "approve"` line from Codex CLI; if you had written another value in that key by hand, it keeps it. Only Codex CLI's trust in the folder stays: to remove it, open Codex's `config.toml`, in the `.codex` folder of your home folder (or the one `CODEX_HOME` points to), and delete the work folder's `projects` section or its `trust_level` line. Claude Code will still ask once whether you trust the folder: answer yes. Reconnecting Codex CLI keeps the approvals of each tool and the other settings in its MMCelt section.
+
 ### ⚙️ Manual configuration and embedded server
 
 To manually configure your MCP client, add this entry to its JSON configuration:
@@ -37,8 +39,8 @@ The MCP server is **embedded inside the MMCelt executable itself**: it requires 
 Your peace of mind comes first. When an AI assistant collaborates with MMCelt, **it is strictly restricted to reading and writing inside your project folder**. This boundary is defined by the `MMCELT_WORKSPACE` environment variable.
 
 Any attempt by the AI to access folders outside this workspace will be immediately rejected. And for additional safety:
-- **Automatic backup copies:** Before an agent modifies an existing file, MMCelt saves a copy with the exact timestamp (for instance `project.mmcelt.20260918-120000.bak`). If you disagree with the changes, your prior work remains completely intact.
-- **Respect for your ideas:** The AI can suggest new branches and links, but it will **never delete or move** nodes you created. Everything suggested by the AI is visually marked as “AI generated” so you always decide whether to approve or correct it.
+- **Automatic backup copies:** Before an agent overwrites a map you have worked on, or its document for the AI, MMCelt saves a copy in `Work with agents/Backups`, in one folder per map and with the date and time in the name (for instance `plan 2026-12-15 16.11.05.mmcelt`), which opens directly in MMCelt. The 10 most recent copies of each file are kept; the number is changed in `preferencias.json`, with `copias_de_seguridad_por_archivo`. If you disagree with the changes, your prior work remains completely intact.
+- **Respect for your ideas:** The AI can suggest new branches and links, but it will **never delete or move** nodes you created: it can only delete leaves it created itself that nobody has touched, and anything else it wants to remove it marks as Dismissed so that you decide. Everything suggested by the AI is visually marked as “AI generated” so you always decide whether to approve or correct it.
 
 ### 🔨 The 6 official MCP server tools
 
@@ -47,8 +49,8 @@ The assistant has six official tools designed specifically to collaborate with y
 - `mmcelt_workspace_info`: Checks which folder is authorized and which `.mmcelt` maps exist in it. This is the first tool it checks so it never invents paths.
 - `mmcelt_create_mindmap`: Creates new mind maps in `.mmcelt` format.
 - `mmcelt_read_mindmap`: Reads the structure of your map, notes, and open questions.
-- `mmcelt_sync_ai_progress`: Develops the map by adding nodes with their roles, priorities, and relationships. In its last delivery it sets `work_finished: true`, which tells MMCelt to lift the map lock.
-- `mmcelt_get_human_feedback`: Reads your corrections and directives before modifying sensitive areas.
+- `mmcelt_sync_ai_progress`: Develops the map by adding nodes with their roles, priorities, and relationships. It also renames nodes, removes tags and deletes its own untouched drafts. In its last delivery it sets `work_finished: true`, which tells MMCelt to lift the map lock.
+- `mmcelt_get_human_feedback`: Reads your corrections and directives before modifying sensitive areas. Paths the AI itself dismissed and corrections it has already handled arrive separately, as pending your review, not as your orders.
 - `mmcelt_export_ai_markdown`: Converts the map into a structured summary in Markdown.
 
 ### 🌱 If you created the map yourself: total respect for your authorship

@@ -5,8 +5,8 @@ MMCelt está diseñado para permitirte crear y editar ramas a la velocidad del p
 ### ⚡ Tabla de Atajos Comerciales Estándar:
 | Tecla | Acción Inmediata |
 | :--- | :--- |
-| **`Tab` / `Insertar`** | Añade un **nodo hijo** bajo el nodo que tengas seleccionado. |
-| **`Enter`** | Añade un **nodo hermano** al mismo nivel jerárquico. |
+| **`Tabulador` / `Insertar`** | Añade un **nodo hijo** bajo el nodo que tengas seleccionado. |
+| **`Intro`** | Añade un **nodo hermano** al mismo nivel jerárquico. |
 | **`Espacio` / `F2`** | Abre el editor de texto en el propio lienzo sobre el nodo. |
 | **`Supr` / `Retroceso`** | Elimina el nodo seleccionado y todas sus ramas hijas de forma segura. |
 | **`Doble Clic`** | Entra en modo edición de texto del nodo. |
@@ -19,7 +19,7 @@ MMCelt está diseñado para permitirte crear y editar ramas a la velocidad del p
 | **`Ctrl + Y`** | Rehace lo último que se deshizo. También vale `Ctrl + Mayús + Z`. |
 
 ### ✍️ Mientras escribes, los atajos que tocan el mapa callan
-`Tab`, `Insertar`, `Enter`, `Supr`, `Retroceso`, `Espacio`, `F2`, `Inicio` y `Ctrl + N` solo actúan con el teclado
+`Tabulador`, `Insertar`, `Intro`, `Supr`, `Retroceso`, `Espacio`, `F2`, `Inicio` y `Ctrl + N` solo actúan con el teclado
 libre. En cuanto escribes en cualquier campo —las notas de un nodo, la visión del proyecto,
 el cuadro donde pegas la respuesta de la IA—, esas teclas hacen lo que esperas de ellas al
 escribir: `Retroceso` borra una letra, no el nodo, e `Inicio` lleva el cursor al principio
@@ -28,7 +28,7 @@ de la línea sin mover el mapa.
 `Ctrl + S`, `Ctrl + E`, `Ctrl + F`, `Ctrl + Z` y `Ctrl + Y` sí siguen valiendo mientras escribes.
 
 ### 💡 Consejo Pro:
-Selecciona el nodo central y pulsa `Tab` repetidamente para crear rápidamente 4 o 5 pilares estructurales.
+Selecciona el nodo central y pulsa `Tabulador` repetidamente para crear rápidamente 4 o 5 pilares estructurales.
 
 ### 🔍 Encontrar un nodo en un mapa grande
 
@@ -42,6 +42,6 @@ párrafos largos, y cualquier palabra común devolvería medio mapa. La lista se
 resultados; con más aciertos que eso, lo que hace falta es afinar la búsqueda.
 
 ### ✏️ Clic derecho sobre un nodo: «Acciones del nodo»
-Un clic derecho sobre una tarjeta la selecciona y abre el menú **Acciones del nodo** en ese punto, con lo mismo que el menú `✏️ Edición` y el inspector: añadir hijo (`Tab` / `Insertar`), añadir hermano (`Enter`, no disponible en la raíz), crear una conexión cruzada, editar el título (`Espacio` / `F2`), eliminar (`Supr`), y los submenús de estado, prioridad, control humano y rol, con el valor actual marcado.
+Un clic derecho sobre una tarjeta la selecciona y abre el menú **Acciones del nodo** en ese punto, con lo mismo que el menú `✏️ Edición` y el inspector: añadir hijo (`Tabulador` / `Insertar`), añadir hermano (`Intro`, no disponible en la raíz), crear una conexión cruzada, editar el título (`Espacio` / `F2`), eliminar (`Supr`), y los submenús de estado, prioridad, control humano y rol, con el valor actual marcado.
 
 Arrastrar con el botón derecho sigue moviendo la vista y no abre el menú. `Esc` o un clic fuera lo cierran sin cambiar nada. Con el mapa en solo lectura no se abre.

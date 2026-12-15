@@ -11,13 +11,18 @@
 //! jerarquía son nativos del formato; todo lo demás de MMCelt viaja como JSON dentro de la nota,
 //! según decide `crate::model::metadatos_externos`.
 
+use crate::error::AppResult;
+use crate::escritura_xml::{texto_del_documento, EscritorXml};
+/// Un documento con varias raíces gana un nivel al unirlas: quien importa lo distingue con
+/// esto del resto de rechazos de estructura.
+pub use crate::model::la_union_de_raices_paso_del_limite;
 use crate::model::{
     anadir_metadatos_de_proyecto, construir_nota_de_nodo, separar_nota_importada,
     MetadatosNodoExterno, MetadatosProyectoExterno, Nodo, Proyecto, RolNodo,
 };
 use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
 use quick_xml::reader::Reader;
-use quick_xml::writer::Writer;
+use std::io::Write;
 
 /// Causa concreta por la que un documento `.mm` no pudo importarse.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,58 +42,69 @@ pub struct ProyectoImportadoFreemind {
     /// `false` cuando ningún nodo llevaba el bloque JSON de MMCelt: la señal para que
     /// la interfaz avise a la persona de que el archivo no venía de MMCelt.
     pub trae_metadatos_mmcelt: bool,
+    /// Cuántos árboles de primer nivel traía el documento. Si son más de uno, cuelgan todos de
+    /// una raíz nueva y la interfaz lo avisa.
+    pub raices_del_documento: usize,
 }
 
-/// Mensaje del `.expect()` interno: escribir en un `Vec<u8>` en memoria no puede fallar por E/S,
-/// así que un error aquí solo puede venir de un evento XML mal formado por este mismo módulo.
-const FALLO_ESCRITURA: &str = "escribir en un buffer en memoria no debería fallar";
+/// Qué documento se escribe, para los errores de escritura.
+const DOCUMENTO_FREEMIND: &str = "documento FreeMind";
 
 /// Exporta un proyecto completo a un documento `.mm` de FreeMind/Freeplane.
-pub fn exportar_a_freemind(proyecto: &Proyecto) -> String {
-    let mut writer = Writer::new_with_indent(Vec::new(), b' ', 2);
+///
+/// # Errores
+/// El de escribir el documento, que en memoria no se espera.
+pub fn exportar_a_freemind(proyecto: &Proyecto) -> AppResult<String> {
+    let bytes = escribir_freemind(proyecto, Vec::new())?;
+    texto_del_documento(bytes, DOCUMENTO_FREEMIND)
+}
+
+/// Escribe el documento `.mm` de `proyecto` en `destino` y lo devuelve.
+///
+/// # Errores
+/// [`crate::error::AppError::Escritura`] si `destino` no admite lo escrito.
+pub(crate) fn escribir_freemind<W: Write>(proyecto: &Proyecto, destino: W) -> AppResult<W> {
+    let mut writer = EscritorXml::nuevo(destino, DOCUMENTO_FREEMIND);
 
     let mut mapa = BytesStart::new("map");
     mapa.push_attribute(("version", "1.0.1"));
-    writer
-        .write_event(Event::Start(mapa))
-        .expect(FALLO_ESCRITURA);
+    writer.evento(Event::Start(mapa))?;
 
     if let Some(raiz) = proyecto.nodo_raiz() {
-        escribir_nodo(&mut writer, proyecto, raiz);
+        escribir_nodo(&mut writer, proyecto, raiz)?;
     }
 
-    writer
-        .write_event(Event::End(BytesEnd::new("map")))
-        .expect(FALLO_ESCRITURA);
+    writer.evento(Event::End(BytesEnd::new("map")))?;
 
-    String::from_utf8(writer.into_inner()).expect("quick-xml solo escribe UTF-8 válido")
+    Ok(writer.destino())
 }
 
 /// Escribe recursivamente un nodo, su nota y sus descendientes como `<node>`.
-fn escribir_nodo(writer: &mut Writer<Vec<u8>>, proyecto: &Proyecto, nodo: &Nodo) {
+fn escribir_nodo<W: Write>(
+    writer: &mut EscritorXml<W>,
+    proyecto: &Proyecto,
+    nodo: &Nodo,
+) -> AppResult<()> {
     let metadatos_nodo = MetadatosNodoExterno::desde_nodo(nodo);
-    let mut nota = construir_nota_de_nodo(&nodo.notes, &metadatos_nodo);
+    let mut nota = construir_nota_de_nodo(&nodo.notes, &metadatos_nodo)?;
     if nodo.id == proyecto.root_id {
         let metadatos_proyecto = MetadatosProyectoExterno::desde_proyecto(proyecto);
-        nota = anadir_metadatos_de_proyecto(&nota, &metadatos_proyecto);
+        nota = anadir_metadatos_de_proyecto(&nota, &metadatos_proyecto)?;
     }
 
     let mut inicio = BytesStart::new("node");
     inicio.push_attribute(("TEXT", nodo.title.as_str()));
     inicio.push_attribute(("ID", format!("mmcelt_{}", nodo.id).as_str()));
-    writer
-        .write_event(Event::Start(inicio))
-        .expect(FALLO_ESCRITURA);
+    writer.evento(Event::Start(inicio))?;
 
-    escribir_nota(writer, &nota);
+    escribir_nota(writer, &nota)?;
 
     for hijo in nodo.children.iter().filter_map(|id| proyecto.nodes.get(id)) {
-        escribir_nodo(writer, proyecto, hijo);
+        escribir_nodo(writer, proyecto, hijo)?;
     }
 
-    writer
-        .write_event(Event::End(BytesEnd::new("node")))
-        .expect(FALLO_ESCRITURA);
+    writer.evento(Event::End(BytesEnd::new("node")))?;
+    Ok(())
 }
 
 /// Escribe el `<richcontent TYPE="NOTE">` con el fragmento XHTML que envuelve la nota.
@@ -96,41 +112,22 @@ fn escribir_nodo(writer: &mut Writer<Vec<u8>>, proyecto: &Proyecto, nodo: &Nodo)
 /// Un único `<p>` con el texto completo, saltos de línea incluidos: un elemento de texto no
 /// normaliza los saltos como lo hace un atributo, así que no hace falta ninguna referencia de
 /// carácter aquí (a diferencia de `exportacion_opml.rs`).
-fn escribir_nota(writer: &mut Writer<Vec<u8>>, nota: &str) {
+fn escribir_nota<W: Write>(writer: &mut EscritorXml<W>, nota: &str) -> AppResult<()> {
     let mut richcontent = BytesStart::new("richcontent");
     richcontent.push_attribute(("TYPE", "NOTE"));
-    writer
-        .write_event(Event::Start(richcontent))
-        .expect(FALLO_ESCRITURA);
+    writer.evento(Event::Start(richcontent))?;
 
-    writer
-        .write_event(Event::Start(BytesStart::new("html")))
-        .expect(FALLO_ESCRITURA);
-    writer
-        .write_event(Event::Empty(BytesStart::new("head")))
-        .expect(FALLO_ESCRITURA);
-    writer
-        .write_event(Event::Start(BytesStart::new("body")))
-        .expect(FALLO_ESCRITURA);
-    writer
-        .write_event(Event::Start(BytesStart::new("p")))
-        .expect(FALLO_ESCRITURA);
-    writer
-        .write_event(Event::Text(BytesText::new(nota)))
-        .expect(FALLO_ESCRITURA);
-    writer
-        .write_event(Event::End(BytesEnd::new("p")))
-        .expect(FALLO_ESCRITURA);
-    writer
-        .write_event(Event::End(BytesEnd::new("body")))
-        .expect(FALLO_ESCRITURA);
-    writer
-        .write_event(Event::End(BytesEnd::new("html")))
-        .expect(FALLO_ESCRITURA);
+    writer.evento(Event::Start(BytesStart::new("html")))?;
+    writer.evento(Event::Empty(BytesStart::new("head")))?;
+    writer.evento(Event::Start(BytesStart::new("body")))?;
+    writer.evento(Event::Start(BytesStart::new("p")))?;
+    writer.evento(Event::Text(BytesText::new(nota)))?;
+    writer.evento(Event::End(BytesEnd::new("p")))?;
+    writer.evento(Event::End(BytesEnd::new("body")))?;
+    writer.evento(Event::End(BytesEnd::new("html")))?;
 
-    writer
-        .write_event(Event::End(BytesEnd::new("richcontent")))
-        .expect(FALLO_ESCRITURA);
+    writer.evento(Event::End(BytesEnd::new("richcontent")))?;
+    Ok(())
 }
 
 /// Un `<node>` sobre la pila mientras se lee: su [`Nodo`] ya existe —con su `id` real, asignado
@@ -156,7 +153,7 @@ pub fn importar_desde_freemind(xml: &str) -> Result<ProyectoImportadoFreemind, E
     let mut reader = Reader::from_str(xml);
 
     let mut pila: Vec<NodoEnConstruccion> = Vec::new();
-    let mut raiz: Option<Nodo> = None;
+    let mut raices: Vec<Nodo> = Vec::new();
     let mut nodos_planos: Vec<Nodo> = Vec::new();
     let mut trae_metadatos_mmcelt = false;
     let mut metadatos_proyecto: Option<MetadatosProyectoExterno> = None;
@@ -190,7 +187,7 @@ pub fn importar_desde_freemind(xml: &str) -> Result<ProyectoImportadoFreemind, E
                 let titulo = leer_atributo_texto(&inicio, &mut reader, b"TEXT")?;
                 let mut nodo = Nodo::new(titulo, None, [0.0, 0.0]);
                 nodo.role = RolNodo::default();
-                anadir_como_hijo_o_raiz(nodo, &mut pila, &mut raiz, &mut nodos_planos);
+                anadir_como_hijo_o_raiz(nodo, &mut pila, &mut raices, &mut nodos_planos);
             }
             Event::Start(inicio) if inicio.name().as_ref() == b"richcontent" => {
                 dentro_de_richcontent_de_nota = es_richcontent_de_nota(&inicio, &mut reader)?;
@@ -272,24 +269,35 @@ pub fn importar_desde_freemind(xml: &str) -> Result<ProyectoImportadoFreemind, E
                     if separada.metadatos_proyecto.is_some() {
                         metadatos_proyecto = separada.metadatos_proyecto;
                     }
-                    anadir_como_hijo_o_raiz(nodo, &mut pila, &mut raiz, &mut nodos_planos);
+                    anadir_como_hijo_o_raiz(nodo, &mut pila, &mut raices, &mut nodos_planos);
                 }
             }
             _ => {}
         }
     }
 
-    let mut raiz = raiz.ok_or(ErrorFreemind::SinContenido)?;
+    // Las raíces se remapean antes de unirlas: la nueva no tiene identidad provisional.
+    for antigua in &mut raices {
+        remapear_identidad(antigua, &remapeo_de_ids);
+    }
+    let raices_del_documento = raices.len();
+    // FreeMind no tiene título de documento: la raíz nueva lleva el del primer árbol.
+    let titulo_de_la_raiz = raices
+        .first()
+        .map(|raiz| raiz.title.clone())
+        .unwrap_or_default();
+    let (mut raiz, antiguas_raices) = crate::model::reunir_raices(raices, &titulo_de_la_raiz)
+        .ok_or(ErrorFreemind::SinContenido)?;
     if raiz.role == RolNodo::default() {
         // Ningún metadato de MMCelt fijó el rol de la raíz: el papel semántico de la raíz de un
         // mapa mental es `IdeaCentral`, igual que cuando se crea un proyecto nuevo. Si la raíz sí
         // traía metadatos con un rol explícito, esta rama no se ejecuta y no se pisa nada.
         raiz.role = RolNodo::IdeaCentral;
     }
-    remapear_identidad(&mut raiz, &remapeo_de_ids);
     for nodo in &mut nodos_planos {
         remapear_identidad(nodo, &remapeo_de_ids);
     }
+    nodos_planos.extend(antiguas_raices);
 
     let mut proyecto = Proyecto::nuevo_vacio(raiz.title.clone());
     let root_id_generado = proyecto.root_id;
@@ -316,18 +324,20 @@ pub fn importar_desde_freemind(xml: &str) -> Result<ProyectoImportadoFreemind, E
     Ok(ProyectoImportadoFreemind {
         proyecto,
         trae_metadatos_mmcelt,
+        raices_del_documento,
     })
 }
 
-/// Cuelga un nodo ya cerrado del padre en la cima de la pila (si lo hay) o lo marca como raíz.
+/// Cuelga un nodo ya cerrado del padre en la cima de la pila, o lo guarda como árbol de primer
+/// nivel.
 ///
 /// Igual que `exportacion_opml::anadir_como_hijo_o_raiz`: un segundo `<node>` de nivel superior
-/// dentro de `<map>` —que FreeMind no produce nunca, pero el formato no lo prohíbe— se descarta
-/// en silencio, porque MMCelt no tiene sitio para un segundo árbol raíz.
+/// dentro de `<map>` —que FreeMind no produce, pero el formato no lo prohíbe— ya no se descarta:
+/// [`crate::model::reunir_raices`] los une bajo una raíz nueva.
 fn anadir_como_hijo_o_raiz(
     nodo: Nodo,
     pila: &mut [NodoEnConstruccion],
-    raiz: &mut Option<Nodo>,
+    raices: &mut Vec<Nodo>,
     nodos_planos: &mut Vec<Nodo>,
 ) {
     if let Some(padre) = pila.last_mut() {
@@ -335,8 +345,8 @@ fn anadir_como_hijo_o_raiz(
         nodo.parent_id = Some(padre.nodo.id);
         padre.nodo.children.push(nodo.id);
         nodos_planos.push(nodo);
-    } else if raiz.is_none() {
-        *raiz = Some(nodo);
+    } else {
+        raices.push(nodo);
     }
 }
 
@@ -450,7 +460,7 @@ mod pruebas {
     #[test]
     fn exportar_un_mapa_vacio_produce_un_nodo_unico() {
         let proyecto = Proyecto::nuevo_vacio("Proyecto vacío");
-        let xml = exportar_a_freemind(&proyecto);
+        let xml = exportar_a_freemind(&proyecto).expect("exportar el documento");
         assert!(xml.contains("<map version=\"1.0.1\">"));
         assert!(xml.contains("<node"));
     }
@@ -477,7 +487,7 @@ mod pruebas {
     #[test]
     fn ida_y_vuelta_de_un_mapa_completo_es_exacta() {
         let original = mapa_de_ejemplo();
-        let xml = exportar_a_freemind(&original);
+        let xml = exportar_a_freemind(&original).expect("exportar el documento");
 
         let importado = importar_desde_freemind(&xml).expect("el XML propio siempre es válido");
         assert!(
@@ -568,7 +578,7 @@ mod pruebas {
         proyecto.nodes.get_mut(&raiz_id).unwrap().notes =
             "Texto con <etiquetas>, & comerciales y \"comillas\".".to_string();
 
-        let xml = exportar_a_freemind(&proyecto);
+        let xml = exportar_a_freemind(&proyecto).expect("exportar el documento");
         let importado = importar_desde_freemind(&xml).unwrap();
         assert_eq!(
             importado.proyecto.nodo_raiz().unwrap().notes,
@@ -587,7 +597,7 @@ mod pruebas {
             "Primer párrafo.\n\nSegundo párrafo, tras una línea en blanco.\nTercera línea."
                 .to_string();
 
-        let xml = exportar_a_freemind(&proyecto);
+        let xml = exportar_a_freemind(&proyecto).expect("exportar el documento");
         let importado = importar_desde_freemind(&xml).unwrap();
 
         assert_eq!(

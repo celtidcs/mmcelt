@@ -18,7 +18,7 @@
 //! bloques opcionales. Las plantillas que remiten a una sección se generan con la misma
 //! traducción que su encabezado para que el agente no reciba referencias contradictorias.
 
-use crate::model::{EstadoNodo, Nodo, Proyecto, RolNodo, TipoRelacion};
+use crate::model::{AtribucionDeLaRevision, EstadoNodo, Nodo, Proyecto, RolNodo, TipoRelacion};
 use crate::textos::{Idioma, Texto};
 use std::collections::HashSet;
 use uuid::Uuid;
@@ -32,14 +32,18 @@ pub enum PlantillaEncargo {
     AplicarCorrecciones,
     /// Solicita estudiar los puntos de decisión, dudas y riesgos del mapa.
     ResolverDudas,
+    /// Solicita programar la aplicación que describe el mapa, en una subcarpeta propia y
+    /// guiando antes a la persona por lo que necesita.
+    Programar,
 }
 
 impl PlantillaEncargo {
     /// Catálogo completo y estable que deben recorrer la interfaz y las pruebas.
-    pub const TODAS: [Self; 3] = [
+    pub const TODAS: [Self; 4] = [
         Self::DesarrolloEstrategico,
         Self::AplicarCorrecciones,
         Self::ResolverDudas,
+        Self::Programar,
     ];
 
     /// Devuelve el título limpio en prosa para la interfaz de usuario en el idioma elegido.
@@ -48,6 +52,7 @@ impl PlantillaEncargo {
             Self::DesarrolloEstrategico => Texto::PlantillaEncargoOpcionA.en(idioma),
             Self::AplicarCorrecciones => Texto::PlantillaEncargoOpcionB.en(idioma),
             Self::ResolverDudas => Texto::PlantillaEncargoOpcionC.en(idioma),
+            Self::Programar => Texto::PlantillaEncargoOpcionD.en(idioma),
         }
     }
 
@@ -58,6 +63,7 @@ impl PlantillaEncargo {
             Self::DesarrolloEstrategico => Texto::MdOpcionADesarrolloEstrategico.en(idioma),
             Self::AplicarCorrecciones => Texto::MdOpcionBAplicacionDe.en(idioma),
             Self::ResolverDudas => Texto::MdOpcionCResolucionDe.en(idioma),
+            Self::Programar => Texto::MdOpcionDProgramar.en(idioma),
         }
     }
 
@@ -67,8 +73,19 @@ impl PlantillaEncargo {
     }
 
     /// Redacta la ayuda cuando el llamador conserva únicamente el título del proyecto.
+    ///
+    /// Las que trabajan el mapa terminan diciendo al agente que no escriba código. La de
+    /// programar no lleva ese cierre: su alcance es la subcarpeta que propone, con el nombre del
+    /// mapa saneado.
     pub fn contenido_para_titulo(self, titulo_proyecto: &str, idioma: Idioma) -> String {
-        match self {
+        let mut contenido = match self {
+            Self::Programar => {
+                let subcarpeta = subcarpeta_de_codigo(titulo_proyecto);
+                return rellenar(
+                    Texto::MdProgramarAPartirDelMapa.en(idioma),
+                    &[titulo_proyecto, &subcarpeta],
+                );
+            }
             Self::DesarrolloEstrategico => {
                 let mut contenido =
                     rellenar(Texto::MdActuaComoUnConsultor.en(idioma), &[titulo_proyecto]);
@@ -81,7 +98,126 @@ impl PlantillaEncargo {
             Self::ResolverDudas => Texto::MdRevisaEspecificamenteLaSeccion
                 .en(idioma)
                 .to_string(),
+        };
+        contenido.push_str(Texto::MdAlcanceSoloElMapa.en(idioma));
+        contenido
+    }
+}
+
+/// Qué pasa con las reglas y el encargo de la ventana de instrucciones al cambiar el idioma del
+/// documento.
+///
+/// Lo que puso MMCelt sin que la persona lo tocara (las reglas recomendadas, una plantilla de
+/// encargo) se traduce; lo que ella escribió no se traduce nunca, y se le avisa.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TextosAlCambiarDeIdioma {
+    /// Las reglas en el idioma nuevo si eran las recomendadas sin editar; `None` las deja como
+    /// están.
+    pub reglas: Option<String>,
+    /// El encargo en el idioma nuevo si era una plantilla sin editar; `None` lo deja como está.
+    pub encargo: Option<String>,
+    /// Si las reglas o el encargo tienen texto propio de la persona, que sigue en su idioma.
+    pub queda_texto_propio: bool,
+}
+
+/// Decide, sin leer ni escribir nada, qué reglas y qué encargo corresponden al idioma nuevo.
+///
+/// Un texto cuenta como «sin editar» si coincide byte por byte con las reglas recomendadas o con
+/// una de las plantillas de encargo, redactada para `proyecto`, en cualquiera de los seis
+/// idiomas. Un texto vacío no se sustituye ni se avisa: no hay nada que traducir.
+///
+/// # Parámetros
+/// - `reglas` y `encargo`: lo que tiene ahora la ventana.
+/// - `proyecto`: el mapa abierto, cuyo título llevan las plantillas.
+/// - `nuevo_idioma`: el idioma del documento recién elegido.
+pub(crate) fn textos_al_cambiar_de_idioma(
+    reglas: &str,
+    encargo: &str,
+    proyecto: &Proyecto,
+    nuevo_idioma: Idioma,
+) -> TextosAlCambiarDeIdioma {
+    let recomendadas = Texto::ProyectoIaPlantillaRecomendadaContenido;
+    let reglas_nuevas = Idioma::TODOS
+        .iter()
+        .any(|idioma| reglas == recomendadas.en(*idioma))
+        .then(|| recomendadas.en(nuevo_idioma).to_owned());
+    let encargo_nuevo = PlantillaEncargo::TODAS
+        .into_iter()
+        .find(|plantilla| {
+            Idioma::TODOS
+                .iter()
+                .any(|idioma| encargo == plantilla.contenido(proyecto, *idioma))
+        })
+        .map(|plantilla| plantilla.contenido(proyecto, nuevo_idioma));
+    let reglas_propias = reglas_nuevas.is_none() && !reglas.trim().is_empty();
+    let encargo_propio = encargo_nuevo.is_none() && !encargo.trim().is_empty();
+    TextosAlCambiarDeIdioma {
+        reglas: reglas_nuevas,
+        encargo: encargo_nuevo,
+        queda_texto_propio: reglas_propias || encargo_propio,
+    }
+}
+
+/// Nombre de la subcarpeta de código cuando el título del mapa no deja ninguno válido.
+///
+/// Va sin tildes ni espacios para que valga igual en cualquier sistema y terminal.
+pub const SUBCARPETA_DE_CODIGO_POR_DEFECTO: &str = "aplicacion";
+
+/// Longitud máxima, en caracteres, del nombre de la subcarpeta de código.
+///
+/// Windows limita la ruta entera a 260 caracteres si no se activan las rutas largas
+/// (<https://learn.microsoft.com/en-us/windows/win32/fileio/maximum-file-path-limitation>): un
+/// nombre corto deja sitio a la carpeta del mapa y a los archivos que cree el agente.
+const LONGITUD_MAXIMA_SUBCARPETA_DE_CODIGO: usize = 64;
+
+/// Longitud máxima, en bytes, de un nombre de archivo o de carpeta en Linux: `NAME_MAX` del
+/// núcleo (<https://github.com/torvalds/linux/blob/master/include/uapi/linux/limits.h>).
+///
+/// Los caracteres fuera del ASCII ocupan hasta cuatro bytes en UTF-8, así que el tope en
+/// caracteres no basta: 64 emoji son 256 bytes y Linux rechaza la carpeta.
+const BYTES_MAXIMOS_DE_UN_NOMBRE_EN_LINUX: usize = 255;
+
+/// Propone el nombre de la subcarpeta donde el agente escribe el código, a partir del título
+/// del mapa.
+///
+/// El resultado es un único componente de ruta válido en Windows y en Linux: sin separadores,
+/// sin «..», sin caracteres de control ni los que Windows prohíbe, sin puntos ni espacios en
+/// los extremos, sin nombres reservados y dentro de los topes en caracteres y en bytes. Qué
+/// caracteres y qué nombres no valen lo decide el modelo, con la misma regla que los nombres de
+/// archivo que propone la interfaz. Si no queda nada, devuelve
+/// [`SUBCARPETA_DE_CODIGO_POR_DEFECTO`].
+pub fn subcarpeta_de_codigo(titulo: &str) -> String {
+    let sin_prohibidos: String = titulo
+        .chars()
+        .map(|c| {
+            if crate::model::es_caracter_prohibido_en_nombres(c) {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect();
+    let unido = sin_prohibidos
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut nombre = String::new();
+    for (posicion, caracter) in unido.chars().enumerate() {
+        if posicion >= LONGITUD_MAXIMA_SUBCARPETA_DE_CODIGO
+            || nombre.len() + caracter.len_utf8() > BYTES_MAXIMOS_DE_UN_NOMBRE_EN_LINUX
+        {
+            break;
         }
+        nombre.push(caracter);
+    }
+    while nombre.contains("..") {
+        nombre = nombre.replace("..", ".");
+    }
+    let nombre = nombre.trim_matches(|c: char| c == '.' || c.is_whitespace());
+    if nombre.is_empty() || crate::model::es_nombre_reservado_en_windows(nombre) {
+        SUBCARPETA_DE_CODIGO_POR_DEFECTO.to_owned()
+    } else {
+        nombre.to_owned()
     }
 }
 
@@ -112,7 +248,7 @@ impl PlantillaEncargo {
 /// La plantilla con los huecos rellenos. Si faltan valores, el hueco sobrante se deja visible
 /// en lugar de cortar el texto: un documento con un `{}` a la vista se detecta de un vistazo,
 /// uno truncado en silencio no.
-fn rellenar(plantilla: &str, valores: &[&str]) -> String {
+pub(crate) fn rellenar(plantilla: &str, valores: &[&str]) -> String {
     let trozos: Vec<&str> = plantilla.split("{}").collect();
     let mut resultado = String::with_capacity(plantilla.len());
     for (posicion, trozo) in trozos.iter().enumerate() {
@@ -161,23 +297,25 @@ fn en_orden_estable(proyecto: &Proyecto, interesa: impl Fn(&Nodo) -> bool) -> Ve
 
 /// Genera el documento Markdown semántico completo a partir del proyecto de mapa mental.
 ///
-/// Incluye:
-/// 1. Preámbulo y meta-instrucciones para el LLM.
-/// 2. Visión del creador y objetivos del proyecto en el mundo real.
-/// 3. Resumen ejecutivo y métricas de madurez.
-/// 4. Estructura jerárquica con notas, rutas de código y tags.
-/// 5. Directivas de corrección y validación del usuario (*Human-in-the-loop*).
-/// 6. Matriz de dependencias y relaciones cruzadas.
-/// 7. Sección prioritaria de puntos de decisión y dudas a resolver.
-/// 8. Diagrama visual Mermaid renderizable.
-/// 9. Prompts de acción sugeridos.
-/// 10. Contrato MCP para devolver el trabajo sin editar el mapa directamente.
+/// Tras un preámbulo sin número con las meta-instrucciones para el LLM, incluye nueve secciones
+/// con los mismos números que llevan en el documento:
+/// 1. Visión del creador y objetivos del proyecto en el mundo real.
+/// 2. Resumen ejecutivo y métricas de madurez.
+/// 3. Estructura jerárquica con notas, rutas de código y tags.
+/// 4. Directivas de corrección y validación del usuario (*Human-in-the-loop*), siempre.
+/// 5. Matriz de dependencias y relaciones cruzadas, solo si hay conexiones.
+/// 6. Puntos de decisión y dudas a resolver, siempre.
+/// 7. Diagrama visual Mermaid renderizable.
+/// 8. Prompts de acción sugeridos.
+/// 9. Contrato MCP para devolver el trabajo sin editar el mapa directamente.
 ///
 /// # Parámetros
 /// - `proyecto`: el mapa completo que se va a describir. Se lee entero, sin modificarlo.
-/// - `idioma`: la lengua en que se escribe el documento, que es la que el usuario tenga
-///   elegida en la interfaz. Quien pone la interfaz en chino habla con su modelo en chino,
-///   y entregarle este documento en castellano no le sirve de nada.
+/// - `idioma`: la lengua en que se escribe el documento. El envío a un agente y el servidor MCP
+///   pasan el idioma del documento para la IA del proyecto, que es el de la interfaz mientras
+///   la persona no elija otro. Quien pone la
+///   interfaz en chino habla con su modelo en chino, y entregarle este documento en castellano
+///   no le sirve de nada.
 ///
 /// # Devuelve
 /// El documento Markdown listo para pegar en la conversación con el modelo.
@@ -218,6 +356,34 @@ pub(crate) fn contrato_mmcelt_para_agente(idioma: Idioma) -> String {
     contrato
 }
 
+/// Le pide al agente que, al terminar cada encargo, deje `orden` en segundo plano para recibir
+/// el siguiente en esta misma conversación.
+///
+/// `orden` es la espera ya compuesta, con el ejecutable, la raíz y el agente; va tal cual.
+pub(crate) fn instruccion_de_esperar_el_encargo(idioma: Idioma, orden: &str) -> String {
+    Texto::ContratoEsperarElSiguienteEncargo
+        .en(idioma)
+        .replacen("{}", orden, 1)
+}
+
+/// Le pide a Codex que anote su conversación con `orden`, para que MMCelt le encole los
+/// encargos siguientes en ella.
+pub(crate) fn instruccion_de_anotar_el_hilo(idioma: Idioma, orden: &str) -> String {
+    Texto::ContratoAnotarElHiloDeCodex
+        .en(idioma)
+        .replacen("{}", orden, 1)
+}
+
+/// Le dice al agente en qué idioma responder a la persona y escribir en el mapa.
+///
+/// Sin esta orden, el agente contestaba en el idioma que le pareciera aunque el documento fuera
+/// en otro. La usan el contrato y el saludo del servidor MCP, para que digan lo mismo. Cada
+/// traducción nombra su propio idioma, y recuerda que los nombres de herramienta, las claves JSON
+/// y los valores canónicos no se traducen.
+pub(crate) fn orden_de_idioma(idioma: Idioma) -> &'static str {
+    Texto::ContratoIdioma.en(idioma)
+}
+
 /// Explica al agente cómo devolver cambios al mapa mediante el servidor MCP.
 ///
 /// Esta sección cierra el recorrido de ida y vuelta: el documento deja de ser una descripción
@@ -225,10 +391,12 @@ pub(crate) fn contrato_mmcelt_para_agente(idioma: Idioma) -> String {
 /// porque son parte del contrato JSON que el agente debe enviar literalmente.
 fn escribir_como_devolver_el_trabajo(md: &mut String, idioma: Idioma) {
     md.push_str(Texto::ContratoDevolverIntroduccion.en(idioma));
+    md.push_str(Texto::ContratoAlcance.en(idioma));
+    md.push_str(orden_de_idioma(idioma));
     md.push_str(Texto::ContratoDevolverFlujo.en(idioma));
+    md.push_str(Texto::ContratoValoresCanonicos.en(idioma));
     md.push_str(
-        "Valores canónicos que deben enviarse literalmente / Canonical values to send literally:\n\
-- `status`: Idea, Investigando, EnProgreso, DudaBloqueo, Completado, Descartado\n\
+        "- `status`: Idea, Investigando, EnProgreso, DudaBloqueo, Completado, Descartado\n\
 - `role`: IdeaCentral, PilarEstrategico, Subtema, HipotesisDuda, AccionTarea, RecursoHerramienta\n\
 - `priority`: Baja, Media, Alta, Critica\n\
 - `relation_type`: Dependencia, InspiradoPor, Bloquea, AlternativaA, Sinergia\n",
@@ -263,8 +431,10 @@ fn sin_caracteres_de_control(documento: &str) -> String {
 /// Genera un prompt centrado exclusivamente en las correcciones exigidas por el usuario.
 ///
 /// A diferencia de [`exportar_markdown_para_ia`], que describe el mapa entero, este
-/// documento contiene solo las directivas de rumbo: los nodos marcados como
-/// `RequiereCorreccion`, los que llevan comentarios de correccion y los descartados.
+/// documento contiene solo las directivas de rumbo de la persona: las correcciones que exige y
+/// los caminos que ella descartó, según [`Nodo::exige_correccion_del_usuario`]. Los descartes
+/// de la propia IA y las correcciones que la IA ya atendió no se presentan aquí como órdenes:
+/// salen en sus propias listas del mapa adjunto.
 /// Esta pensado para reconducir a una IA que ya conoce el proyecto.
 ///
 /// # Parámetros
@@ -684,7 +854,8 @@ fn escribir_estructura_jerarquica(md: &mut String, proyecto: &Proyecto, idioma: 
 /// Escribe la sección «Correcciones humanas» del documento.
 ///
 /// Lo que la persona ha vetado o mandado corregir. Es la sección que convierte el documento
-/// en una orden y no en una sugerencia.
+/// en una orden y no en una sugerencia. Al final, en listas aparte, van los descartes de la IA
+/// y las correcciones que la IA ya atendió, que esperan a que la persona los revise.
 ///
 /// # Parámetros
 /// - `md`: el documento en construcción, al que se añade esta sección.
@@ -707,15 +878,23 @@ fn escribir_correcciones_humanas(md: &mut String, proyecto: &Proyecto, idioma: I
     // programa existe para evitar.
     let aprobados = en_orden_estable(proyecto, |n| {
         n.review_status == crate::model::EstadoRevision::AprobadoPorHumano
-            && !n.exige_correccion_del_usuario()
+            && n.atribucion_de_la_revision().is_none()
     });
 
-    if !correcciones.is_empty() || !aprobados.is_empty() {
-        // El encabezado de esta sección y la cita que le hace el prompt sugerido de la opción
-        // B tienen que decir lo mismo en cada idioma: el prompt manda al modelo a «la sección
-        // 4 titulada X», y si la sección se titula Y, un modelo que la busque por el título
-        // no la encuentra. Lo vigila la prueba `la_seccion_4_se_llama_igual_...`.
-        md.push_str(Texto::MdNControlYDirectivas.en(idioma));
+    // Lo que hizo la propia IA y espera a la persona va aparte, en sus propias listas: un
+    // descarte de la IA leído como «DESCARTADO por el usuario» es una orden que nadie dio.
+    let descartes_de_la_ia = con_atribucion(proyecto, AtribucionDeLaRevision::DescartadoPorLaIa);
+    let atendidas = con_atribucion(proyecto, AtribucionDeLaRevision::CorreccionAtendida);
+
+    // El encabezado de esta sección y la cita que le hace el prompt sugerido de la opción B
+    // tienen que decir lo mismo en cada idioma: el prompt manda al modelo a «la sección 4
+    // titulada X», y si la sección se titula Y, un modelo que la busque por el título no la
+    // encuentra. Lo vigila la prueba `la_seccion_4_se_llama_igual_...`. Por lo mismo, la sección
+    // se escribe siempre, también cuando no hay nada que corregir.
+    md.push_str(Texto::MdNControlYDirectivas.en(idioma));
+    if correcciones.is_empty() && aprobados.is_empty() {
+        md.push_str(Texto::MdSinCorrecciones.en(idioma));
+    } else {
         md.push_str(Texto::MdObligatorioParaLaIa.en(idioma));
 
         if !correcciones.is_empty() {
@@ -726,12 +905,9 @@ fn escribir_correcciones_humanas(md: &mut String, proyecto: &Proyecto, idioma: I
                     Texto::MdEstadoDeRevisionN.en(idioma),
                     &[corr.review_status.nombre_para_interfaz(idioma)],
                 ));
-                if !corr.correction_feedback.trim().is_empty() {
-                    md.push_str(&rellenar(
-                        Texto::MdInstruccionDeCorreccionDel.en(idioma),
-                        &[&corr.correction_feedback.replace('\n', "\n    > ")],
-                    ));
-                }
+                escribir_correccion_escrita(md, corr, idioma);
+                // Aquí solo llegan correcciones exigidas y descartes de la persona: los
+                // descartes de la IA tienen su propia lista.
                 if corr.status == EstadoNodo::Descartado {
                     md.push_str(Texto::MdAtencionEsteEnfoqueHa.en(idioma));
                 }
@@ -750,6 +926,76 @@ fn escribir_correcciones_humanas(md: &mut String, proyecto: &Proyecto, idioma: I
             md.push('\n');
         }
     }
+
+    escribir_lista_pendiente_de_la_persona(
+        md,
+        &descartes_de_la_ia,
+        Texto::MdDescartadosPorLaIaPendientes,
+        Texto::MdDescartadoPorLaIaN,
+        idioma,
+    );
+    escribir_lista_pendiente_de_la_persona(
+        md,
+        &atendidas,
+        Texto::MdCorreccionesAtendidasPendientes,
+        Texto::MdCorreccionAtendidaN,
+        idioma,
+    );
+}
+
+/// Los nodos del mapa con una clasificación concreta, en orden estable.
+///
+/// # Parámetros
+/// - `proyecto`: el mapa del que se toman los nodos.
+/// - `buscada`: la clasificación que interesa, según [`Nodo::atribucion_de_la_revision`].
+fn con_atribucion(proyecto: &Proyecto, buscada: AtribucionDeLaRevision) -> Vec<&Nodo> {
+    en_orden_estable(proyecto, |n| n.atribucion_de_la_revision() == Some(buscada))
+}
+
+/// Escribe la corrección que la persona dejó escrita en un nodo, si dejó alguna.
+///
+/// # Parámetros
+/// - `md`: el documento en construcción.
+/// - `nodo`: el nodo cuya corrección se cita.
+/// - `idioma`: la lengua en que se escribe el documento.
+fn escribir_correccion_escrita(md: &mut String, nodo: &Nodo, idioma: Idioma) {
+    if nodo.correction_feedback.trim().is_empty() {
+        return;
+    }
+    md.push_str(&rellenar(
+        Texto::MdInstruccionDeCorreccionDel.en(idioma),
+        &[&nodo.correction_feedback.replace('\n', "\n    > ")],
+    ));
+}
+
+/// Escribe una lista de nodos que esperan a que la persona los revise: los descartes de la IA
+/// o las correcciones que la IA ya atendió.
+///
+/// No se escribe nada si la lista está vacía. Cada lista lleva su encabezado, que explica al
+/// modelo que no son órdenes nuevas de la persona y que no debe reabrirlas por su cuenta.
+///
+/// # Parámetros
+/// - `md`: el documento en construcción.
+/// - `nodos`: los nodos de la lista, ya en orden estable.
+/// - `encabezado`: el texto que abre la lista.
+/// - `linea`: el texto de cada nodo, con un hueco para su título.
+/// - `idioma`: la lengua en que se escribe el documento.
+fn escribir_lista_pendiente_de_la_persona(
+    md: &mut String,
+    nodos: &[&Nodo],
+    encabezado: Texto,
+    linea: Texto,
+    idioma: Idioma,
+) {
+    if nodos.is_empty() {
+        return;
+    }
+    md.push_str(encabezado.en(idioma));
+    for nodo in nodos {
+        md.push_str(&rellenar(linea.en(idioma), &[&nodo.title]));
+        escribir_correccion_escrita(md, nodo, idioma);
+    }
+    md.push('\n');
 }
 
 /// Escribe la sección «Matriz de conexiones» del documento.
@@ -790,12 +1036,47 @@ fn escribir_matriz_de_conexiones(md: &mut String, proyecto: &Proyecto, idioma: I
             } else {
                 conn.label.trim()
             };
+            // Una barra vertical o un salto de línea en un título partían la fila, y una comilla
+            // invertida cerraba antes de tiempo el código en línea.
             md.push_str(&format!(
-                "| `{}` | {} | `{}` | {} |\n",
-                from_title, rel_str, to_title, label_str
+                "| {} | {} | {} | {} |\n",
+                celda(&codigo_en_linea(from_title)),
+                celda(rel_str),
+                celda(&codigo_en_linea(to_title)),
+                celda(label_str)
             ));
         }
         md.push('\n');
+    }
+}
+
+/// Etiquetas que señalan un nodo como duda o punto abierto, sin distinguir mayúsculas.
+const ETIQUETAS_DE_DUDA: [&str; 3] = ["duda", "bloqueo", "todo"];
+
+/// Texto listo para una celda de tabla Markdown.
+///
+/// Una barra vertical se escapa, porque si no abre una columna nueva, también dentro del código
+/// en línea. Un salto de línea pasa a espacio, porque si no termina la fila.
+fn celda(texto: &str) -> String {
+    texto.replace(['\r', '\n'], " ").replace('|', "\\|")
+}
+
+/// Texto como código en línea de Markdown, aunque lleve comillas invertidas o saltos de línea.
+///
+/// La valla tiene una comilla invertida más que la racha más larga del texto, y si el texto
+/// lleva alguna se separa con un espacio, que Markdown no cuenta como parte del código.
+fn codigo_en_linea(texto: &str) -> String {
+    let texto = texto.replace(['\r', '\n'], " ");
+    let racha_mas_larga = texto
+        .split(|c| c != '`')
+        .map(str::len)
+        .max()
+        .unwrap_or_default();
+    let valla = "`".repeat(racha_mas_larga + 1);
+    if racha_mas_larga == 0 {
+        format!("{}{}{}", valla, texto, valla)
+    } else {
+        format!("{} {} {}", valla, texto, valla)
     }
 }
 
@@ -809,26 +1090,31 @@ fn escribir_matriz_de_conexiones(md: &mut String, proyecto: &Proyecto, idioma: I
 /// - `proyecto`: el mapa del que se toman los datos.
 /// - `idioma`: la lengua en que se escribe el documento.
 fn escribir_dudas_y_decisiones(md: &mut String, proyecto: &Proyecto, idioma: Idioma) {
+    // La etiqueta se compara entera: buscándola dentro, «metodología» contaba como duda por
+    // llevar «todo».
     let dudas = en_orden_estable(proyecto, |n| {
         n.status == EstadoNodo::DudaBloqueo
             || n.role == RolNodo::HipotesisDuda
             || n.tags.iter().any(|t| {
-                t.to_lowercase().contains("duda")
-                    || t.to_lowercase().contains("bloqueo")
-                    || t.to_lowercase().contains("todo")
+                ETIQUETAS_DE_DUDA
+                    .iter()
+                    .any(|duda| t.trim().eq_ignore_ascii_case(duda))
             })
     });
 
-    if !dudas.is_empty() {
-        md.push_str(Texto::MdPuntosDeDecisionDudas.en(idioma));
+    // La sección se escribe siempre: la plantilla C la cita por su número y su título.
+    md.push_str(Texto::MdPuntosDeDecisionDudas.en(idioma));
+    if dudas.is_empty() {
+        md.push_str(Texto::MdSinDudas.en(idioma));
+    } else {
         md.push_str(Texto::MdAreaDeAtencionPrioritaria.en(idioma));
 
         for doubt in dudas {
             // Esta línea queda fuera del módulo de textos a propósito: no tiene ni una
             // palabra que traducir, solo sintaxis Markdown y dos huecos.
             md.push_str(&format!(
-                "### 📌 `{}` ({})\n",
-                doubt.title,
+                "### 📌 {} ({})\n",
+                codigo_en_linea(&doubt.title),
                 doubt.status.nombre_para_interfaz(idioma)
             ));
             md.push_str(&rellenar(

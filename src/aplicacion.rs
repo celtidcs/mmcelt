@@ -50,6 +50,26 @@ pub(crate) use servicios_aplicacion::ServiciosAplicacion;
 
 #[path = "persistencia_mapa_comando.rs"]
 mod persistencia_mapa_comando;
+pub(crate) use persistencia_mapa_comando::registrar_traslado;
+#[path = "regla_del_bloqueo.rs"]
+mod regla_del_bloqueo;
+pub(crate) use regla_del_bloqueo::AccionSobreElMapa;
+
+/// Información contextual para el diálogo modal de error al abrir proyecto e instrucciones.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AvisoErrorProyectoIa {
+    /// Ruta del proyecto que causó el fallo.
+    pub ruta: std::path::PathBuf,
+    /// Motivo detallado del error.
+    pub motivo: crate::error::MotivoCarpetaInvalida,
+}
+
+/// Información contextual para el diálogo modal de aviso temprano cuando un mapa se abre en la raíz de una unidad.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AvisoMapaEnRaiz {
+    /// Ruta del mapa mental abierto en la raíz.
+    pub ruta_mapa: std::path::PathBuf,
+}
 
 /// Qué ventanas de la aplicación están abiertas ahora mismo.
 ///
@@ -74,22 +94,6 @@ mod persistencia_mapa_comando;
 /// forma de preguntar por los campos declarados en tiempo de ejecución sin macros. Un
 /// renombrado que las dejara sin encontrar nada no las rompería: las dejaría pasando siempre,
 /// sin comprobar nada, que es peor.
-/// Información contextual para el diálogo modal de error al abrir proyecto e instrucciones.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AvisoErrorProyectoIa {
-    /// Ruta del proyecto que causó el fallo.
-    pub ruta: std::path::PathBuf,
-    /// Motivo detallado del error.
-    pub motivo: crate::error::MotivoCarpetaInvalida,
-}
-
-/// Información contextual para el diálogo modal de aviso temprano cuando un mapa se abre en la raíz de una unidad.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AvisoMapaEnRaiz {
-    /// Ruta del mapa mental abierto en la raíz.
-    pub ruta_mapa: std::path::PathBuf,
-}
-
 pub struct VentanasAbiertas {
     /// Pegar un mapa que ha escrito un modelo de IA.
     pub modal_importar: bool,
@@ -249,6 +253,13 @@ pub struct VistaDelLienzo {
     pub clic_derecho: Option<(egui::Pos2, egui::Pos2)>,
     /// Menú contextual abierto sobre un nodo.
     pub menu_contextual: Option<menu_contextual_nodo::MenuContextual>,
+    /// Si la visión paso a paso está encendida. Arranca apagada y no se guarda en ningún sitio.
+    pub paso_a_paso: bool,
+    /// Tarjeta elegida como foco en la visión paso a paso. Sin foco, todo se ve nítido.
+    pub foco_paso_a_paso: Option<Uuid>,
+    /// Dónde cayó en pantalla el clic que enfocó, mientras el puntero no se aleje de allí.
+    /// Un segundo clic en ese sitio no cambia el foco (`ui::paso_a_paso::efecto_del_clic`).
+    pub enfoque_en_pantalla: Option<egui::Pos2>,
 }
 
 impl Default for VistaDelLienzo {
@@ -269,6 +280,9 @@ impl Default for VistaDelLienzo {
             suelta_pendiente: None,
             clic_derecho: None,
             menu_contextual: None,
+            paso_a_paso: false,
+            foco_paso_a_paso: None,
+            enfoque_en_pantalla: None,
         }
     }
 }
@@ -681,12 +695,14 @@ const FUENTES_DE_RESPALDO: [(&str, &[u8]); 3] = [
 /// que traiga solo la raíz no pasa por aquí, y al cerrar pregunta.
 pub(crate) fn abrir_un_mapa_nuevo(app: &mut AplicacionMapaMental) {
     let idioma = app.idioma();
-    app.sustituir_el_mapa_abierto(
+    let sustituido = app.sustituir_el_mapa_abierto(
         Proyecto::nuevo_vacio(Texto::ArchivoNuevoProyectoDefecto.en(idioma)),
         None,
         Texto::AvisoProyectoNuevo.en(idioma),
     );
-    app.mapa.es_un_mapa_de_partida = true;
+    if sustituido {
+        app.mapa.es_un_mapa_de_partida = true;
+    }
 }
 
 /// Fuentes con las que dibuja MMCelt: las de `egui` y, detrás, las de respaldo.
@@ -728,18 +744,34 @@ pub(crate) fn proteger_el_mapa_bloqueado(app: &mut AplicacionMapaMental) {
 /// el agente escribe el mapa antes que el recibo, así que la relectura trae su entrega final
 /// aunque la vigilancia no haya avisado todavía. El bloqueo se quita al cargar ese mapa; si en
 /// pantalla ya está lo mismo que en el archivo, se quita en el acto.
+///
+/// El recibo y la huella se leen en otro hilo: aquí se recoge lo que vio y se pide la siguiente
+/// comprobación cuando toca.
 fn atender_el_fin_del_agente(app: &mut AplicacionMapaMental) {
     let Some(ruta) = app.persistencia.ruta_actual.clone() else {
         return;
     };
-    if !app.agentes.bloqueo.comprobar_si_termino(
+    if let Some(fin) = app.agentes.fin_del_agente.intentar_recibir() {
+        if app.agentes.bloqueo.anotar_comprobacion(fin) {
+            colocar_la_entrega_final(app, ruta);
+            return;
+        }
+    }
+    if app.agentes.fin_del_agente.hay_uno_en_curso() {
+        return;
+    }
+    if let Some(peticion) = app.agentes.bloqueo.pedir_comprobacion(
         &app.agentes.espacio_de_trabajo,
         &ruta,
         std::time::Instant::now(),
-        || crate::proyectos::huella(&ruta),
     ) {
-        return;
+        app.agentes.fin_del_agente.solicitar(peticion);
     }
+}
+
+/// El agente ha terminado: si en pantalla ya está su entrega final, quita el bloqueo; si no,
+/// pide cargarla del archivo.
+fn colocar_la_entrega_final(app: &mut AplicacionMapaMental, ruta: std::path::PathBuf) {
     let en_pantalla = app.persistencia.ultima_huella_guardada;
     if app
         .agentes
@@ -749,6 +781,29 @@ fn atender_el_fin_del_agente(app: &mut AplicacionMapaMental) {
         app.establecer_estado(Texto::AvisoAgenteTermino.en(app.idioma()));
     } else {
         app.persistencia.cargador_externo.solicitar(ruta);
+    }
+}
+
+/// Recoge, sin esperar, la preparación de la sesión que el trabajador ya leyó y abre la ventana
+/// de la sesión, o informa de por qué no se pudo.
+pub(crate) fn recoger_la_preparacion(app: &mut AplicacionMapaMental) {
+    let Some(resultado) = app.agentes.preparacion.intentar_recibir() else {
+        return;
+    };
+    match resultado {
+        Ok(lectura) => {
+            let editor_ia = app.presentacion.editor_proyecto_ia().clone();
+            if let Err(agente) = crate::envio_agente_comando::abrir_la_sesion(
+                &mut app.agentes,
+                lectura,
+                &app.mapa.proyecto,
+                editor_ia.as_ref(),
+            ) {
+                // El editor de instrucciones cambió de proyecto mientras se leía.
+                app.preparar_sesion_agente(&agente);
+            }
+        }
+        Err(error) => app.reportar_error(&error, Texto::SesionAgenteTitulo),
     }
 }
 
@@ -808,14 +863,6 @@ impl AplicacionMapaMental {
     /// Divide los préstamos del mapa y del lienzo porque son agregados independientes.
     pub(crate) fn mapa_y_lienzo_mut(&mut self) -> (&EstadoDelMapa, &mut EstadoDelLienzo) {
         (&self.mapa, &mut self.lienzo)
-    }
-
-    /// Abre y valida un mapa mediante la persistencia ya elegida por la aplicación.
-    pub(crate) fn abrir_mapa_desde(
-        &self,
-        ruta: &std::path::Path,
-    ) -> crate::error::AppResult<Proyecto> {
-        self.servicios.abrir(ruta)
     }
 
     /// Prepara una carpeta de trabajo sin revelar a la presentación el adaptador concreto.
@@ -901,7 +948,7 @@ impl AplicacionMapaMental {
     ///   ninguna, que es lo que quiere la mayoría de las pruebas de interfaz.
     #[cfg(test)]
     pub fn nueva_limpia_en(ctx: &egui::Context, carpeta_datos: Option<PathBuf>) -> Self {
-        Self::nueva_interna(
+        let mut aplicacion = Self::nueva_interna(
             ctx,
             Preferencias::default(),
             None,
@@ -909,7 +956,11 @@ impl AplicacionMapaMental {
                 .en(Preferencias::default().idioma)
                 .to_string(),
             carpeta_datos,
-        )
+        );
+        // Una prueba nunca crea la carpeta de mapas real de la persona: la que quiera probar
+        // esa creación inyecta una carpeta temporal suya.
+        aplicacion.agentes.carpeta_por_defecto = None;
+        aplicacion
     }
 
     /// Construye el estado inicial a partir de un contexto de `egui` suelto.
@@ -994,6 +1045,9 @@ impl AplicacionMapaMental {
         // el dato importa (ver `ui::conexiones_modal`).
         let espacio_trabajo_ia =
             crate::conectores::espacio_trabajo_propuesto(&preferencias.espacio_trabajo_ia, None);
+        let servicios = servicios_aplicacion::ServiciosAplicacion::locales();
+        let escritor_de_mapas = servicios.escritor_de_mapas();
+        let lector_de_mapas = servicios.lector_de_mapas();
 
         // El intervalo elegido en una sesión anterior se aplica ahora. Sin esto la
         // preferencia se guardaba y no servía de nada: el control arrancaba siempre con el
@@ -1042,10 +1096,12 @@ impl AplicacionMapaMental {
                 pregunta_al_cerrar: false,
                 cierre_confirmado: false,
             },
-            servicios: servicios_aplicacion::ServiciosAplicacion::locales(),
+            servicios,
             agentes: estado_agentes::EstadoAgentes::nuevo(ctx.clone(), espacio_trabajo_ia),
             persistencia: estado_persistencia::EstadoPersistencia::nuevo(
                 ctx.clone(),
+                escritor_de_mapas,
+                lector_de_mapas,
                 autoguardado,
                 carpeta_datos,
                 recuperacion,
@@ -1085,7 +1141,9 @@ impl AplicacionMapaMental {
                 let sugerida = crate::preferencias::escala_sugerida(monitor, escala_sistema);
                 self.presentacion.preferencias.sugerencia_mostrada = true;
 
-                if (sugerida - crate::preferencias::ESCALA_POR_DEFECTO).abs() > 0.01 {
+                if (sugerida - crate::preferencias::ESCALA_POR_DEFECTO).abs()
+                    > crate::preferencias::TOLERANCIA_ESCALA
+                {
                     self.presentacion.preferencias.escala_interfaz = sugerida;
                     let aviso = Texto::AvisoSugerenciaEscalaInicial
                         .en(self.idioma())
@@ -1154,31 +1212,19 @@ impl AplicacionMapaMental {
         self.establecer_estado(aviso);
     }
 
-    /// Autoguarda el proyecto si ha pasado el intervalo y hay cambios.
+    /// Pide la copia de recuperación si ha pasado el intervalo y hay cambios.
     ///
     /// Se invoca en cada fotograma, así que en la inmensa mayoría de las llamadas se
-    /// limita a comparar dos instantes y salir.
-    ///
-    /// Un fallo al autoguardar **no interrumpe al usuario con un error**: se anota en la
-    /// barra de estado y se registra. El autoguardado es una comodidad, y avisar con
-    /// alarma de que la red de seguridad no está disponible sería más molesto que útil,
-    /// sobre todo porque el guardado normal sigue funcionando.
+    /// limita a comparar dos instantes y salir. La copia la escribe el trabajador de guardado;
+    /// su resultado se recoge con los guardados ([`crate::ui::guardado_del_mapa`]).
     fn procesar_autoguardado(&mut self) {
         let es_solo_lectura_por_raiz = self.es_solo_lectura_por_raiz();
-        match persistencia_mapa_comando::autoguardar_si_toca(
+        // Pedida o no, aquí no hay nada más que hacer: el resultado llega después.
+        let _ = persistencia_mapa_comando::autoguardar_si_toca(
             &mut self.persistencia,
             &self.mapa.proyecto,
             es_solo_lectura_por_raiz,
-        ) {
-            persistencia_mapa_comando::ResultadoAutoguardado::SinCambios => {}
-            persistencia_mapa_comando::ResultadoAutoguardado::Guardado => {
-                self.establecer_estado(Texto::AvisoAutoguardadoOk.en(self.idioma()));
-            }
-            persistencia_mapa_comando::ResultadoAutoguardado::Fallo(error) => {
-                crate::error::registrar(&error, "autoguardado");
-                self.establecer_estado(Texto::AvisoAutoguardadoError.en(self.idioma()));
-            }
-        }
+        );
     }
 
     /// Restaura el proyecto de la copia de recuperación pendiente.
@@ -1193,13 +1239,19 @@ impl AplicacionMapaMental {
     /// puerta común escribe la copia del anterior, decide si había trabajo que salvar y lo
     /// cuenta en el aviso.
     pub fn aplicar_recuperacion_pendiente(&mut self) {
+        // Se comprueba antes de sacar la copia: si la puerta común la rechazara después, la
+        // recuperación ya se habría consumido y se perdería.
+        if !AccionSobreElMapa::SustituirElMapa.se_permite_en(self) {
+            self.establecer_estado(Texto::AvisoBloqueoEdicionRechazada.en(self.idioma()));
+            return;
+        }
         let Some(recuperacion) =
             persistencia_mapa_comando::restaurar_recuperacion(&mut self.persistencia)
         else {
             return;
         };
 
-        let descripcion = recuperacion.descripcion();
+        let descripcion = recuperacion.descripcion(self.idioma());
 
         // La copia en disco se puede pisar sin miedo: el mapa que traía ya está aquí, en
         // memoria, y lo que pasa a guardarse es el que se descarta, que es lo que hay que
@@ -1263,10 +1315,13 @@ impl AplicacionMapaMental {
     ///
     /// Descarta la copia de recuperación: el trabajo ya está a salvo en su sitio, y
     /// conservarla solo serviría para ofrecer una restauración obsoleta en el próximo
-    /// arranque.
+    /// arranque. La aplicación registra sus guardados con la huella que toma el trabajador
+    /// ([`Self::anotar_guardado_con_huella`]); esta forma, que la calcula aquí, queda para que
+    /// las pruebas den un mapa por guardado sin escribirlo.
     ///
     /// # Parámetros
     /// - `ruta`: archivo en el que se acaba de guardar.
+    #[cfg(test)]
     pub fn anotar_guardado(&mut self, ruta: &std::path::Path) {
         self.mapa.vistos_sin_guardar = false;
         persistencia_mapa_comando::registrar_guardado(
@@ -1312,7 +1367,9 @@ impl AplicacionMapaMental {
             && crate::conectores::es_carpeta_valida_para_espacio_trabajo(&nuevo)
         {
             self.presentacion.preferencias.espacio_trabajo_ia = pref;
-            let _ = self.guardar_preferencias();
+            if let Err(error) = self.guardar_preferencias() {
+                crate::error::registrar(&error, "guardar la carpeta de trabajo del mapa");
+            }
         }
     }
 
@@ -1327,6 +1384,11 @@ impl AplicacionMapaMental {
 
     /// Convierte las decisiones del módulo de vigilancia en cambios visibles de la interfaz.
     pub(crate) fn procesar_eventos_de_vigilancia(&mut self) {
+        // Mientras MMCelt escribe el archivo, lo que vea el vigilante es su propia escritura,
+        // cuya huella aún no se ha registrado: se atiende cuando el guardado termine.
+        if self.persistencia.guardado.hay_guardados_en_curso() {
+            return;
+        }
         atender_el_fin_del_agente(self);
         let hay_cambios_locales = self.hay_cambios_locales_sin_guardar();
         let acciones =
@@ -1360,41 +1422,63 @@ impl AplicacionMapaMental {
         }
         match reaccion {
             ReaccionEnvioSegundoPlano::Ninguna => {}
-            ReaccionEnvioSegundoPlano::Exito { iniciada, .. } => {
+            ReaccionEnvioSegundoPlano::Exito {
+                iniciada, aviso, ..
+            } => {
                 if iniciada {
                     self.establecer_estado(Texto::AvisoSeguimientoIniciado.en(self.idioma()));
                 }
                 self.establecer_estado(Texto::IaVigilandoCambios.en(self.idioma()));
+                // Si el encargo no abrió una consola nueva, la persona tiene que saber dónde fue.
+                if let Some(aviso) = aviso {
+                    self.establecer_estado(aviso.en(self.idioma()));
+                }
             }
             ReaccionEnvioSegundoPlano::Fallo { error, .. } => {
-                self.reportar_error(&error, Texto::SesionAgenteTitulo.en(self.idioma()));
+                // El hilo del envío vuelve a comprobar las reglas y las fuentes: si cambiaron,
+                // se dice como cuando lo comprobaba la interfaz.
+                let contexto = if matches!(error, crate::error::AppError::ConfirmacionCaducada) {
+                    Texto::ProyectoIaConfirmacionCaducada
+                } else {
+                    Texto::SesionAgenteTitulo
+                };
+                self.reportar_error(&error, contexto);
             }
         }
     }
 
     /// Prepara la sesión con un agente de IA delegando en el comando correspondiente.
     pub(crate) fn preparar_sesion_agente(&mut self, agente: &crate::conectores::Agente) {
+        // Mientras un agente trabaja en el mapa no se le manda otro encargo, ni a él ni a otro.
+        if !AccionSobreElMapa::EnviarAlAgente.se_permite_en(self) {
+            self.establecer_estado(Texto::IaEnvioEsperaAlAgente.en(self.idioma()));
+            return;
+        }
+        // El envío escribe el mapa en su propio hilo: un guardado aún en curso podría acabar
+        // después y dejar en el archivo una versión anterior.
+        crate::ui::guardado_del_mapa::esperar_los_guardados(self);
         let es_solo_lectura = self.es_solo_lectura_por_raiz();
         if es_solo_lectura {
             self.abrir_aviso_mapa_en_raiz();
-        } else if crate::conectores::estado_de_la_conexion(agente, &self.agentes.espacio_de_trabajo)
-            == crate::conectores::EstadoDeLaConexion::ConectadoAOtraCarpeta
-        {
+        } else if matches!(
+            crate::conectores::estado_de_la_conexion(agente, &self.agentes.espacio_de_trabajo),
+            crate::conectores::EstadoDeLaConexion::ConectadoAOtraCarpeta
+                | crate::conectores::EstadoDeLaConexion::RegistradoPorOtraCopia
+        ) {
             self.presentacion.ventanas.modal_conexiones = true;
         }
         let idioma = self.idioma();
         let editor_ia = self.presentacion.editor_proyecto_ia().clone();
-        let res = crate::envio_agente_comando::preparar_envio(
+        match crate::envio_agente_comando::pedir_preparacion(
             &mut self.agentes,
             agente,
-            &self.mapa.proyecto,
             idioma,
             es_solo_lectura,
             editor_ia.as_ref(),
-        );
-        if let Err(ref error) = res {
-            let idioma = self.idioma();
-            self.reportar_error(error, Texto::SesionAgenteTitulo.en(idioma));
+        ) {
+            Ok(true) => self.establecer_estado(Texto::EstadoPreparandoLaSesion.en(idioma)),
+            Ok(false) => {}
+            Err(error) => self.reportar_error(&error, Texto::SesionAgenteTitulo),
         }
     }
 
@@ -1408,6 +1492,10 @@ impl AplicacionMapaMental {
         &mut self,
         ctx: &egui::Context,
     ) -> crate::error::AppResult<bool> {
+        if !AccionSobreElMapa::EnviarAlAgente.se_permite_en(self) {
+            self.establecer_estado(Texto::IaEnvioEsperaAlAgente.en(self.idioma()));
+            return Ok(false);
+        }
         let ruta_actual = self.persistencia.ruta_actual.as_deref();
         let carpeta_sugerida = self.sugerir_carpeta_para_guardar();
         let idioma = self.idioma();
@@ -1440,7 +1528,7 @@ impl AplicacionMapaMental {
                 self.establecer_estado(aviso);
             }
             crate::envio_agente_comando::ResultadoExportacionMarkdown::Fallo(e) => {
-                self.reportar_error(&e, Texto::ModalExportarElMarkdownPara.en(self.idioma()));
+                self.reportar_error(&e, Texto::ModalExportarElMarkdownPara);
             }
         }
     }
@@ -1458,13 +1546,23 @@ impl AplicacionMapaMental {
     ) {
         match accion {
             crate::vigilancia_mapa::AccionCargaExterna::Ignorar => {}
+            crate::vigilancia_mapa::AccionCargaExterna::Rechazar(error) => {
+                crate::error::registrar(&error, "mapa del agente que no se puede abrir");
+                self.establecer_estado(
+                    crate::textos::Texto::AvisoMapaDelAgenteNoValido.en(self.idioma()),
+                );
+            }
             crate::vigilancia_mapa::AccionCargaExterna::RetenerPorCambiosLocales => {
                 self.establecer_estado(
                     crate::textos::Texto::AvisoCambioExternoConCambiosLocales.en(self.idioma()),
                 );
             }
             crate::vigilancia_mapa::AccionCargaExterna::Sustituir(nuevo_proyecto) => {
-                let _ = self.guardar_copia_de_recuperacion();
+                // Solo se llega aquí sin cambios locales: lo que hay en pantalla ya está en
+                // disco, así que un fallo de la copia no impide recibir el mapa del agente.
+                if let Err(error) = self.guardar_copia_de_recuperacion() {
+                    crate::error::registrar(&error, "copia de recuperación antes de recargar");
+                }
                 self.mapa.proyecto = *nuevo_proyecto;
                 self.mapa.reaplicar_los_vistos();
                 let cargada = self.persistencia.ultima_huella_guardada;
@@ -1492,75 +1590,92 @@ impl AplicacionMapaMental {
         }
     }
 
-    /// Guarda el proyecto, pidiendo la ruta al usuario solo si hace falta.
+    /// «Guardar»: escribe el mapa en su archivo, y solo pregunta la ruta si aún no tiene.
     ///
-    /// Reúne en un único sitio lo que antes estaban siendo tres copias del mismo bloque
-    /// —el menú Guardar, el menú Guardar Como y el atajo `Ctrl+S`—, que es justo el tipo
-    /// de duplicación que acaba divergiendo.
-    ///
-    /// Cuando hay que preguntar, el diálogo se abre en la carpeta sugerida por
+    /// Es lo que hacen el menú «Guardar» y el atajo `Ctrl+S`. Cuando hay que preguntar, el
+    /// diálogo se abre en la carpeta sugerida por
     /// [`AplicacionMapaMental::sugerir_carpeta_para_guardar`]: la del archivo actual si ya se
     /// había guardado, o la del proyecto de código al que se refiere el mapa.
     ///
-    /// # Parámetros
-    /// - `pedir_ruta_siempre`: si es cierto, pregunta aunque el proyecto ya tenga
-    ///   archivo. Es el comportamiento de «Guardar Como».
+    /// El archivo no se escribe aquí: se pide al trabajador de guardado, que lo escribe en su
+    /// hilo, y el resultado se recoge en un fotograma posterior
+    /// ([`crate::ui::guardado_del_mapa::procesar_guardados`]). Quien necesite saber cómo terminó,
+    /// como el cierre, espera con [`crate::ui::guardado_del_mapa::esperar_los_guardados`].
     ///
     /// # Devuelve
-    /// `true` si el proyecto quedó guardado; `false` si el usuario canceló el diálogo o
-    /// si la escritura falló (en cuyo caso el error ya se le ha comunicado).
-    pub fn solicitar_guardado(&mut self, pedir_ruta_siempre: bool) -> bool {
-        if !pedir_ruta_siempre && self.es_solo_lectura_por_raiz() {
+    /// `true` si el guardado quedó pedido; `false` si el usuario canceló el diálogo o el mapa
+    /// no se puede guardar ahora (en cuyo caso ya se le ha dicho por qué).
+    pub fn solicitar_guardar(&mut self) -> bool {
+        if rechazar_el_guardado_si_hay_un_agente(self) {
+            return false;
+        }
+        if self.es_solo_lectura_por_raiz() {
             self.abrir_aviso_mapa_en_raiz();
             return false;
         }
 
-        let destino = match (!pedir_ruta_siempre)
-            .then(|| self.persistencia.ruta_actual.clone())
-            .flatten()
-        {
-            Some(existente) => existente,
-            None => {
-                let carpeta = self.sugerir_carpeta_para_guardar();
-                let nombre = format!("{}.mmcelt", self.mapa.proyecto.title);
-                let Some(elegida) = dialogos::pedir_archivo_para_guardar(
-                    &nombre,
-                    carpeta.as_deref(),
-                    self.idioma(),
-                ) else {
-                    return false;
-                };
-                elegida
-            }
+        // Con un guardado en curso que cambia el archivo, el siguiente va al mismo sitio.
+        let conocido = self
+            .persistencia
+            .guardado
+            .destino_pendiente()
+            .map(std::path::Path::to_path_buf)
+            .or_else(|| self.persistencia.ruta_actual.clone());
+        let Some(destino) = conocido.or_else(|| pedir_destino_del_guardado(self)) else {
+            return false;
         };
 
-        if pedir_ruta_siempre {
-            self.presentacion.aviso_guardar_como_otra_carpeta =
-                crate::guardado_como::evaluar_destino_guardado_como_aviso(self, &destino);
-            if self.presentacion.aviso_guardar_como_otra_carpeta.is_some() {
-                return true;
-            }
+        crate::ui::guardado_del_mapa::pedir_guardado_en_su_archivo(self, destino);
+        true
+    }
+
+    /// «Guardar como»: pregunta siempre la ruta, aunque el mapa ya tenga archivo.
+    ///
+    /// No se bloquea por estar el mapa en la raíz de una unidad: guardar en otro sitio es
+    /// precisamente la salida de esa situación.
+    ///
+    /// # Devuelve
+    /// `true` si el guardado quedó pedido. `false` si el usuario canceló el diálogo, si el mapa
+    /// no se puede guardar ahora, o si el destino está en otra carpeta y se ha abierto el aviso
+    /// que pregunta qué hacer: entonces todavía no se ha pedido nada, y lo pedirá la respuesta.
+    pub fn solicitar_guardar_como(&mut self) -> bool {
+        // Se comprueba antes de abrir el diálogo para no preguntar una ruta que no se va a usar.
+        if rechazar_el_guardado_si_hay_un_agente(self) {
+            return false;
+        }
+        let Some(destino) = pedir_destino_del_guardado(self) else {
+            return false;
+        };
+        self.solicitar_guardar_como_en(destino)
+    }
+
+    /// La decisión de «Guardar como» una vez elegido el destino, sin diálogo de por medio.
+    ///
+    /// Si el destino está en otra carpeta que la del archivo actual, no se guarda todavía:
+    /// se abre el aviso que pregunta si se guarda una copia o se pasa a trabajar allí
+    /// ([`crate::guardado_como::dibujar_modal_guardar_como`]).
+    ///
+    /// Vuelve a comprobar que se puede guardar porque el diálogo nativo es bloqueante y, mientras
+    /// estaba abierto, un agente ha podido tomar el mapa.
+    ///
+    /// # Parámetros
+    /// - `destino`: la ruta elegida.
+    ///
+    /// # Devuelve
+    /// `true` solo si el guardado quedó pedido; `false` si se ha abierto el aviso de otra carpeta
+    /// o el mapa no se puede guardar ahora.
+    pub(crate) fn solicitar_guardar_como_en(&mut self, destino: PathBuf) -> bool {
+        if rechazar_el_guardado_si_hay_un_agente(self) {
+            return false;
+        }
+        self.presentacion.aviso_guardar_como_otra_carpeta =
+            crate::guardado_como::evaluar_destino_guardado_como_aviso(self, &destino);
+        if self.presentacion.aviso_guardar_como_otra_carpeta.is_some() {
+            return false;
         }
 
-        match persistencia_mapa_comando::guardar(
-            &self.servicios,
-            &mut self.persistencia,
-            &self.mapa.proyecto,
-            &destino,
-        ) {
-            Ok(()) => {
-                self.mapa.vistos_sin_guardar = false;
-                let txt = destino.display().to_string();
-                self.establecer_estado(
-                    Texto::ModalGuardadoEn.en(self.idioma()).replace("{}", &txt),
-                );
-                true
-            }
-            Err(e) => {
-                self.reportar_error(&e, Texto::ContextoGuardarMapaMental.en(self.idioma()));
-                false
-            }
-        }
+        crate::ui::guardado_del_mapa::pedir_guardado_en_su_archivo(self, destino);
+        true
     }
 
     /// Devuelve la carpeta que debe proponerse al guardar este mapa.
@@ -1604,9 +1719,16 @@ impl AplicacionMapaMental {
         ui.horizontal_wrapped(|ui| {
             ui.visuals_mut().override_text_color = Some(self.presentacion.tema.texto_secundario);
             ui.label(
-                egui::RichText::new(format!("🍪 {}", topic.resumen_de_galleta(self.idioma())))
-                    .small()
-                    .italics(),
+                egui::RichText::new(format!(
+                    "🍪 {}",
+                    crate::ui::help_system::resumen_con_intervalo(
+                        topic,
+                        self.idioma(),
+                        self.persistencia.autoguardado.minutos(),
+                    )
+                ))
+                .small()
+                .italics(),
             );
             if ui
                 .button(
@@ -1644,14 +1766,15 @@ impl AplicacionMapaMental {
     ///
     /// # Parámetros
     /// - `error`: el error a comunicar.
-    /// - `contexto`: descripción breve de la operación, visible en el aviso y en el registro.
-    pub fn reportar_error(&mut self, error: &AppError, contexto: &str) {
-        crate::error::registrar(error, contexto);
+    /// - `contexto`: la operación que falló. El aviso la muestra en el idioma de la persona; el
+    ///   registro, siempre en castellano, para que todas sus líneas se lean igual.
+    pub fn reportar_error(&mut self, error: &AppError, contexto: Texto) {
+        crate::error::registrar(error, contexto.en(crate::textos::Idioma::Espanol));
         let idioma = self.idioma();
         let mut aviso = format!(
             "{} {}: {}",
             error.severidad().emoji(),
-            contexto,
+            contexto.en(idioma),
             error.mensaje_usuario().en(idioma)
         );
         if let AppError::RutaFueraDelProyectoConDetalle { ruta, raiz } = error {
@@ -1761,9 +1884,7 @@ impl AplicacionMapaMental {
             .mapa
             .proyecto
             .anadir_hijo(parent_id, Texto::NodoNuevaIdea.en(self.idioma()));
-        if self.mapa.proyecto.layout_mode != ModoDisposicion::FreeDrag {
-            crate::layout::aplicar_disposicion_automatica(&mut self.mapa.proyecto);
-        }
+        self.recolocar_si_procede();
         self.mapa.nodo_seleccionado = Some(id_nuevo);
         self.abrir_edicion_del_nodo(id_nuevo, Texto::NodoNuevaIdea.en(self.idioma()));
         self.establecer_estado(Texto::AvisoNodoHijoAnadido.en(self.idioma()));
@@ -1788,9 +1909,7 @@ impl AplicacionMapaMental {
             .proyecto
             .anadir_hermano(target_id, Texto::NodoNuevoHermano.en(self.idioma()))
         {
-            if self.mapa.proyecto.layout_mode != ModoDisposicion::FreeDrag {
-                crate::layout::aplicar_disposicion_automatica(&mut self.mapa.proyecto);
-            }
+            self.recolocar_si_procede();
             self.mapa.nodo_seleccionado = Some(id_nuevo);
             self.abrir_edicion_del_nodo(id_nuevo, Texto::NodoNuevoHermano.en(self.idioma()));
             self.establecer_estado(Texto::AvisoNodoHermanoAnadido.en(self.idioma()));
@@ -1812,14 +1931,42 @@ impl AplicacionMapaMental {
             }
             let parent_id = self.mapa.proyecto.nodes.get(&id).and_then(|n| n.parent_id);
             self.mapa.proyecto.eliminar_nodo(id);
-            if self.mapa.proyecto.layout_mode != ModoDisposicion::FreeDrag {
-                crate::layout::aplicar_disposicion_automatica(&mut self.mapa.proyecto);
-            }
+            self.recolocar_si_procede();
             self.mapa.nodo_seleccionado = parent_id.or(Some(self.mapa.proyecto.root_id));
             self.lienzo.edicion.nodo = None;
             self.establecer_estado(Texto::AvisoNodoEliminado.en(self.idioma()));
         }
     }
+}
+
+/// Dice si un agente tiene el mapa y, en ese caso, se lo explica a la persona.
+///
+/// El archivo es del agente hasta que entregue: guardar ahora pisaría su trabajo o abriría
+/// «Guardar como» con un mapa que todavía va a cambiar. Lo comparten «Guardar» y «Guardar
+/// como».
+///
+/// # Devuelve
+/// `true` si el guardado queda rechazado.
+fn rechazar_el_guardado_si_hay_un_agente(app: &mut AplicacionMapaMental) -> bool {
+    if AccionSobreElMapa::Guardar.se_permite_en(app) {
+        return false;
+    }
+    app.establecer_estado(Texto::AvisoBloqueoEdicionRechazada.en(app.idioma()));
+    true
+}
+
+/// Pregunta a la persona dónde guardar el mapa, con un nombre propuesto a partir del título.
+///
+/// # Devuelve
+/// La ruta elegida, o `None` si canceló el diálogo.
+fn pedir_destino_del_guardado(app: &AplicacionMapaMental) -> Option<PathBuf> {
+    let carpeta = app.sugerir_carpeta_para_guardar();
+    let nombre = crate::model::nombre_de_archivo_propuesto(
+        &app.mapa.proyecto.title,
+        "",
+        crate::model::EXTENSION_DE_MAPA,
+    );
+    dialogos::pedir_archivo_para_guardar(&nombre, carpeta.as_deref(), app.idioma())
 }
 
 impl eframe::App for AplicacionMapaMental {
@@ -1851,71 +1998,9 @@ impl eframe::App for AplicacionMapaMental {
     /// - `_frame`: el marco de `eframe`. No se usa: la aplicación no necesita cambiar el
     ///   tamaño de la ventana ni cerrarla desde aquí.
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        let ctx = ui.ctx().clone();
-
-        // Escala de la interfaz: aplica la preferencia guardada y recoge los cambios que
-        // el usuario haya hecho con Ctrl + / Ctrl - / Ctrl 0.
-        self.sincronizar_escala_interfaz(&ctx);
-
-        // Autoguardado: comprueba si toca escribir la copia de seguridad. En la inmensa
-        // mayoría de los fotogramas se limita a comparar dos instantes y salir.
-        self.procesar_autoguardado();
-
-        // `egui` solo repinta cuando hay actividad. Sin esta petición, una ventana
-        // inactiva dejaría de recibir fotogramas y el autoguardado no llegaría a
-        // dispararse: justo el caso en el que más falta hace, con el usuario ausente.
-        ctx.request_repaint_after(self.persistencia.autoguardado.intervalo());
-
-        // Aviso de recuperación, antes que nada: si hay trabajo de una sesión anterior,
-        // el usuario debe decidir sobre él antes de seguir.
-        ai_modal::dibujar_modal_recuperacion(self, &ctx);
-
-        // Ventana de conexión con agentes de IA.
-        conexiones_modal::dibujar_modal_conexiones(self, &ctx);
-        self.procesar_eventos_de_envio(&ctx);
-        sesion_agente_modal::dibujar_modal_sesion_agente(self, &ctx);
-
-        // Atajos de teclado
-        self.atender_atajos_de_teclado(&ctx);
-
-        // Atiende eventos de vigilancia externa de archivos (.mmcelt modificado por IA)
-        self.procesar_eventos_de_vigilancia();
-
-        // Recoge, sin esperar, el resultado de la comprobación de versión nueva.
-        self.presentacion.version_nueva.atender(&ctx);
-
-        // Top Toolbar
-        toolbar::dibujar_barra_de_herramientas(self, ui);
-
-        self.dibujar_barra_de_estado(ui);
-
-        // Inspector de la derecha
-        sidebar::dibujar_panel_lateral(self, ui);
-
-        // El lienzo infinito, en el centro
-        canvas::dibujar_lienzo(self, ui);
-        // Si se acaba de soltar un nodo encima de otro, el menú para decidir qué hacer.
-        suelta_de_nodo::atender_la_suelta(self, &ctx);
-        // Si se acaba de hacer clic derecho sobre un nodo, su menú contextual.
-        menu_contextual_nodo::atender_el_menu_contextual(self, &ctx);
-
-        // Diálogos y ventanas emergentes
-        ai_modal::dibujar_modales(self, &ctx);
-        crate::guardado_como::dibujar_modal_guardar_como(self, &ctx);
-        crate::ui::dialogo_de_cierre::atender_peticion_de_cierre(self, &ctx);
-        crate::ui::dialogo_de_cierre::dibujar_dialogo_de_cierre(self, &ctx);
-
-        // Antes de que el historial vea el fotograma: con el mapa bloqueado no queda cambio.
-        proteger_el_mapa_bloqueado(self);
-
-        // El historial mira el mapa al final del fotograma, cuando ya han pasado por él el
-        // lienzo, el inspector y los modales. Si algo ha cambiado, anota el estado anterior.
-        // En la inmensa mayoría de los fotogramas se queda en comparar dos números.
-        self.mapa.historial.observar_si_cambio(
-            &self.mapa.proyecto,
-            self.mapa.proyecto.revision(),
-            std::time::Instant::now(),
-        );
+        // El cuerpo vive en [`fotograma`] para que el modo de inspección ejecute exactamente
+        // el mismo fotograma sin ventana ni `eframe::Frame`.
+        fotograma(self, ui);
     }
 }
 
@@ -1987,6 +2072,12 @@ impl AplicacionMapaMental {
                     self.presentacion.tema.peligro,
                     cerrar,
                 );
+                if self.lienzo.vista.paso_a_paso {
+                    ui.label(
+                        egui::RichText::new(Texto::BarraVisionPasoAPasoActiva.en(self.idioma()))
+                            .strong(),
+                    );
+                }
                 if self.agentes.bloqueo.esta_bloqueado() {
                     ui.horizontal(|ui| {
                         ui.label(
@@ -2042,7 +2133,7 @@ impl AplicacionMapaMental {
                     .small()
                     .color(self.presentacion.tema.texto_atenuado),
             )
-            .on_hover_text(crate::version::detalle_completo());
+            .on_hover_text(crate::version::detalle_completo_en(self.idioma()));
 
         if respuesta.clicked() {
             self.presentacion.ventanas.modal_acerca_de = true;
@@ -2075,7 +2166,15 @@ impl AplicacionMapaMental {
     /// No guarda el archivo. Deshacer cambia lo que hay en pantalla; guardar sigue siendo
     /// una decisión aparte.
     pub(crate) fn deshacer(&mut self) {
-        let _ = self.guardar_copia_de_recuperacion();
+        // Con un agente trabajando, deshacer gastaría el historial y la protección del bloqueo
+        // repondría el mapa: se perderían los pasos sin haber cambiado nada.
+        if !AccionSobreElMapa::DeshacerORehacer.se_permite_en(self) {
+            self.establecer_estado(Texto::AvisoBloqueoEdicionRechazada.en(self.idioma()));
+            return;
+        }
+        if let Err(error) = self.guardar_copia_de_recuperacion() {
+            crate::error::registrar(&error, "copia de recuperación antes de deshacer");
+        }
         // Si había un título a medio escribir, se cierra por su puerta, que es la que
         // decide qué pasa con lo tecleado. Cerrarlo a mano aquí dejaba esa decisión
         // duplicada en dos sitios, y este proyecto ya sabe cómo acaba eso.
@@ -2093,7 +2192,13 @@ impl AplicacionMapaMental {
     ///
     /// Simétrica de [`Self::deshacer`], con las mismas cautelas.
     pub(crate) fn rehacer(&mut self) {
-        let _ = self.guardar_copia_de_recuperacion();
+        if !AccionSobreElMapa::DeshacerORehacer.se_permite_en(self) {
+            self.establecer_estado(Texto::AvisoBloqueoEdicionRechazada.en(self.idioma()));
+            return;
+        }
+        if let Err(error) = self.guardar_copia_de_recuperacion() {
+            crate::error::registrar(&error, "copia de recuperación antes de rehacer");
+        }
         self.confirmar_edicion_del_titulo();
 
         let Some(siguiente) = self.mapa.historial.rehacer(&self.mapa.proyecto) else {
@@ -2139,12 +2244,30 @@ impl AplicacionMapaMental {
     /// - `archivo`: la ruta con la que queda asociado, o `None` si aún no tiene ninguna.
     /// - `aviso`: qué contar al usuario. Se le añade la suerte que corrió la copia, salvo
     ///   que el mapa anterior estuviera vacío y no hubiera nada que perder.
+    ///
+    /// # Devuelve
+    /// `false` si no se sustituyó porque un agente tiene el mapa bloqueado. Abrir otro mapa en
+    /// ese momento dejaba la ruta apuntando al archivo nuevo mientras la protección del
+    /// bloqueo reponía el anterior en pantalla: un Ctrl+S escribía un mapa dentro de otro.
     pub fn sustituir_el_mapa_abierto(
         &mut self,
         nuevo: Proyecto,
         archivo: Option<PathBuf>,
         aviso: &str,
-    ) {
+    ) -> bool {
+        if !AccionSobreElMapa::SustituirElMapa.se_permite_en(self) {
+            self.establecer_estado(Texto::AvisoBloqueoEdicionRechazada.en(self.idioma()));
+            return false;
+        }
+        // Se está abriendo otro mapa, que sustituirá a este al llegar: no se empieza otro
+        // entretanto, o lo escrito en él quedaría tapado por el que se abre.
+        if !crate::ui::apertura_del_mapa::se_puede_abrir(self) {
+            self.establecer_estado(Texto::EstadoAbriendoElMapa.en(self.idioma()));
+            return false;
+        }
+        // Un guardado en curso es del mapa que se va: se registra antes de cambiar de mapa,
+        // o su ruta y su huella acabarían en el nuevo.
+        crate::ui::guardado_del_mapa::esperar_los_guardados(self);
         // Un mapa recién creado tiene solo su raíz. Mencionar entonces la copia sería ruido:
         // no había nada que salvar.
         let habia_trabajo = self.mapa.proyecto.nodes.len() > 1;
@@ -2171,6 +2294,8 @@ impl AplicacionMapaMental {
         self.persistencia.cambio_externo_pendiente = false;
         self.persistencia.ultima_huella_guardada =
             archivo.as_deref().and_then(crate::proyectos::huella);
+        // El foco de la visión paso a paso era una tarjeta del mapa anterior.
+        self.lienzo.vista.foco_paso_a_paso = None;
         self.centrar_en_la_raiz();
 
         // Detección temprana: si el mapa abierto reside en la raíz de una unidad o volumen,
@@ -2200,21 +2325,9 @@ impl AplicacionMapaMental {
             ),
         };
         self.establecer_estado(mensaje);
+        true
     }
 
-    /// Vuelve a colocar el mapa si lo coloca el programa.
-    ///
-    /// Hay que llamarla después de cambiar **el contenido** de un nodo, no solo su
-    /// estructura: el ancho y el alto de una tarjeta salen de su título y de cuántas etiquetas
-    /// lleva, así que escribir en cualquiera de esos campos cambia el sitio que ocupa.
-    ///
-    /// Antes solo se recolocaba al añadir o borrar nodos. Desde que la separación entre la
-    /// idea central y sus pilares depende del ancho de la raíz, renombrarla dejaba el mapa
-    /// mal repartido hasta la siguiente reorganización: las tarjetas se montaban, y en la
-    /// franja solapada el clic seleccionaba un nodo y el arrastre se llevaba otro.
-    ///
-    /// En «Posición Libre Manual» no hace nada, que es lo que se espera: ahí los coloca el
-    /// usuario.
     /// Entra en la edición del título de un nodo, en el lienzo.
     ///
     /// Existe para que **haya una sola puerta**. Seis sitios abren la edición —el doble
@@ -2249,7 +2362,22 @@ impl AplicacionMapaMental {
         };
         let titulo = std::mem::take(&mut self.lienzo.edicion.texto);
         self.lienzo.edicion.foco_pendiente = false;
+        self.aplicar_el_titulo_escrito(id, titulo);
+    }
 
+    /// Pone a un nodo el título que ha escrito la persona y recoloca el mapa si ha cambiado.
+    ///
+    /// Es el final común de las dos salidas de la edición: la de
+    /// [`Self::confirmar_edicion_del_titulo`] y la del propio campo del lienzo, que cierra la
+    /// edición en el mismo fotograma en que pierde el foco y entrega aquí lo tecleado. Las dos
+    /// tienen que hacer lo mismo, así que lo hacen en un solo sitio.
+    ///
+    /// Si el nodo ya no existe, o el título no ha cambiado, no se toca el mapa ni se recoloca.
+    ///
+    /// # Parámetros
+    /// - `id`: el nodo cuyo título se ha editado.
+    /// - `titulo`: lo que quedó escrito en el editor.
+    pub(crate) fn aplicar_el_titulo_escrito(&mut self, id: Uuid, titulo: String) {
         let ha_cambiado = match self.mapa.proyecto.nodes.get_mut(&id) {
             Some(nodo) if nodo.title != titulo => {
                 nodo.title = titulo;
@@ -2275,9 +2403,35 @@ impl AplicacionMapaMental {
     /// del árbol: escribir un título, añadir un nodo, plegar una rama. El «si procede» es la
     /// parte que importa: en [`ModoDisposicion::FreeDrag`] el usuario ha colocado los nodos
     /// donde quiere, y recolocarlos le desharía el trabajo en cuanto tocara cualquier cosa.
+    ///
+    /// Hay que llamarla después de cambiar **el contenido** de un nodo, no solo su
+    /// estructura: el ancho y el alto de una tarjeta salen de su título y de cuántas etiquetas
+    /// lleva, así que escribir en cualquiera de esos campos cambia el sitio que ocupa.
+    ///
+    /// Antes solo se recolocaba al añadir o borrar nodos. Desde que la separación entre la
+    /// idea central y sus pilares depende del ancho de la raíz, renombrarla dejaba el mapa
+    /// mal repartido hasta la siguiente reorganización: las tarjetas se montaban, y en la
+    /// franja solapada el clic seleccionaba un nodo y el arrastre se llevaba otro.
     pub fn recolocar_si_procede(&mut self) {
         if self.mapa.proyecto.layout_mode != ModoDisposicion::FreeDrag {
             crate::layout::aplicar_disposicion_automatica(&mut self.mapa.proyecto);
+        }
+    }
+
+    /// Reparte el mapa porque la persona lo ha pedido, y le dice qué ha pasado.
+    ///
+    /// Es la acción «Reorganizar» del menú «Ver y Diseño» y del panel lateral: las dos llaman
+    /// aquí para que no vuelva a corregirse una y quedarse la otra como estaba.
+    ///
+    /// En «Posición Libre Manual» la disposición automática no toca nada. Antes se anunciaba
+    /// «Nodos reorganizados» igualmente, o no se decía nada: el usuario pulsaba, no pasaba
+    /// nada y nadie le explicaba por qué. Ahora se le dice que en ese modo los coloca él.
+    pub fn reorganizar_los_nodos(&mut self) {
+        if self.mapa.proyecto.layout_mode == ModoDisposicion::FreeDrag {
+            self.establecer_estado(Texto::AvisoReorganizarNoAplica.en(self.idioma()));
+        } else {
+            crate::layout::aplicar_disposicion_automatica(&mut self.mapa.proyecto);
+            self.establecer_estado(Texto::AvisoNodosReorganizados.en(self.idioma()));
         }
     }
 
@@ -2332,14 +2486,14 @@ impl AplicacionMapaMental {
 
     /// Muestra el diálogo modal visible de error al abrir «Proyecto e instrucciones».
     pub fn mostrar_aviso_error_proyecto_ia(&mut self, error: &crate::error::AppError) {
-        match error {
-            crate::error::AppError::CarpetaProyectoInvalida { ruta, motivo } => {
+        match error.carpeta_invalida() {
+            Some((ruta, motivo)) => {
                 self.presentacion.aviso_error_proyecto_ia = Some(AvisoErrorProyectoIa {
-                    ruta: ruta.clone(),
+                    ruta: ruta.to_path_buf(),
                     motivo: motivo.clone(),
                 });
             }
-            _ => {
+            None => {
                 self.presentacion.aviso_error_proyecto_ia = Some(AvisoErrorProyectoIa {
                     ruta: self.agentes.espacio_de_trabajo.clone(),
                     motivo: crate::error::MotivoCarpetaInvalida::ErrorGeneral(Box::new(
@@ -2434,6 +2588,11 @@ impl AplicacionMapaMental {
         let mut guardar_solicitado = false;
         let mut exportar_solicitado = false;
         let mut nuevo_mapa_solicitado = false;
+        let mut deshacer_solicitado = false;
+        let mut rehacer_solicitado = false;
+        // Con un campo de texto con el foco, deshacer y rehacer son del campo: `egui` ya
+        // deshace lo tecleado, y deshacer además el mapa hacía dos cosas con una tecla.
+        let teclado_en_un_campo = ctx.egui_wants_keyboard_input();
 
         ctx.input(|i| {
             // Archivo y búsqueda: valen siempre.
@@ -2446,17 +2605,17 @@ impl AplicacionMapaMental {
             if i.modifiers.command && i.key_pressed(egui::Key::F) {
                 self.presentacion.pedir_foco_al_buscador();
             }
-            // Deshacer y rehacer valen aunque se esté escribiendo: son de archivo, no de
-            // estructura, y quien acaba de equivocarse escribiendo es justo quien los busca.
-            if !self.es_solo_lectura_por_raiz() {
+            // Deshacer y rehacer el mapa, con el teclado libre. Se anotan y se ejecutan al
+            // salir del cierre, porque dejan una copia de recuperación en disco.
+            if !teclado_en_un_campo && !self.es_solo_lectura_por_raiz() {
                 if i.modifiers.command && !i.modifiers.shift && i.key_pressed(egui::Key::Z) {
-                    self.deshacer();
+                    deshacer_solicitado = true;
                 }
                 if i.modifiers.command
                     && (i.key_pressed(egui::Key::Y)
                         || (i.modifiers.shift && i.key_pressed(egui::Key::Z)))
                 {
-                    self.rehacer();
+                    rehacer_solicitado = true;
                 }
             }
 
@@ -2466,14 +2625,33 @@ impl AplicacionMapaMental {
             if permitir_estructura && !i.modifiers.any() && i.key_pressed(egui::Key::Home) {
                 self.centrar_en_la_raiz();
             }
+            // Esc quita el foco de la visión paso a paso. Como `Inicio`, solo cambia la vista.
+            if permitir_estructura
+                && !i.modifiers.any()
+                && i.key_pressed(egui::Key::Escape)
+                && self.lienzo.vista.foco_paso_a_paso.is_some()
+            {
+                crate::ui::paso_a_paso::quitar_el_foco(self);
+            }
 
-            if !permitir_estructura || self.es_solo_lectura_por_raiz() {
+            // Con un agente trabajando, los atajos de estructura no actúan: antes añadían el
+            // nodo, la protección del bloqueo lo reponía y la selección quedaba apuntando a un
+            // nodo que ya no existía.
+            if !permitir_estructura
+                || self.es_solo_lectura_por_raiz()
+                || !AccionSobreElMapa::Editar.se_permite_en(self)
+            {
                 return;
             }
 
             // Estructura del mapa: solo con el teclado libre.
             if i.modifiers.command && i.key_pressed(egui::Key::N) {
                 nuevo_mapa_solicitado = true;
+            }
+            // Con la visión paso a paso encendida, el teclado solo recorre: no crea, no borra y
+            // no abre tarjetas.
+            if !crate::ui::paso_a_paso::el_teclado_puede_editar(self) {
+                return;
             }
             // `Insert` es el alias de `Tab` que suelen tener otros programas de mapas mentales.
             if (i.key_pressed(egui::Key::Tab) && !i.modifiers.shift)
@@ -2492,8 +2670,14 @@ impl AplicacionMapaMental {
             }
         });
 
+        if deshacer_solicitado {
+            self.deshacer();
+        }
+        if rehacer_solicitado {
+            self.rehacer();
+        }
         if guardar_solicitado {
-            self.solicitar_guardado(false);
+            self.solicitar_guardar();
         }
         if exportar_solicitado {
             self.exportar_markdown_dialogo();
@@ -2558,4 +2742,128 @@ impl AplicacionMapaMental {
             }
         }
     }
+}
+
+/// Un fotograma entero de la aplicación, sin depender de `eframe`.
+///
+/// Es el cuerpo de [`eframe::App::ui`]: el orden y su porqué están descritos allí. Vive aparte
+/// para que el modo de inspección lo ejecute dentro de un contexto de
+/// `egui` propio, sin ventana, y pruebe así exactamente lo que ve una persona.
+///
+/// # Parámetros
+/// - `app`: la aplicación, que el fotograma modifica.
+/// - `ui`: el `Ui` raíz del fotograma.
+pub(crate) fn fotograma(app: &mut AplicacionMapaMental, ui: &mut egui::Ui) {
+    let ctx = ui.ctx().clone();
+
+    // Escala de la interfaz: aplica la preferencia guardada y recoge los cambios que
+    // el usuario haya hecho con Ctrl + / Ctrl - / Ctrl 0.
+    app.sincronizar_escala_interfaz(&ctx);
+
+    // Autoguardado: comprueba si toca escribir la copia de seguridad. En la inmensa
+    // mayoría de los fotogramas se limita a comparar dos instantes y salir.
+    app.procesar_autoguardado();
+
+    // `egui` solo repinta cuando hay actividad. Sin esta petición, una ventana
+    // inactiva dejaría de recibir fotogramas y el autoguardado no llegaría a
+    // dispararse: justo el caso en el que más falta hace, con el usuario ausente.
+    ctx.request_repaint_after(app.persistencia.autoguardado.intervalo());
+
+    // Aviso de recuperación, antes que nada: si hay trabajo de una sesión anterior,
+    // el usuario debe decidir sobre él antes de seguir.
+    ai_modal::dibujar_modal_recuperacion(app, &ctx);
+
+    // Ventana de conexión con agentes de IA.
+    conexiones_modal::dibujar_modal_conexiones(app, &ctx);
+    app.procesar_eventos_de_envio(&ctx);
+    sesion_agente_modal::dibujar_modal_sesion_agente(app, &ctx);
+
+    // Atajos de teclado
+    app.atender_atajos_de_teclado(&ctx);
+
+    // Registra los guardados terminados antes de mirar el archivo, para que la vigilancia
+    // reconozca como propio lo que acaba de escribirse.
+    crate::ui::guardado_del_mapa::procesar_guardados(app);
+    // Coloca el mapa que se pidió abrir, escanear o importar, si ya está preparado.
+    crate::ui::apertura_del_mapa::procesar_aperturas(app);
+    // Coloca la lista de agentes que se pidió buscar, si ya está.
+    crate::ui::conexiones_modal::recoger_la_busqueda(app);
+    // Abre la sesión con el agente cuando ya se leyó lo que necesita.
+    recoger_la_preparacion(app);
+
+    // Atiende eventos de vigilancia externa de archivos (.mmcelt modificado por IA)
+    app.procesar_eventos_de_vigilancia();
+
+    // Recoge, sin esperar, el resultado de la comprobación de versión nueva.
+    app.presentacion.version_nueva.atender(&ctx);
+
+    // Top Toolbar
+    toolbar::dibujar_barra_de_herramientas(app, ui);
+
+    app.dibujar_barra_de_estado(ui);
+
+    // Inspector de la derecha
+    sidebar::dibujar_panel_lateral(app, ui);
+
+    // El lienzo infinito, en el centro
+    canvas::dibujar_lienzo(app, ui);
+    // Si se acaba de soltar un nodo encima de otro, el menú para decidir qué hacer.
+    suelta_de_nodo::atender_la_suelta(app, &ctx);
+    // Si se acaba de hacer clic derecho sobre un nodo, su menú contextual.
+    menu_contextual_nodo::atender_el_menu_contextual(app, &ctx);
+
+    // Diálogos y ventanas emergentes
+    ai_modal::dibujar_modales(app, &ctx);
+    crate::guardado_como::dibujar_modal_guardar_como(app, &ctx);
+    crate::ui::dialogo_de_cierre::atender_peticion_de_cierre(app, &ctx);
+    crate::ui::dialogo_de_cierre::dibujar_dialogo_de_cierre(app, &ctx);
+
+    // Antes de que el historial vea el fotograma: con el mapa bloqueado no queda cambio.
+    proteger_el_mapa_bloqueado(app);
+
+    // El historial mira el mapa al final del fotograma, cuando ya han pasado por él el
+    // lienzo, el inspector y los modales. Si algo ha cambiado, anota el estado anterior.
+    // En la inmensa mayoría de los fotogramas se queda en comparar dos números.
+    app.mapa.historial.observar_si_cambio(
+        &app.mapa.proyecto,
+        app.mapa.proyecto.revision(),
+        std::time::Instant::now(),
+    );
+}
+
+/// Construye la aplicación con la que arranca el modo de inspección.
+///
+/// Parte de un estado limpio, como las pruebas: preferencias de fábrica con el idioma pedido,
+/// sin buscar copias de recuperación y sin consultar la versión nueva en la red. La carpeta de
+/// datos la elige quien inspecciona, de modo que preferencias y copias de recuperación se
+/// escriben allí y nunca en el perfil de la persona que ejecuta el programa.
+///
+/// # Parámetros
+/// - `ctx`: contexto de `egui` en el que se instalan el tema y las fuentes.
+/// - `idioma`: idioma de la interfaz.
+/// - `carpeta_datos`: dónde se escriben las preferencias y las copias de recuperación.
+pub(crate) fn aplicacion_para_inspeccion(
+    ctx: &egui::Context,
+    idioma: crate::textos::Idioma,
+    carpeta_datos: PathBuf,
+) -> AplicacionMapaMental {
+    let preferencias = Preferencias {
+        idioma,
+        ..Preferencias::default()
+    };
+    let bienvenida = Texto::MensajeBienvenida.en(idioma).to_string();
+    AplicacionMapaMental::nueva_interna(ctx, preferencias, None, bienvenida, Some(carpeta_datos))
+}
+
+/// El último mensaje de la barra de estado, se vea todavía o ya se haya desvanecido.
+pub(crate) fn mensaje_de_estado(app: &AplicacionMapaMental) -> Option<&str> {
+    app.presentacion
+        .mensaje_de_estado
+        .as_ref()
+        .map(|(mensaje, _)| mensaje.as_str())
+}
+
+/// Los avisos de error pendientes de cerrar, en el orden en que se muestran.
+pub(crate) fn avisos_de_error(app: &AplicacionMapaMental) -> Vec<String> {
+    app.presentacion.avisos_de_error.iter().cloned().collect()
 }

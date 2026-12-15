@@ -12,6 +12,7 @@
 //! libre; no sabe nada de OPML ni de XML. Eso vive en `crate::exportacion_opml` y
 //! `crate::exportacion_freemind`, que son quienes conocen cada formato.
 
+use crate::error::{AppError, AppResult, OperacionDeFormato};
 use crate::model::{
     ConexionCruzada, EstadoNodo, EstadoRevision, ModoDisposicion, Nodo, PrioridadNodo, Proyecto,
     RolNodo,
@@ -67,6 +68,12 @@ pub struct MetadatosNodoExterno {
     /// Corrección explícita exigida a la IA.
     #[serde(default)]
     pub correction_feedback: String,
+    /// Si una persona había tocado el nodo desde el último cambio de la IA. Sin ella, un
+    /// descarte de la persona volvería de OPML o FreeMind como descarte de la IA. Solo se
+    /// escribe cuando es `true`, así que lo exportado de los nodos que nadie ha tocado no
+    /// cambia, y un bloque sin el campo se lee como `false`.
+    #[serde(default, skip_serializing_if = "super::tipos::es_falso")]
+    pub tocado_por_una_persona: bool,
     /// Posición `[X, Y]` en el lienzo infinito de MMCelt.
     pub pos: [f32; 2],
     /// Si sus hijos estaban plegados en MMCelt.
@@ -86,6 +93,7 @@ impl MetadatosNodoExterno {
             role: nodo.role,
             review_status: nodo.review_status,
             correction_feedback: nodo.correction_feedback.clone(),
+            tocado_por_una_persona: nodo.lo_ha_tocado_una_persona(),
             pos: nodo.pos,
             collapsed: nodo.collapsed,
         }
@@ -104,6 +112,7 @@ impl MetadatosNodoExterno {
         nodo.role = self.role;
         nodo.review_status = self.review_status;
         nodo.correction_feedback = self.correction_feedback.clone();
+        nodo.recuperar_el_contacto_humano(self.tocado_por_una_persona);
         nodo.pos = self.pos;
         nodo.collapsed = self.collapsed;
     }
@@ -174,13 +183,20 @@ impl MetadatosProyectoExterno {
 /// # Parámetros
 /// - `notas_usuario`: el texto libre que la persona escribió en el nodo.
 /// - `metadatos`: lo que ese formato no puede representar de otra forma.
-pub fn construir_nota_de_nodo(notas_usuario: &str, metadatos: &MetadatosNodoExterno) -> String {
+///
+/// # Errores
+/// [`AppError::Formato`] si los metadatos no se pueden serializar, que hoy no ocurre: no tienen
+/// claves que no sean texto ni números no finitos.
+pub fn construir_nota_de_nodo(
+    notas_usuario: &str,
+    metadatos: &MetadatosNodoExterno,
+) -> AppResult<String> {
     let json = serde_json::to_string(metadatos)
-        .expect("MetadatosNodoExterno siempre serializa: no tiene claves ni floats no finitos");
+        .map_err(|error| AppError::formato(OperacionDeFormato::PrepararDatosDeNodo, error))?;
     if notas_usuario.trim().is_empty() {
-        format!("{MARCA_METADATOS_NODO} {json}")
+        Ok(format!("{MARCA_METADATOS_NODO} {json}"))
     } else {
-        format!("{notas_usuario}\n\n{MARCA_METADATOS_NODO} {json}")
+        Ok(format!("{notas_usuario}\n\n{MARCA_METADATOS_NODO} {json}"))
     }
 }
 
@@ -188,13 +204,16 @@ pub fn construir_nota_de_nodo(notas_usuario: &str, metadatos: &MetadatosNodoExte
 ///
 /// Se llama exclusivamente sobre la nota del nodo raíz, después de
 /// [`construir_nota_de_nodo`], porque el proyecto no tiene un nodo propio donde vivir.
+///
+/// # Errores
+/// [`AppError::Formato`] si los metadatos no se pueden serializar, que hoy no ocurre.
 pub fn anadir_metadatos_de_proyecto(
     nota_raiz: &str,
     metadatos: &MetadatosProyectoExterno,
-) -> String {
+) -> AppResult<String> {
     let json = serde_json::to_string(metadatos)
-        .expect("MetadatosProyectoExterno siempre serializa: no tiene floats no finitos");
-    format!("{nota_raiz}\n{MARCA_METADATOS_PROYECTO} {json}")
+        .map_err(|error| AppError::formato(OperacionDeFormato::PrepararDatosDeProyecto, error))?;
+    Ok(format!("{nota_raiz}\n{MARCA_METADATOS_PROYECTO} {json}"))
 }
 
 /// Lo que resulta de separar una nota importada en su prosa y sus metadatos MMCelt.
@@ -279,7 +298,7 @@ mod pruebas {
     fn una_nota_vacia_produce_metadatos_sin_marca_de_prosa_vacia() {
         let nodo = nodo_de_ejemplo();
         let metadatos = MetadatosNodoExterno::desde_nodo(&nodo);
-        let nota = construir_nota_de_nodo("", &metadatos);
+        let nota = construir_nota_de_nodo("", &metadatos).expect("nota de prueba");
         assert!(
             !nota.starts_with('\n'),
             "sin prosa, la nota no debe empezar con una línea en blanco"
@@ -293,7 +312,8 @@ mod pruebas {
     fn ida_y_vuelta_de_los_metadatos_de_un_nodo_es_exacta() {
         let original = nodo_de_ejemplo();
         let metadatos = MetadatosNodoExterno::desde_nodo(&original);
-        let nota_exportada = construir_nota_de_nodo(&original.notes, &metadatos);
+        let nota_exportada =
+            construir_nota_de_nodo(&original.notes, &metadatos).expect("nota de prueba");
 
         let importada = separar_nota_importada(&nota_exportada);
         assert_eq!(importada.notas_usuario, original.notes);
@@ -342,8 +362,10 @@ mod pruebas {
         let nota_raiz = construir_nota_de_nodo(
             "Nota de la raíz.",
             &MetadatosNodoExterno::desde_nodo(proyecto.nodo_raiz().unwrap()),
-        );
-        let nota_completa = anadir_metadatos_de_proyecto(&nota_raiz, &metadatos);
+        )
+        .expect("nota de prueba");
+        let nota_completa =
+            anadir_metadatos_de_proyecto(&nota_raiz, &metadatos).expect("nota de prueba");
 
         let importada = separar_nota_importada(&nota_completa);
         assert_eq!(importada.notas_usuario, "Nota de la raíz.");

@@ -13,7 +13,7 @@ Claude Code es el asistente oficial de terminal de Anthropic, diseñado para pro
 
 1. En el menú de MMCelt, elige `🤖 Inteligencia Artificial` → `📤 Enviar a...` y selecciona **Claude Code**.
 2. Se abrirá una ventana donde podrás revisar las instrucciones y el contexto que se enviarán al asistente.
-3. Pulsa el botón **Iniciar en consola**. No hace falta que abras una terminal manualmente: MMCelt se encarga de abrir una consola nueva en la carpeta de tu proyecto, crea el expediente de trabajo y activa la vigilancia en segundo plano.
+3. Pulsa el botón **Iniciar en consola**. No hace falta que abras una terminal manualmente: MMCelt se encarga de abrir una consola nueva en la carpeta de tu proyecto, crea la carpeta del envío y activa la vigilancia en segundo plano.
 4. Continúa la conversación con la IA en esa ventana de terminal. Cuando el asistente proponga o amplíe ideas en el mapa, utilizará la herramienta `mmcelt_sync_ai_progress` y verás aparecer los nuevos nodos directamente en tu pantalla.
 
 MMCelt aprovecha la sesión que ya tengas configurada en Claude Code; no te pedirá claves de API adicionales ni gestionará tu facturación de Anthropic.

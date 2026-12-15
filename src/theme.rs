@@ -44,6 +44,9 @@ use serde::{Deserialize, Serialize};
 // Constantes de forma
 // ---------------------------------------------------------------------------
 
+/// Cuántos colores de rama tiene cada paleta. Es un tamaño fijo para que ningún índice se salga.
+pub const COLORES_DE_RAMA: usize = 8;
+
 /// Radio de redondeo de botones, campos y demás controles, en puntos.
 const REDONDEO_CONTROL: u8 = 5;
 
@@ -74,6 +77,12 @@ const SIN_EXPANSION: f32 = 0.0;
 ///
 /// Por debajo de la unidad para que el texto siga leyéndose a través del resaltado.
 const OPACIDAD_SELECCION_TEXTO: f32 = 0.45;
+
+/// Opacidad de lo que queda fuera del foco en la visión paso a paso: tarjetas, textos y líneas.
+///
+/// Lo bastante baja para que el vecindario del foco destaque a primera vista y lo bastante alta
+/// para que el resto del mapa se siga reconociendo y se sepa dónde se está.
+pub(crate) const OPACIDAD_FUERA_DEL_FOCO: f32 = 0.25;
 
 /// Desplazamiento vertical de la sombra de una ventana, en puntos.
 const DESPLAZAMIENTO_SOMBRA_VENTANA: [i8; 2] = [0, 4];
@@ -124,32 +133,13 @@ impl AppThemeMode {
     /// # Devuelve
     /// El nombre del tema con su emoji correspondiente, en el idioma solicitado.
     pub fn nombre_para_interfaz(&self, idioma: crate::textos::Idioma) -> &'static str {
-        use crate::textos::Idioma;
-        match (self, idioma) {
-            (AppThemeMode::Dark, Idioma::Espanol) => "🌙 Tema Oscuro",
-            (AppThemeMode::Light, Idioma::Espanol) => "☀️ Tema Claro",
-            (AppThemeMode::HighContrast, Idioma::Espanol) => "👁️ Alto Contraste",
-
-            (AppThemeMode::Dark, Idioma::Ingles) => "🌙 Dark Theme",
-            (AppThemeMode::Light, Idioma::Ingles) => "☀️ Light Theme",
-            (AppThemeMode::HighContrast, Idioma::Ingles) => "👁️ High Contrast",
-
-            (AppThemeMode::Dark, Idioma::Frances) => "🌙 Thème Sombre",
-            (AppThemeMode::Light, Idioma::Frances) => "☀️ Thème Clair",
-            (AppThemeMode::HighContrast, Idioma::Frances) => "👁️ Contraste élevé",
-
-            (AppThemeMode::Dark, Idioma::Aleman) => "🌙 Dunkles Thema",
-            (AppThemeMode::Light, Idioma::Aleman) => "☀️ Helles Thema",
-            (AppThemeMode::HighContrast, Idioma::Aleman) => "👁️ Hoher Kontrast",
-
-            (AppThemeMode::Dark, Idioma::Ruso) => "🌙 Тёмная тема",
-            (AppThemeMode::Light, Idioma::Ruso) => "☀️ Светлая тема",
-            (AppThemeMode::HighContrast, Idioma::Ruso) => "👁️ Высокий контраст",
-
-            (AppThemeMode::Dark, Idioma::ChinoSimplificado) => "🌙 深色主题",
-            (AppThemeMode::Light, Idioma::ChinoSimplificado) => "☀️ 浅色主题",
-            (AppThemeMode::HighContrast, Idioma::ChinoSimplificado) => "👁️ 高对比度",
-        }
+        use crate::textos::Texto;
+        let texto = match self {
+            AppThemeMode::Dark => Texto::TemaOscuro,
+            AppThemeMode::Light => Texto::TemaClaro,
+            AppThemeMode::HighContrast => Texto::TemaAltoContraste,
+        };
+        texto.en(idioma)
     }
 
     /// Indica si el tema es de fondo oscuro con texto claro.
@@ -276,7 +266,7 @@ pub struct ThemeConfig {
     pub sombra: Color32,
 
     /// Colores asignados cíclicamente a las ramas principales del mapa.
-    pub colores_de_las_ramas: Vec<Color32>,
+    pub colores_de_las_ramas: [Color32; COLORES_DE_RAMA],
 }
 
 impl ThemeConfig {
@@ -331,7 +321,7 @@ impl ThemeConfig {
             aviso: Color32::from_rgb(251, 191, 36),
             peligro: Color32::from_rgb(252, 160, 160),
             sombra: Color32::from_black_alpha(96),
-            colores_de_las_ramas: vec![
+            colores_de_las_ramas: [
                 Color32::from_rgb(59, 130, 246), // Azul
                 Color32::from_rgb(16, 185, 129), // Esmeralda
                 Color32::from_rgb(245, 158, 11), // Ámbar
@@ -381,7 +371,7 @@ impl ThemeConfig {
             aviso: Color32::from_rgb(146, 64, 14),
             peligro: Color32::from_rgb(185, 28, 28),
             sombra: Color32::from_black_alpha(28),
-            colores_de_las_ramas: vec![
+            colores_de_las_ramas: [
                 Color32::from_rgb(29, 78, 216),  // Azul
                 Color32::from_rgb(4, 120, 87),   // Esmeralda
                 Color32::from_rgb(180, 83, 9),   // Ámbar
@@ -428,7 +418,7 @@ impl ThemeConfig {
             aviso: Color32::from_rgb(255, 255, 0),
             peligro: Color32::from_rgb(255, 170, 170),
             sombra: Color32::from_black_alpha(160),
-            colores_de_las_ramas: vec![
+            colores_de_las_ramas: [
                 Color32::from_rgb(0, 255, 255),   // Cyan
                 Color32::from_rgb(0, 255, 0),     // Verde brillante
                 Color32::from_rgb(255, 255, 0),   // Amarillo
@@ -452,8 +442,7 @@ impl ThemeConfig {
     /// # Devuelve
     /// El color correspondiente a esa rama.
     pub fn color_de_la_rama(&self, branch_index: usize) -> Color32 {
-        let len = self.colores_de_las_ramas.len();
-        self.colores_de_las_ramas[branch_index % len]
+        self.colores_de_las_ramas[branch_index % COLORES_DE_RAMA]
     }
 
     // -----------------------------------------------------------------------

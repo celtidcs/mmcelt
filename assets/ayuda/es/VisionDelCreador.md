@@ -95,8 +95,8 @@ guarda tu perfil de forma permanente, en `.mmcelt/instrucciones-agente.md`. Deba
 solo hay dos botones: `Cancelar`, que no guarda nada ni deja rastro, y el que arranca el agente.
 
 **Léela al menos una vez.** Si el mapa, las reglas o una fuente cambian después de abrir la
-confirmación, MMCelt la da por caducada y obliga a revisar el contenido otra vez. Así el expediente
-`inicio.md` y el agente reciben exactamente los mismos bytes que viste en pantalla.
+confirmación, MMCelt la da por caducada y obliga a revisar el contenido otra vez. Así el archivo de
+instrucciones completas del envío y el agente reciben exactamente los mismos bytes que viste en pantalla.
 
 ### 🤔 Si nunca has trabajado así
 

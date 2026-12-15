@@ -310,7 +310,7 @@ if (Test-Path (Join-Path $raiz_proyecto "Cargo.toml")) {
     if ($raiz_proyecto.Path -match $patron_sincronizada) {
         Escribir-Aviso "El proyecto esta ubicado dentro de una carpeta sincronizada en la nube."
         Write-Host "     Advertencia: El enlazador de Windows (link.exe) puede fallar con LNK1201 si el directorio" -ForegroundColor Gray
-        Write-Host "     'target' se sincroniza en tiempo real. MMCelt incluye .cargo/config.toml para redirigirlo." -ForegroundColor Gray
+        Write-Host "     'target' se sincroniza en tiempo real. Para sacarlo de la nube, crea .cargo/config.toml con target-dir (ver guia-de-clonado.md)." -ForegroundColor Gray
     }
 } else {
     Escribir-Fallo "No se encontro Cargo.toml en $raiz_proyecto"

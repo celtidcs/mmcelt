@@ -74,8 +74,8 @@ inglés, francés, alemán, ruso y chino simplificado.
 
 Qué hace
 
-Es un solo archivo. El ejecutable ocupa 12,58 MiB (13,20 MB) en Windows y 16,28 MiB en Linux, y no
-necesita instalador, ni WebView2, ni Node, ni Python. Se copia a un lápiz de memoria y funciona.
+Es un solo archivo. El ejecutable de la versión 0.16.1 ocupa 12,60 MiB (13,21 MB) en Windows y
+16,28 MiB (17,07 MB) en Linux, y no necesita instalador, ni WebView2, ni Node, ni Python. Se copia a un lápiz de memoria y funciona.
 
 Ofrece un lienzo infinito: paneo con el botón central o derecho del ratón, zoom con la rueda centrado
 en el cursor, y disposición automática en árbol horizontal, radial o libre.
@@ -93,7 +93,15 @@ Se conecta con los agentes en un clic. El menú Inteligencia Artificial, opción
 mis IAs, busca los agentes instalados en el equipo, los muestra y los configura, haciendo antes una
 copia de seguridad de sus archivos de configuración. Si tienes varias cuentas de Claude Code o de
 Codex CLI, cada una aparece en su propia ficha y se conecta por separado, y la consola se abre con la
-cuenta que elijas.
+cuenta que elijas. Una casilla de esa ventana, desmarcada de fábrica, permite que Codex CLI y Claude
+Code usen las herramientas de MMCelt sin pedir permiso cada vez; al cambiarla, MMCelt la aplica
+enseguida a los agentes ya conectados.
+
+Deja ordenado lo que haces con los agentes. Dentro de la carpeta de trabajo crea una carpeta
+visible, Trabajo con agentes en español, con un léame, el historial de todos los encargos, una
+carpeta por cada envío con el encargo y las instrucciones completas que recibió el agente, y las
+copias de seguridad de los mapas que un agente ha sobrescrito, que se abren directamente con MMCelt.
+De cada archivo se conservan las diez copias más recientes.
 
 Guarda automáticamente. Cada dos minutos, si el mapa ha cambiado, se guarda una copia en los datos
 del usuario. Si el programa se cierra de forma inesperada, al volver a abrirlo ofrece recuperar ese
@@ -168,8 +176,12 @@ Si ya tenías conectado uno de esos cuatro entornos, desconéctalo desde una ver
 actualizar: al desaparecer su fila desaparece también el botón que limpiaba su configuración, y el
 registro quedaría huérfano en el archivo de ese programa.
 
-Antigravity CLI (agy) es la consola oficial de Google y sustituye a Gemini CLI. Funciona con una
-cuenta normal de Google, sin necesidad de claves de API ni de cuentas de pago. MMCelt se integra con
+Antigravity CLI (agy) es la consola oficial de Google con la que ha sustituido a Gemini CLI, que
+desde el 18 de junio de 2026 deja de atender a las cuentas personales y solo sigue disponible con
+claves de API de pago y licencias de empresa, según el anuncio de Google del 19 de mayo de 2026
+(https://developers.googleblog.com/en/an-important-update-transitioning-gemini-cli-to-antigravity-cli/).
+Su guía de instalación dice que agy admite el inicio de sesión con una cuenta personal de Google y que
+la clave de API de Gemini es opcional (https://antigravity.google/docs/install). MMCelt se integra con
 Antigravity CLI preparando el envío, redactando el expediente y vigilando la actividad en el mapa.
 
 Las guías por plataforma están en la carpeta documentacion/integraciones. Conviene empezar por
@@ -177,8 +189,7 @@ manual-de-control-ia.md, que explica los dos flujos de trabajo de principio a fi
 claude-mcp.md trata Claude Code, que es el agente integrado, y explica además Claude Desktop, que ya
 no se conecta desde el programa. La guía chatgpt.md cubre ChatGPT web con copia manual y Codex CLI,
 que es el agente integrado. La guía gemini.md cubre los Gems y los contextos largos, con Antigravity
-CLI (agy) como agente integrado; lo que cuenta sobre el IDE antiguo de Antigravity queda como
-referencia, no como conexión disponible. Estas guías describen también entornos que ya no se conectan
+CLI (agy) como agente integrado. Estas guías describen también entornos que ya no se conectan
 desde MMCelt, porque explican cómo funciona cada plataforma y porque su integración sigue abierta para
 el futuro.
 
@@ -189,9 +200,18 @@ Windows o target/release/mmcelt en Linux:
 
 cargo build --release
 
-Para ejecutar la batería completa de pruebas:
+Para ejecutar la batería completa de pruebas del programa:
 
-cargo test
+cargo test --all-features
+
+Las tres bibliotecas propias que lleva la carpeta bibliotecas tienen sus pruebas aparte, y se ejecutan
+cada una con su manifiesto y su propia carpeta de compilación:
+
+cargo test --manifest-path bibliotecas/aviso-version-github/Cargo.toml --target-dir target/aviso-version-github
+
+cargo test --manifest-path bibliotecas/deteccion-agentes/Cargo.toml --target-dir target/deteccion-agentes
+
+cargo test --manifest-path bibliotecas/inspeccion-egui/Cargo.toml --target-dir target/inspeccion-egui
 
 El ejecutable admite dos argumentos. Para ver la versión, la fecha de compilación, el commit y la
 rama:
@@ -210,11 +230,14 @@ carpeta documentacion/infraestructura.
 
 Cómo contribuir
 
-Antes de proponer un cambio, comprueba que pasan en Windows y en Linux la batería de pruebas con
-cargo test, el linter con cargo clippy en modo -D warnings sin ningún aviso, el formateador con cargo
-fmt --check sin diferencias, la documentación con cargo doc y la auditoría de dependencias con cargo
-audit sin vulnerabilidades. Las órdenes exactas están en el documento requisitos.md de la carpeta
-documentacion/infraestructura.
+Antes de proponer un cambio, comprueba que pasan en Windows y en Linux las mismas comprobaciones que
+la integración continua: la batería de pruebas con cargo test --all-features, más las de las tres
+bibliotecas con su --manifest-path; el linter con
+cargo clippy --all-targets --all-features -- -D warnings, sin ningún aviso; el formateador con
+cargo fmt --check, sin diferencias; la documentación con cargo doc --all-features --no-deps y la
+variable RUSTDOCFLAGS="-D warnings", sin la cual cargo doc termina bien aunque emita avisos; y la
+auditoría de dependencias con cargo audit, sin vulnerabilidades. Las órdenes exactas están en el
+documento requisitos.md de la carpeta documentacion/infraestructura.
 
 Versión y publicación
 

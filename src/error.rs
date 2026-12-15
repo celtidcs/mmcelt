@@ -35,6 +35,9 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+/// Constructor y consulta con nombre del error de carpeta de proyecto no válida.
+mod carpeta_invalida;
+
 /// Nivel de gravedad de un error, usado por la interfaz para decidir cómo mostrarlo.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Severidad {
@@ -57,6 +60,29 @@ impl Severidad {
     }
 }
 
+/// Nodo al que apunta un fallo estructural, cuando a veces no se puede nombrar.
+///
+/// Lo que no tiene identificador no se describe con una palabra fija en un idioma: se marca
+/// con su variante y el catálogo de textos lo dice en el del usuario.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NodoSenalado {
+    /// El identificador del nodo.
+    Id(String),
+    /// No se sabe qué nodo es.
+    Desconocido,
+    /// No hay ninguno: el nodo no declara padre.
+    Ninguno,
+}
+
+/// El nodo señalado tal como va al registro técnico: su identificador, o el nombre de la
+/// variante si no lo tiene.
+fn nodo_para_el_registro(nodo: &NodoSenalado) -> String {
+    match nodo {
+        NodoSenalado::Id(id) => id.clone(),
+        NodoSenalado::Desconocido | NodoSenalado::Ninguno => format!("{nodo:?}"),
+    }
+}
+
 /// Motivo concreto por el que un mapa mental no supera la validación estructural.
 ///
 /// Se separa de [`AppError`] porque la validación necesita señalar **qué** nodo
@@ -67,13 +93,16 @@ pub enum FalloEstructural {
     /// El `root_id` del proyecto no corresponde a ningún nodo del mapa `nodes`.
     RaizInexistente { root_id: String },
     /// Un nodo referencia como hijo un identificador que no existe.
-    HijoInexistente { padre: String, hijo: String },
+    HijoInexistente { padre: NodoSenalado, hijo: String },
     /// Un nodo referencia como padre un identificador que no existe.
     PadreInexistente { nodo: String, padre: String },
     /// Se alcanzó el mismo nodo dos veces: la estructura contiene un ciclo.
     CicloDetectado { nodo: String },
     /// Existen nodos que no se alcanzan descendiendo desde la raíz.
-    NodosHuerfanos { cantidad: usize, ejemplo: String },
+    NodosHuerfanos {
+        cantidad: usize,
+        ejemplo: NodoSenalado,
+    },
     /// La profundidad del árbol supera el límite admitido.
     ProfundidadExcesiva { limite: usize },
     /// El número de nodos supera el límite admitido.
@@ -86,7 +115,7 @@ pub enum FalloEstructural {
     /// El nodo raíz declara un padre, lo que rompe la definición de raíz del árbol.
     RaizConPadre { root_id: String, padre: String },
     /// Un nodo declara un padre, pero ese padre no lo incluye en su lista de hijos.
-    PadreNoReciproco { nodo: String, padre: String },
+    PadreNoReciproco { nodo: String, padre: NodoSenalado },
     /// Un padre declara un hijo, pero el hijo no apunta a ese padre en su `parent_id`.
     HijoNoReciproco { padre: String, hijo: String },
     /// Una conexión cruzada declara como origen un nodo que no existe.
@@ -113,9 +142,11 @@ impl fmt::Display for FalloEstructural {
                 f,
                 "el nodo raíz declarado ({root_id}) no existe entre los nodos del mapa"
             ),
-            FalloEstructural::HijoInexistente { padre, hijo } => {
-                write!(f, "el nodo {padre} declara un hijo ({hijo}) que no existe")
-            }
+            FalloEstructural::HijoInexistente { padre, hijo } => write!(
+                f,
+                "el nodo {padre} declara un hijo ({hijo}) que no existe",
+                padre = nodo_para_el_registro(padre)
+            ),
             FalloEstructural::PadreInexistente { nodo, padre } => {
                 write!(f, "el nodo {nodo} declara un padre ({padre}) que no existe")
             }
@@ -125,7 +156,8 @@ impl fmt::Display for FalloEstructural {
             ),
             FalloEstructural::NodosHuerfanos { cantidad, ejemplo } => write!(
                 f,
-                "hay {cantidad} nodo(s) que no cuelgan de la raíz (por ejemplo {ejemplo})"
+                "hay {cantidad} nodo(s) que no cuelgan de la raíz (por ejemplo {ejemplo})",
+                ejemplo = nodo_para_el_registro(ejemplo)
             ),
             FalloEstructural::PosicionNoFinita { nodo } => write!(
                 f,
@@ -145,7 +177,8 @@ impl fmt::Display for FalloEstructural {
             ),
             FalloEstructural::PadreNoReciproco { nodo, padre } => write!(
                 f,
-                "el nodo {nodo} declara como padre a {padre}, pero ese padre no lo incluye en su lista de hijos"
+                "el nodo {nodo} declara como padre a {padre}, pero ese padre no lo incluye en su lista de hijos",
+                padre = nodo_para_el_registro(padre)
             ),
             FalloEstructural::HijoNoReciproco { padre, hijo } => write!(
                 f,
@@ -186,6 +219,8 @@ pub enum MotivoCarpetaInvalida {
     MapaEnRaizDebeTrasladarse,
     /// El agente MCP está registrado para otra carpeta; actualiza la conexión.
     AgenteRegistradoParaOtraCarpeta,
+    /// El agente tiene registrada otra copia de MMCelt; actualiza la conexión.
+    AgenteRegistradoPorOtraCopia,
     /// La carpeta declarada por el agente no existe.
     CarpetaAgenteNoExiste,
     /// El recibo del agente está incompleto.
@@ -208,6 +243,11 @@ pub enum MotivoCarpetaInvalida {
     DestinoYaExiste,
     /// No se pudo mover el archivo de mapa a la carpeta de destino.
     NoSePudoMoverMapa,
+    /// Faltaba la carpeta de mapas que MMCelt usa por omisión y no se ha podido crear.
+    NoSePudoCrearLaCarpetaPorDefecto {
+        /// Explicación del sistema operativo de por qué ha fallado la creación.
+        causa: String,
+    },
     /// Error general encapsulado mediante clave tipada.
     ErrorGeneral(Box<ClaveError>),
 }
@@ -268,6 +308,83 @@ pub enum MotivoEntradaInvalida {
     CaracteresDeControlInvisibles,
 }
 
+/// Por qué no se puede usar el agente elegido para una sesión.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MotivoAgenteNoDisponible {
+    /// No tiene consola ni conexión MCP.
+    SinConsolaNiMcp,
+    /// El producto no ofrece una consola que MMCelt sepa abrir.
+    ConsolaNoCompatible,
+    /// No tiene consola.
+    SinConsola,
+    /// La ruta de su consola no es un archivo.
+    ConsolaNoEsUnArchivo { ruta: PathBuf },
+    /// Su consola cambió después de mostrar la vista previa.
+    ConsolaCambiada { ruta: PathBuf },
+    /// La consola que MMCelt abrió para el agente sigue abierta, pero el agente no recoge
+    /// encargos: no se abre otra consola sobre la misma conversación.
+    ConsolaAbiertaSinEspera,
+    /// No hay ninguna terminal compatible instalada. Solo en Unix, donde se busca una.
+    #[cfg(unix)]
+    SinTerminal,
+    /// La terminal encontrada no se sabe usar. Solo en Unix.
+    #[cfg(unix)]
+    TerminalNoAdmitida { terminal: PathBuf },
+}
+
+/// Por qué no se puede usar el expediente o el mapa de una sesión de agente.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MotivoSesionInvalida {
+    /// El expediente no es el que preparó MMCelt para esa sesión.
+    ExpedienteAlterado,
+    /// La ruta del mapa de la sesión no es un archivo.
+    NoEsUnMapa,
+}
+
+/// Qué se estaba haciendo cuando un contenido no tenía el formato esperado.
+///
+/// Va dentro del mensaje que ve el usuario, así que no puede ser una frase fija en un idioma:
+/// el catálogo de textos la traduce.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OperacionDeFormato {
+    /// Preparar el mapa para guardarlo.
+    SerializarProyecto,
+    /// Interpretar el mapa leído del disco.
+    InterpretarMapa,
+    /// Preparar la copia de recuperación.
+    SerializarRecuperacion,
+    /// Leer la copia de recuperación.
+    LeerRecuperacion,
+    /// Leer la configuración de agentes del proyecto.
+    LeerConfiguracionAgentes,
+    /// Guardar la configuración de agentes del proyecto.
+    GuardarConfiguracionAgentes,
+    /// Preparar las preferencias para guardarlas.
+    SerializarPreferencias,
+    /// Leer la identidad del proyecto.
+    LeerIdentidadProyecto,
+    /// Guardar la identidad del proyecto.
+    GuardarIdentidadProyecto,
+    /// Interpretar el mapa que otro programa cambió en el disco.
+    InterpretarCambioExterno,
+    /// Leer el archivo de configuración de un agente.
+    LeerConfiguracionDelAgente(PathBuf),
+    /// Preparar la configuración de un agente para escribirla.
+    GenerarConfiguracionDelAgente,
+    /// Preparar el expediente de una sesión para guardarlo.
+    SerializarExpedienteSesion,
+    /// Preparar el estado de una sesión para guardarlo.
+    SerializarEstadoSesion,
+    /// Releer el expediente de una sesión para comprobar que no ha cambiado.
+    ValidarExpedienteSesion,
+    /// Preparar los datos de un nodo para exportarlo.
+    PrepararDatosDeNodo,
+    /// Preparar los datos del proyecto para exportarlo.
+    PrepararDatosDeProyecto,
+    /// Leer el recibo que deja un agente al devolver su trabajo.
+    LeerReciboDevolucion(PathBuf),
+}
+
 /// Clave tipada que identifica la causa de un error para su presentación multilingüe al usuario.
 ///
 /// Sustituye a la composición de cadenas de texto libre en [`AppError::mensaje_usuario`].
@@ -278,8 +395,11 @@ pub enum ClaveError {
     Lectura { ruta: PathBuf, origen: String },
     /// No se pudo guardar en una carpeta o archivo.
     Escritura { ruta: PathBuf, origen: String },
-    /// El archivo no tiene el formato esperado.
-    Formato { contexto: String, origen: String },
+    /// El contenido no tiene el formato esperado.
+    Formato {
+        operacion: OperacionDeFormato,
+        origen: String,
+    },
     /// El mapa mental está dañado estructuralmente.
     EstructuraInvalida(FalloEstructural),
     /// No se pudo interpretar la respuesta de la IA (JSON ni esquema Markdown).
@@ -305,10 +425,19 @@ pub enum ClaveError {
     },
     /// La vista previa ha caducado.
     ConfirmacionCaducada,
+    /// El agente elegido no se puede usar.
+    AgenteNoDisponible(MotivoAgenteNoDisponible),
+    /// El expediente o el mapa de una sesión no se pueden usar.
+    SesionInvalida {
+        ruta: PathBuf,
+        motivo: MotivoSesionInvalida,
+    },
     /// No se pudo vigilar la carpeta del proyecto.
     Vigilancia { ruta: PathBuf, origen: String },
     /// No se pudo comprobar si hay una versión nueva publicada.
     ComprobacionDeVersion { detalle: String },
+    /// La confianza de Codex en la carpeta está escrita de una forma que MMCelt no modifica.
+    ConfianzaDeCodexEscritaAMano { carpeta: String },
 }
 
 /// Error único de la aplicación MMCelt.
@@ -332,8 +461,11 @@ pub enum AppError {
     ///
     /// Incluye el caso de un valor de enumeración desconocido, que es el motivo más
     /// habitual cuando el archivo lo ha generado un modelo de IA.
+    ///
+    /// La operación va tipada, no como frase, para que el mensaje se traduzca entero al idioma
+    /// del usuario.
     Formato {
-        contexto: String,
+        operacion: OperacionDeFormato,
         origen: serde_json::Error,
     },
     /// El JSON es correcto, pero el mapa mental que describe no es un árbol válido.
@@ -380,6 +512,18 @@ pub enum AppError {
     },
     /// La vista revisada dejó de representar el mapa o sus instrucciones actuales.
     ConfirmacionCaducada,
+    /// El agente elegido no se puede usar para la sesión.
+    AgenteNoDisponible {
+        /// Por qué.
+        motivo: MotivoAgenteNoDisponible,
+    },
+    /// El expediente o el mapa de una sesión no se pueden usar.
+    SesionInvalida {
+        /// La carpeta del expediente o la ruta del mapa.
+        ruta: PathBuf,
+        /// Por qué.
+        motivo: MotivoSesionInvalida,
+    },
     /// El backend del sistema operativo no pudo crear o registrar un vigilante de archivos.
     Vigilancia {
         /// Archivo o carpeta cuya vigilancia se estaba preparando.
@@ -394,6 +538,16 @@ pub enum AppError {
     ComprobacionDeVersion {
         /// Descripción técnica del fallo (red, respuesta, etiqueta o ajustes).
         detalle: String,
+    },
+    /// La configuración de Codex ya nombra la carpeta de trabajo dentro de su tabla de
+    /// proyectos, pero no con una cabecera propia, sino como clave con puntos o tabla en línea.
+    ///
+    /// MMCelt no la reescribe, porque solo sabe cambiar con seguridad la forma en que la
+    /// escribe Codex, y añadir otra entrada para la misma carpeta dejaría el archivo inválido.
+    /// Al devolver este error no se ha cambiado nada: la persona cambia la confianza a mano.
+    ConfianzaDeCodexEscritaAMano {
+        /// La carpeta tal como la escribe Codex.
+        carpeta: String,
     },
 }
 
@@ -427,14 +581,11 @@ impl AppError {
     /// Construye un error de formato indicando en qué operación se produjo.
     ///
     /// # Parámetros
-    /// - `contexto`: qué se estaba haciendo, en palabras que el usuario entienda
-    ///   («importar el mapa de la IA»). No es el nombre de la función.
+    /// - `operacion`: qué se estaba haciendo. El catálogo de textos la dice en el idioma del
+    ///   usuario.
     /// - `origen`: el error de `serde_json`, que indica la línea y la columna del fallo.
-    pub fn formato(contexto: impl Into<String>, origen: serde_json::Error) -> Self {
-        AppError::Formato {
-            contexto: contexto.into(),
-            origen,
-        }
+    pub fn formato(operacion: OperacionDeFormato, origen: serde_json::Error) -> Self {
+        AppError::Formato { operacion, origen }
     }
 
     /// Construye un error de estructura inválida.
@@ -464,7 +615,10 @@ impl AppError {
             | AppError::EntradaDemasiadoGrande { .. }
             | AppError::EntradaInvalida { .. }
             | AppError::ConfirmacionCaducada
-            | AppError::Vigilancia { .. } => Severidad::Error,
+            | AppError::AgenteNoDisponible { .. }
+            | AppError::SesionInvalida { .. }
+            | AppError::Vigilancia { .. }
+            | AppError::ConfianzaDeCodexEscritaAMano { .. } => Severidad::Error,
             AppError::ComprobacionDeVersion { .. } => Severidad::Aviso,
         }
     }
@@ -480,8 +634,8 @@ impl AppError {
                 ruta: ruta.clone(),
                 origen: origen.to_string(),
             },
-            AppError::Formato { contexto, origen } => ClaveError::Formato {
-                contexto: contexto.clone(),
+            AppError::Formato { operacion, origen } => ClaveError::Formato {
+                operacion: operacion.clone(),
                 origen: origen.to_string(),
             },
             AppError::EstructuraInvalida { fallo } => ClaveError::EstructuraInvalida(fallo.clone()),
@@ -511,6 +665,13 @@ impl AppError {
                 motivo: *motivo,
             },
             AppError::ConfirmacionCaducada => ClaveError::ConfirmacionCaducada,
+            AppError::AgenteNoDisponible { motivo } => {
+                ClaveError::AgenteNoDisponible(motivo.clone())
+            }
+            AppError::SesionInvalida { ruta, motivo } => ClaveError::SesionInvalida {
+                ruta: ruta.clone(),
+                motivo: motivo.clone(),
+            },
             AppError::Vigilancia { ruta, origen } => ClaveError::Vigilancia {
                 ruta: ruta.clone(),
                 origen: origen.to_string(),
@@ -518,6 +679,11 @@ impl AppError {
             AppError::ComprobacionDeVersion { detalle } => ClaveError::ComprobacionDeVersion {
                 detalle: detalle.clone(),
             },
+            AppError::ConfianzaDeCodexEscritaAMano { carpeta } => {
+                ClaveError::ConfianzaDeCodexEscritaAMano {
+                    carpeta: carpeta.clone(),
+                }
+            }
         }
     }
 }
@@ -534,8 +700,8 @@ impl fmt::Display for AppError {
             AppError::Escritura { ruta, origen } => {
                 write!(f, "error de escritura en {}: {origen}", ruta.display())
             }
-            AppError::Formato { contexto, origen } => {
-                write!(f, "error de formato ({contexto}): {origen}")
+            AppError::Formato { operacion, origen } => {
+                write!(f, "error de formato ({operacion:?}): {origen}")
             }
             AppError::EstructuraInvalida { fallo } => {
                 write!(f, "estructura inválida: {fallo}")
@@ -569,11 +735,20 @@ impl fmt::Display for AppError {
                 write!(f, "entrada inválida en {campo:?}: {motivo:?}")
             }
             AppError::ConfirmacionCaducada => write!(f, "confirmación de sesión caducada"),
+            AppError::AgenteNoDisponible { motivo } => {
+                write!(f, "agente no disponible: {motivo:?}")
+            }
+            AppError::SesionInvalida { ruta, motivo } => {
+                write!(f, "sesión inválida en {}: {motivo:?}", ruta.display())
+            }
             AppError::Vigilancia { ruta, origen } => {
                 write!(f, "error de vigilancia en {}: {origen}", ruta.display())
             }
             AppError::ComprobacionDeVersion { detalle } => {
                 write!(f, "comprobación de versión nueva: {detalle}")
+            }
+            AppError::ConfianzaDeCodexEscritaAMano { carpeta } => {
+                write!(f, "confianza de Codex escrita a mano para {carpeta}")
             }
         }
     }
@@ -595,7 +770,10 @@ impl std::error::Error for AppError {
             | AppError::EntradaDemasiadoGrande { .. }
             | AppError::EntradaInvalida { .. }
             | AppError::ConfirmacionCaducada
-            | AppError::ComprobacionDeVersion { .. } => None,
+            | AppError::AgenteNoDisponible { .. }
+            | AppError::SesionInvalida { .. }
+            | AppError::ComprobacionDeVersion { .. }
+            | AppError::ConfianzaDeCodexEscritaAMano { .. } => None,
         }
     }
 }
@@ -680,6 +858,12 @@ pub(crate) fn descripcion_para_registro(error: &AppError, contexto: &str) -> Str
         _ => salida.push_str("\nTraza: no capturada; habilita RUST_BACKTRACE=1 para obtenerla."),
     }
     salida
+}
+
+/// El archivo en el que [`registrar`] deja los errores, para que las pruebas lo lean.
+#[cfg(test)]
+pub(crate) fn ruta_del_registro_de_errores() -> Option<PathBuf> {
+    ruta_archivo_registro()
 }
 
 /// Calcula la ruta del archivo de registro, junto al ejecutable de la aplicación.

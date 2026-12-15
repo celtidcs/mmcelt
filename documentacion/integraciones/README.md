@@ -7,8 +7,8 @@ plataforma.
 
 Qué conecta MMCelt hoy
 
-Desde la versión 0.11.6 el programa se conecta con tres agentes de consola: Claude Code, Codex CLI y
-Antigravity CLI (agy). Claude Desktop, el IDE antiguo de Antigravity, Cursor y Windsurf ya no se
+Desde la versión 0.11.6 el programa solo se conecta con agentes de consola; hoy son tres: Claude
+Code, Codex CLI y Antigravity CLI (agy). Claude Desktop, el IDE antiguo de Antigravity, Cursor y Windsurf ya no se
 conectan desde MMCelt, porque obligaban a varios pasos manuales entre ventanas y a reiniciar programas,
 y el programa solo ofrece las conexiones comprobadas de principio a fin. El motivo completo está en el
 apartado «Conectarlo con tu IA» del README.md de la raíz del repositorio. Lo que estas guías cuentan de

@@ -6,7 +6,7 @@ Enregistre à l'emplacement de votre choix. En cas d'erreur — permissions, dis
 Lors de la sélection du dossier, la boîte de dialogue s'ouvre à l'emplacement le plus pertinent : le dossier du fichier actuel ou **le dossier du projet de code référencé par la carte** si les nœuds contiennent des chemins de fichiers.
 
 ### 🛟 Sauvegarde automatique
-Toutes les deux minutes, si la carte a été modifiée, une copie de sécurité est enregistrée. Si le programme se ferme de manière inattendue, sa récupération vous sera proposée au redémarrage.
+Toutes les {minutos} min, si la carte a été modifiée, une copie de sécurité est enregistrée. Si le programme se ferme de manière inattendue, sa récupération vous sera proposée au redémarrage.
 
 Cet intervalle **peut être modifié, voire désactivé**, dans `🎨 Affichage et disposition → 💾 Enregistrement automatique` : désactivé, chaque minute, toutes les deux, cinq ou dix minutes. Le choix est conservé d'une session à l'autre.
 
@@ -30,7 +30,7 @@ Sans fichier, **Enregistrer** ouvre « Enregistrer sous » ; si vous annulez à 
 La boîte de dialogue affiche la date de la sauvegarde et le titre de la carte. Le choix vous appartient : si vous avez fermé volontairement sans enregistrer, écartez-la. Elle n'est jamais restaurée automatiquement.
 
 ### 🛡️ Fichiers corrompus
-Une carte décrivant une structure invalide — boucles cycliques, absence de nœud racine, références brisées — est rejetée à l'ouverture en indiquant le nœud en cause. Ce n'est pas une contrainte arbitraire : la charger bloquerait l'application. Si le fichier a été généré par une IA, demandez-lui de le régénérer ; si une copie `.bak` existe à côté, essayez de l'ouvrir.
+Une carte décrivant une structure invalide — boucles cycliques, absence de nœud racine, références brisées — est rejetée à l'ouverture en indiquant le nœud en cause. Ce n'est pas une contrainte arbitraire : la charger bloquerait l'application. Si le fichier a été généré par une IA, demandez-lui de le régénérer ; si un agent l'a écrasé, cherchez sa copie précédente dans `Travail avec les agents/Copies de sauvegarde` et ouvrez-la.
 
 ### 🌐 Formats ouverts d'échange (OPML et FreeMind .mm)
 En plus du format natif `.mmcelt`, vous pouvez exporter et importer des cartes heuristiques dans deux standards ouverts non propriétaires : OPML (plans hiérarchiques) et `.mm` (FreeMind et Freeplane).

@@ -5,7 +5,7 @@ instalado. No hace falta conocer el proyecto para seguirla. Lleva unos 15 minuto
 5 son de compilación.
 
 Si prefieres automatizarlo, en esta misma carpeta hay dos guiones que hacen todo lo que describe la
-guía: preparar-entorno.ps1 para Windows y preparar-entorno.sh para Linux y macOS. Aun así, conviene
+guía: preparar-entorno.ps1 para Windows y preparar-entorno.sh para Linux. Aun así, conviene
 leer el paso de verificación para saber qué comprobar al terminar.
 
 Paso 1: instalar Git
@@ -15,7 +15,7 @@ Para comprobar si ya tienes Git:
 git --version
 
 Si no aparece una versión, instálalo. En Windows puedes descargarlo de https://git-scm.com/download/win
-o usar la orden winget install Git.Git. En macOS sirve xcode-select --install o brew install git. En
+o usar la orden winget install Git.Git. En
 Debian y Ubuntu, sudo apt install git. En Fedora, sudo dnf install git.
 
 Paso 2: instalar Rust
@@ -28,7 +28,7 @@ Necesitas la 1.95 o posterior, porque lo exigen egui y eframe 0.37. Si no la tie
 descarga e instala rustup-init.exe desde https://win.rustup.rs/ y acepta la instalación por defecto,
 que es la opción 1.
 
-En Linux y macOS, para instalar rustup:
+En Linux, para instalar rustup:
 
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 
@@ -77,7 +77,7 @@ cargo build --release
 La primera compilación descarga y construye las dependencias, y tarda entre 1 y 4 minutos según la
 máquina; las siguientes son cuestión de segundos. Al terminar debe aparecer una línea que empieza por
 Finished y menciona el perfil release. El binario queda en target/release/mmcelt.exe en Windows o en
-target/release/mmcelt en Linux y macOS, y ocupa unos 12,58 MiB en Windows y 16,28 MiB en Linux, con
+target/release/mmcelt en Linux, y ocupa unos 12,58 MiB en Windows y 16,28 MiB en Linux, con
 subconjuntos embebidos de tres fuentes, Noto Sans SC, Noto Emoji y Noto Sans Math.
 
 Esto vale salvo que hayas movido la carpeta de compilación, y en algunos casos hay que moverla. Si el
@@ -118,7 +118,7 @@ segundos: el enlazador se encuentra con archivos bloqueados a medias. Falla unas
 no, lo que despista mucho.
 
 El código fuente puede quedarse donde está; lo que hay que sacar de la carpeta sincronizada es la
-carpeta de compilación. En Linux o macOS, para indicar a cargo una carpeta de compilación fuera de la
+carpeta de compilación. En Linux, para indicar a cargo una carpeta de compilación fuera de la
 nube durante la sesión actual:
 
 export CARGO_TARGET_DIR="/una/ruta/fuera/de/la/nube/target-mmcelt"
@@ -207,8 +207,9 @@ Para probar la función «Enviar a...» sin confundir MCP y consola, ten en cuen
 Claude Code, Codex CLI o Antigravity CLI (agy), comprueba que MMCelt encuentra el ejecutable del agente,
 en la carpeta de su instalador oficial, en .local/bin de la carpeta personal o en el PATH, o elígelo
 a mano con «Cambiar ruta...», y que la cuenta ya está autenticada en la propia herramienta. Con un cliente que solo habla MCP, el
-botón será «Preparar para MCP»: se crean el archivo _AI.md y el archivo inicio.md dentro de
-.mmcelt/sesiones/, pero no se abre ninguna consola. MMCelt no necesita ni acepta claves de API para
+botón será «Preparar para MCP»: se crean el archivo _AI.md y la carpeta del envío, con sus
+instrucciones completas para el agente, dentro de la carpeta de envíos de la carpeta visible
+«Trabajo con agentes», pero no se abre ninguna consola. MMCelt no necesita ni acepta claves de API para
 este recorrido. El archivo .mmcelt/configuracion.json puede no existir en proyectos antiguos; abrir
 la vista previa no lo crea, y confirmar el envío sí inicializa la identidad portable del proyecto.
 

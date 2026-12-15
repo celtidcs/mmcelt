@@ -1,6 +1,6 @@
 //! Contrato neutral con el que cualquier agente devuelve un mapa a MMCelt.
 
-use crate::error::{registrar, AppError, AppResult, MotivoCarpetaInvalida};
+use crate::error::{registrar, AppError, AppResult, MotivoCarpetaInvalida, OperacionDeFormato};
 use crate::proyecto_trabajo::{ContextoProyecto, IdProyecto};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -10,7 +10,8 @@ use uuid::Uuid;
 ///
 /// Es parte del contrato: el servidor MCP lo escribe aquí y la aplicación lo lee aquí para saber
 /// que el agente ha terminado. Las dos partes usan esta misma constante.
-pub(crate) const RUTA_DEL_RECIBO: &str = ".mmcelt/devolucion.json";
+pub(crate) const RUTA_DEL_RECIBO: &str =
+    crate::proyecto_trabajo::carpeta_de_control!("devolucion.json");
 
 /// Clase de cambio que un agente declara haber realizado sobre el mapa.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -117,7 +118,15 @@ impl ReciboDevolucion {
 }
 
 /// Contexto con el que se registran los fallos al leer el recibo.
-const CONTEXTO_DEL_RECIBO: &str = "Lectura del recibo de entrega del agente";
+pub(crate) const CONTEXTO_DEL_RECIBO: &str = "Lectura del recibo de entrega del agente";
+
+/// Dónde se registra que el recibo no se pudo leer. `'a` es lo que vive quien registra.
+pub(crate) type RegistroDelRecibo<'a> = dyn Fn(&AppError) + 'a;
+
+/// Registra en `mmcelt-errores.log` que el recibo no se pudo leer.
+pub(crate) fn registrar_fallo_del_recibo(error: &AppError) {
+    registrar(error, CONTEXTO_DEL_RECIBO);
+}
 
 /// Lee el recibo de entrega del proyecto, si hay uno legible.
 ///
@@ -125,10 +134,54 @@ const CONTEXTO_DEL_RECIBO: &str = "Lectura del recibo de entrega del agente";
 /// `mmcelt-errores.log`, porque deja el mapa bloqueado hasta que el agente lo reescriba o la
 /// persona recupere el control. Que todavía no exista es lo normal y no se registra.
 pub(crate) fn leer_recibo(raiz: &Path) -> Option<ReciboDevolucion> {
-    consultar_recibo(raiz).unwrap_or_else(|error| {
-        registrar(&error, CONTEXTO_DEL_RECIBO);
-        None
-    })
+    leer_recibo_sin_repetir(raiz, &mut None, &registrar_fallo_del_recibo)
+}
+
+/// Lee el recibo como [`leer_recibo`], pero registra cada recibo dañado una sola vez.
+///
+/// Mientras el mapa está bloqueado, el recibo se lee cada pocos segundos: un recibo dañado
+/// que siguiera igual llenaría el registro con la misma línea. Solo se registra cuando el
+/// contenido dañado es distinto del último que se registró. Un recibo bueno, o que ya no
+/// esté, olvida esa huella: si después vuelve a dañarse, aunque sea igual, se registra otra vez.
+///
+/// # Parámetros
+/// - `raiz`: carpeta del proyecto, donde el agente deja su recibo.
+/// - `ya_registrado`: huella del último recibo dañado que se registró; se pone al día.
+/// - `registrar_fallo`: dónde se registra el fallo.
+pub(crate) fn leer_recibo_sin_repetir(
+    raiz: &Path,
+    ya_registrado: &mut Option<u64>,
+    registrar_fallo: &RegistroDelRecibo<'_>,
+) -> Option<ReciboDevolucion> {
+    let ruta = raiz.join(RUTA_DEL_RECIBO);
+    let (resultado, huella) = match leer_datos_del_recibo(&ruta) {
+        Ok(None) => {
+            *ya_registrado = None;
+            return None;
+        }
+        Ok(Some(datos)) => {
+            let huella = crate::vigilante::calcular_huella_bytes(&datos);
+            (interpretar_recibo(ruta, &datos), huella)
+        }
+        // Un archivo que no se puede leer no tiene contenido: lo que se repite es el fallo.
+        Err(error) => {
+            let huella = crate::vigilante::calcular_huella_bytes(error.to_string().as_bytes());
+            (Err(error), huella)
+        }
+    };
+    match resultado {
+        Ok(recibo) => {
+            *ya_registrado = None;
+            Some(recibo)
+        }
+        Err(error) => {
+            if *ya_registrado != Some(huella) {
+                *ya_registrado = Some(huella);
+                registrar_fallo(&error);
+            }
+            None
+        }
+    }
 }
 
 /// Lee el recibo de entrega del proyecto sin registrar nada.
@@ -139,17 +192,35 @@ pub(crate) fn leer_recibo(raiz: &Path) -> Option<ReciboDevolucion> {
 /// # Errores
 /// [`AppError::Lectura`] si el archivo existe pero no se puede leer, y [`AppError::Formato`] si
 /// no es un recibo en JSON válido.
+#[cfg(test)]
 pub(crate) fn consultar_recibo(raiz: &Path) -> Result<Option<ReciboDevolucion>, AppError> {
     let ruta = raiz.join(RUTA_DEL_RECIBO);
-    let datos = match std::fs::read(&ruta) {
-        Ok(datos) => datos,
-        Err(origen) if origen.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(origen) => return Err(AppError::Lectura { ruta, origen }),
-    };
-    serde_json::from_slice(&datos)
-        .map(Some)
-        .map_err(|origen| AppError::Formato {
-            contexto: ruta.display().to_string(),
+    match leer_datos_del_recibo(&ruta)? {
+        Some(datos) => interpretar_recibo(ruta, &datos).map(Some),
+        None => Ok(None),
+    }
+}
+
+/// Lee los bytes del recibo en `ruta`; `Ok(None)` si todavía no existe.
+///
+/// # Errores
+/// [`AppError::Lectura`] si el archivo existe pero no se puede leer.
+fn leer_datos_del_recibo(ruta: &Path) -> Result<Option<Vec<u8>>, AppError> {
+    match std::fs::read(ruta) {
+        Ok(datos) => Ok(Some(datos)),
+        Err(origen) if origen.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(origen) => Err(AppError::Lectura {
+            ruta: ruta.to_path_buf(),
             origen,
-        })
+        }),
+    }
+}
+
+/// Interpreta los bytes `datos` del recibo leído en `ruta`.
+///
+/// # Errores
+/// [`AppError::Formato`] si no es un recibo en JSON válido.
+fn interpretar_recibo(ruta: PathBuf, datos: &[u8]) -> Result<ReciboDevolucion, AppError> {
+    serde_json::from_slice(datos)
+        .map_err(|origen| AppError::formato(OperacionDeFormato::LeerReciboDevolucion(ruta), origen))
 }

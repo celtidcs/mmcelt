@@ -14,6 +14,34 @@ use crate::model::{EstadoNodo, EstadoRevision, PrioridadNodo, RolNodo};
 use crate::ui::help_system::TemaDeAyuda;
 use egui::{RichText, ScrollArea, Ui};
 
+/// Ancho mínimo del panel de ayuda detallada, en puntos de la interfaz.
+const ANCHO_MINIMO_DE_LA_AYUDA: f32 = 360.0;
+
+/// Ancho con el que se abre el panel de ayuda detallada.
+const ANCHO_INICIAL_DE_LA_AYUDA: f32 = 420.0;
+
+/// Ancho máximo del panel de ayuda detallada.
+///
+/// Los dos paneles están anclados al borde derecho: si uno crece, crece hacia la izquierda y
+/// se mete debajo del lienzo. La prueba `los_paneles_de_la_derecha_no_superan_su_ancho_maximo`
+/// comprueba que no pasa de este tope.
+const ANCHO_MAXIMO_DE_LA_AYUDA: f32 = 550.0;
+
+/// Ancho mínimo del inspector, en puntos de la interfaz.
+const ANCHO_MINIMO_DEL_INSPECTOR: f32 = 320.0;
+
+/// Ancho con el que se abre el inspector.
+const ANCHO_INICIAL_DEL_INSPECTOR: f32 = 360.0;
+
+/// Ancho máximo del inspector. Ver [`ANCHO_MAXIMO_DE_LA_AYUDA`].
+const ANCHO_MAXIMO_DEL_INSPECTOR: f32 = 450.0;
+
+/// Cuántos caracteres de la visión del creador se enseñan en el resumen del proyecto.
+///
+/// Es un resumen: la visión entera se lee y se edita en su ventana. Si es más larga, se corta
+/// aquí y se marca con puntos suspensivos.
+const LARGO_DE_LA_VISTA_PREVIA_DE_LA_VISION: usize = 120;
+
 /// Renderiza el panel lateral derecho con el inspector de propiedades y el panel de ayuda detallada.
 ///
 /// Son dos paneles distintos que comparten el lado derecho de la ventana: el de ayuda
@@ -30,9 +58,9 @@ pub fn dibujar_panel_lateral(app: &mut AplicacionMapaMental, ui: &mut egui::Ui) 
     // -------------------------------------------------------------
     if app.presentacion_mut().ventanas().panel_de_ayuda {
         egui::Panel::right("detailed_help_side_panel")
-            .min_size(360.0)
-            .default_size(420.0)
-            .max_size(550.0)
+            .min_size(ANCHO_MINIMO_DE_LA_AYUDA)
+            .default_size(ANCHO_INICIAL_DE_LA_AYUDA)
+            .max_size(ANCHO_MAXIMO_DE_LA_AYUDA)
             .show(ui, |ui| {
                 dibujar_guia_detallada(app, ui);
             });
@@ -42,9 +70,9 @@ pub fn dibujar_panel_lateral(app: &mut AplicacionMapaMental, ui: &mut egui::Ui) 
     // Inspector de Nodos y Proyecto
     // -------------------------------------------------------------
     egui::Panel::right("inspector_sidebar")
-        .min_size(320.0)
-        .default_size(360.0)
-        .max_size(450.0)
+        .min_size(ANCHO_MINIMO_DEL_INSPECTOR)
+        .default_size(ANCHO_INICIAL_DEL_INSPECTOR)
+        .max_size(ANCHO_MAXIMO_DEL_INSPECTOR)
         .show(ui, |ui| {
             ScrollArea::vertical()
                 .auto_shrink([false, false])
@@ -57,7 +85,8 @@ pub fn dibujar_panel_lateral(app: &mut AplicacionMapaMental, ui: &mut egui::Ui) 
                     if let Some(selected_id) = app.mapa().nodo_seleccionado() {
                         // Con el mapa bloqueado por un agente, el nodo se puede leer pero no
                         // cambiar.
-                        let editable = !app.agentes().bloqueo.esta_bloqueado();
+                        let editable =
+                            crate::aplicacion::AccionSobreElMapa::Editar.se_permite_en(app);
                         ui.add_enabled_ui(editable, |ui| {
                             dibujar_inspector_del_nodo(app, ui, selected_id);
                         });
@@ -217,7 +246,11 @@ fn dibujar_el_texto_de_la_guia(
 ) {
     // La guía se dibuja interpretando el Markdown a mano: encabezados, listas y espaciado.
     // `egui` no trae un visor de Markdown, y traer uno por esto sería desproporcionado.
-    let guide = topic.guia_completa(idioma_del_panel);
+    let guide = crate::ui::help_system::guia_con_intervalo(
+        topic,
+        idioma_del_panel,
+        app.persistencia().autoguardado.minutos(),
+    );
     for line in guide.lines() {
         dibujar_una_linea_de_la_guia(app, ui, line);
     }
@@ -543,24 +576,10 @@ pub(crate) fn dibujar_las_acciones_de_la_guia(
             .button(crate::textos::Texto::InspectorReorganizar.en(idioma_del_panel))
             .clicked()
         {
-            // Mismo criterio que su gemelo del menú «Ver y Diseño»: en «Posición Libre
-            // Manual» la disposición automática no toca nada, y callarse deja al usuario
-            // pulsando un botón que no hace nada ni lo dice. La corrección de la 0.4.3
-            // se aplicó solo al del menú y este se quedó mudo.
-            if app.mapa_mut().proyecto_para_editar().layout_mode
-                == crate::model::ModoDisposicion::FreeDrag
-            {
-                app.establecer_estado(
-                    crate::textos::Texto::AvisoReorganizarNoAplica.en(app.idioma()),
-                );
-            } else {
-                crate::layout::aplicar_disposicion_automatica(
-                    app.mapa_mut().proyecto_para_editar(),
-                );
-                app.establecer_estado(
-                    crate::textos::Texto::AvisoNodosReorganizados.en(app.idioma()),
-                );
-            }
+            // La misma acción que su gemelo del menú «Ver y Diseño». Cuando cada botón tenía
+            // su copia, la corrección del aviso en «Posición Libre Manual» se aplicó solo al
+            // del menú y este se quedó mudo.
+            app.reorganizar_los_nodos();
         }
         if ui
             .button(crate::textos::Texto::InspectorEditarVision.en(idioma_del_panel))
@@ -586,7 +605,7 @@ pub(crate) fn dibujar_las_acciones_de_la_guia(
 /// # Devuelve
 /// El par `(ancho, alto)` estimado, el mismo que usa la disposición.
 fn tamano_de_la_tarjeta(nodo: &crate::model::Nodo) -> (f32, f32) {
-    crate::layout::estimar_tamano_del_nodo(&nodo.title, nodo.tags.len())
+    crate::layout::estimar_tamano_del_nodo(&nodo.title, nodo.tags.len(), nodo.parent_id.is_none())
 }
 
 /// Los colores y el idioma con los que se dibuja el inspector.
@@ -678,6 +697,10 @@ pub(crate) fn dibujar_inspector_del_nodo(
     dibujar_la_prioridad(node, ui, estilo);
     dibujar_las_etiquetas(node, ui, estilo, &mut etiqueta_en_escritura, &mut ecos);
     dibujar_las_notas(node, ui, estilo, &mut ecos);
+    // Cualquier cambio de este panel lo ha hecho una persona: el estado, la prioridad, el rol,
+    // la ruta, las etiquetas, la revisión o la corrección. Sin esta marca, un nodo de la IA que
+    // la persona descarta aquí se atribuía a la IA, y el agente podía llegar a borrarlo.
+    node.registrar_la_edicion_de_una_persona(&nodo_antes_de_editar);
     let cambio_el_contenido_del_nodo = *node != nodo_antes_de_editar;
 
     // Aquí termina el préstamo del nodo, y a partir de este punto se puede volver a tocar
@@ -724,7 +747,13 @@ fn dibujar_el_titulo_y_el_rol(
         RichText::new(crate::textos::Texto::InspectorTituloDelConcepto.en(idioma_del_panel))
             .strong(),
     );
-    ecos.cambio_el_tamano_de_la_tarjeta |= ui.text_edit_singleline(&mut node.title).changed();
+    let escribio_en_el_titulo = ui.text_edit_singleline(&mut node.title).changed();
+    if escribio_en_el_titulo {
+        // Igual que en las notas: un título tecleado por la persona obliga al servidor a dejar
+        // copia antes de sobrescribir el nodo.
+        node.marcar_editado_por_una_persona();
+    }
+    ecos.cambio_el_tamano_de_la_tarjeta |= escribio_en_el_titulo;
     ui.add_space(6.0);
 
     // Rol arquitectónico del nodo.
@@ -1104,8 +1133,9 @@ fn dibujar_los_botones_del_nodo(
         if ui
             .button(crate::textos::Texto::InspectorBotonHijo.en(idioma_del_panel))
             .on_hover_text(format!(
-                "{} (Tab)",
-                crate::textos::Texto::InspectorBotonHijoAyuda.en(idioma_del_panel)
+                "{} ({})",
+                crate::textos::Texto::InspectorBotonHijoAyuda.en(idioma_del_panel),
+                crate::textos::Texto::TeclaTabulador.en(idioma_del_panel)
             ))
             .clicked()
         {
@@ -1114,8 +1144,9 @@ fn dibujar_los_botones_del_nodo(
         if ui
             .button(crate::textos::Texto::InspectorBotonHermano.en(idioma_del_panel))
             .on_hover_text(format!(
-                "{} (Enter)",
-                crate::textos::Texto::InspectorBotonHermanoAyuda.en(idioma_del_panel)
+                "{} ({})",
+                crate::textos::Texto::InspectorBotonHermanoAyuda.en(idioma_del_panel),
+                crate::textos::Texto::TeclaIntro.en(idioma_del_panel)
             ))
             .clicked()
         {
@@ -1329,9 +1360,9 @@ pub(crate) fn dibujar_resumen_del_proyecto(app: &mut AplicacionMapaMental, ui: &
             .proyecto()
             .creator_vision
             .chars()
-            .take(120)
+            .take(LARGO_DE_LA_VISTA_PREVIA_DE_LA_VISION)
             .collect();
-        let texto_preview = if total > 120 {
+        let texto_preview = if total > LARGO_DE_LA_VISTA_PREVIA_DE_LA_VISION {
             format!("\"{}...\"", preview)
         } else {
             format!("\"{}\"", preview)
@@ -1473,9 +1504,9 @@ pub(crate) fn dibujar_buscador_de_nodos(app: &mut AplicacionMapaMental, ui: &mut
         }
     }
 
+    // Con la visión paso a paso encendida, lo elegido pasa a ser el foco.
     if let Some(id) = elegido {
-        app.mapa_mut().seleccionar_nodo(Some(id));
-        app.centrar_en_el_nodo(id);
+        crate::ui::paso_a_paso::elegir_desde_fuera_del_lienzo(app, id);
     }
 
     ui.add_space(4.0);

@@ -5,7 +5,7 @@
 //! del archivo vigilado, descarta auto-disparos y clasifica las cargas externas.
 
 use crate::carga_en_segundo_plano::ResultadoCargaExterna;
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
 use crate::model::Proyecto;
 use crate::ui::estado_persistencia::EstadoPersistencia;
 
@@ -17,6 +17,9 @@ pub(crate) enum AccionCargaExterna {
     RetenerPorCambiosLocales,
     /// El mapa externo es válido y puede sustituir al actual después de guardar su recuperación.
     Sustituir(Box<Proyecto>),
+    /// El archivo cambió y lo que hay no se puede abrir: se registra, se avisa y el mapa abierto
+    /// se queda como está. Antes se descartaba sin decir nada.
+    Rechazar(AppError),
 }
 
 /// Inicia la vigilancia del archivo activo sin conocer la aplicación gráfica completa.
@@ -78,7 +81,7 @@ pub(crate) fn atender_vigilancia(
 }
 
 /// Descarta resultados obsoletos o propios y convierte una carga válida en una acción cerrada.
-fn aplicar_carga_externa(
+pub(crate) fn aplicar_carga_externa(
     estado: &mut EstadoPersistencia,
     resultado: ResultadoCargaExterna,
     hay_cambios_locales: bool,
@@ -91,9 +94,17 @@ fn aplicar_carga_externa(
     {
         return AccionCargaExterna::Ignorar;
     }
-    let Ok(nuevo_proyecto) = resultado.proyecto else {
-        return AccionCargaExterna::Ignorar;
+    let nuevo_proyecto = match resultado.proyecto {
+        Ok(proyecto) => proyecto,
+        Err(error) => {
+            if estado.ultima_huella_rechazada == Some(resultado.huella) {
+                return AccionCargaExterna::Ignorar;
+            }
+            estado.ultima_huella_rechazada = Some(resultado.huella);
+            return AccionCargaExterna::Rechazar(error);
+        }
     };
+    estado.ultima_huella_rechazada = None;
 
     if hay_cambios_locales {
         estado.cambio_externo_pendiente = true;

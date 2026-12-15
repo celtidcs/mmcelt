@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 const INTERVALO_DE_PRUEBA: Duration = Duration::from_millis(50);
 
 /// Tiempo máximo de espera de cualquier paso asíncrono de estas pruebas.
-const ESPERA_MAXIMA: Duration = Duration::from_secs(5);
+const ESPERA_MAXIMA: Duration = super::ESPERA_DE_UN_TRABAJO_CON_DISCO;
 
 /// Título con el que «el agente» cambia la raíz del mapa desde fuera de la aplicación.
 pub(super) const TITULO_DEL_AGENTE: &str = "Nodo modificado desde fuera de MMCelt";
@@ -65,7 +65,13 @@ pub(super) fn esperar_el_envio_y_su_vigilancia(
         assert!(Instant::now() < limite, "el envío no terminó");
         std::thread::sleep(Duration::from_millis(2));
     }
-    assert_eq!(app.agentes.envio, EstadoEnvio::Preparado);
+    // Si el envío falla, el aviso que vería la persona dice por qué.
+    assert_eq!(
+        app.agentes.envio,
+        EstadoEnvio::Preparado,
+        "el envío no quedó preparado; avisos: {:?}",
+        app.presentacion.avisos_de_error
+    );
     assert_eq!(app.persistencia.ruta_actual.as_deref(), Some(ruta_nueva));
     let vigilante = app
         .persistencia
@@ -150,9 +156,11 @@ fn la_comprobacion_periodica_detecta_un_cambio_sin_avisos_del_sistema() {
     let carpeta = carpeta_temporal_contexto("comprobacion-periodica");
     let ruta = carpeta.join("mapa.mmcelt");
     std::fs::write(&ruta, "antes").expect("escribir el mapa");
-    let vigilante =
-        crate::vigilante::instalar(&ruta, egui::Context::default(), INTERVALO_DE_PRUEBA, false)
-            .expect("instalar la comprobación periódica");
+    let vigilante = crate::vigilante::instalar_sin_avisos_del_sistema(
+        &ruta,
+        egui::Context::default(),
+        INTERVALO_DE_PRUEBA,
+    );
 
     std::thread::sleep(INTERVALO_DE_PRUEBA * 3);
     assert!(!vigilante.hay_cambios(), "sin cambios no hay aviso");

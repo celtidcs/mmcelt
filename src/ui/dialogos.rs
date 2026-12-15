@@ -21,6 +21,27 @@
 //! hilo de la interfaz y como reacción directa a una acción del usuario.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Si los diálogos nativos están desactivados en este proceso.
+///
+/// Solo lo enciende el modo de inspección, que dibuja la aplicación sin ventana: allí un diálogo
+/// del sistema no tendría a nadie que lo cerrara y bloquearía el proceso para siempre. Con el
+/// interruptor encendido, cada diálogo responde como si la persona hubiera cancelado.
+static DIALOGOS_NATIVOS_DESACTIVADOS: AtomicBool = AtomicBool::new(false);
+
+/// Desactiva, para el resto del proceso, todos los diálogos nativos de este módulo.
+///
+/// A partir de la llamada, cada función de este módulo devuelve `None` sin abrir nada, igual que
+/// si la persona hubiera cancelado. No hay vuelta atrás: es para procesos que nunca tienen ventana.
+pub(crate) fn desactivar_los_dialogos_nativos() {
+    DIALOGOS_NATIVOS_DESACTIVADOS.store(true, Ordering::SeqCst);
+}
+
+/// Dice si los diálogos nativos están desactivados en este proceso.
+pub(crate) fn dialogos_desactivados() -> bool {
+    DIALOGOS_NATIVOS_DESACTIVADOS.load(Ordering::SeqCst)
+}
 
 /// Filtro de archivos de mapa mental compartido por los diálogos de abrir y guardar.
 const EXTENSIONES_MAPA: &[&str] = &["mmcelt", "json"];
@@ -57,6 +78,9 @@ pub fn pedir_archivo_para_guardar(
     carpeta_sugerida: Option<&std::path::Path>,
     idioma: crate::textos::Idioma,
 ) -> Option<PathBuf> {
+    if dialogos_desactivados() {
+        return None;
+    }
     let mut dialogo = rfd::FileDialog::new()
         .set_title(crate::textos::Texto::ModalGuardarMapaMental.en(idioma))
         .add_filter(
@@ -82,6 +106,9 @@ pub fn pedir_archivo_para_guardar(
 /// # Efectos secundarios
 /// Abre una ventana modal y **bloquea el hilo actual** hasta que el usuario responde.
 pub fn pedir_archivo_para_abrir(idioma: crate::textos::Idioma) -> Option<PathBuf> {
+    if dialogos_desactivados() {
+        return None;
+    }
     rfd::FileDialog::new()
         .set_title(crate::textos::Texto::ModalAbrirMapaMental.en(idioma))
         .add_filter(
@@ -105,6 +132,9 @@ pub fn pedir_archivo_para_exportar(
     default_filename: &str,
     idioma: crate::textos::Idioma,
 ) -> Option<PathBuf> {
+    if dialogos_desactivados() {
+        return None;
+    }
     rfd::FileDialog::new()
         .set_title(crate::textos::Texto::ModalExportarMarkdownOptimizadoPara.en(idioma))
         .add_filter(
@@ -130,6 +160,9 @@ pub fn pedir_archivo_opml_para_exportar(
     default_filename: &str,
     idioma: crate::textos::Idioma,
 ) -> Option<PathBuf> {
+    if dialogos_desactivados() {
+        return None;
+    }
     rfd::FileDialog::new()
         .set_title(crate::textos::Texto::ArchivoExportarOpml.en(idioma))
         .add_filter(
@@ -148,6 +181,9 @@ pub fn pedir_archivo_opml_para_exportar(
 /// # Efectos secundarios
 /// Abre una ventana modal y **bloquea el hilo actual** hasta que el usuario responde.
 pub fn pedir_archivo_opml_para_importar(idioma: crate::textos::Idioma) -> Option<PathBuf> {
+    if dialogos_desactivados() {
+        return None;
+    }
     rfd::FileDialog::new()
         .set_title(crate::textos::Texto::ArchivoImportarOpml.en(idioma))
         .add_filter(
@@ -172,6 +208,9 @@ pub fn pedir_archivo_freemind_para_exportar(
     default_filename: &str,
     idioma: crate::textos::Idioma,
 ) -> Option<PathBuf> {
+    if dialogos_desactivados() {
+        return None;
+    }
     rfd::FileDialog::new()
         .set_title(crate::textos::Texto::ArchivoExportarFreemind.en(idioma))
         .add_filter(
@@ -190,6 +229,9 @@ pub fn pedir_archivo_freemind_para_exportar(
 /// # Efectos secundarios
 /// Abre una ventana modal y **bloquea el hilo actual** hasta que el usuario responde.
 pub fn pedir_archivo_freemind_para_importar(idioma: crate::textos::Idioma) -> Option<PathBuf> {
+    if dialogos_desactivados() {
+        return None;
+    }
     rfd::FileDialog::new()
         .set_title(crate::textos::Texto::ArchivoImportarFreemind.en(idioma))
         .add_filter(
@@ -199,7 +241,31 @@ pub fn pedir_archivo_freemind_para_importar(idioma: crate::textos::Idioma) -> Op
         .pick_file()
 }
 
-/// Muestra el diálogo nativo para elegir una carpeta de código que mapear.
+/// Muestra el diálogo nativo para elegir un archivo cualquiera, sin filtro de extensiones.
+///
+/// Es el que se usa para señalar el programa de un agente: puede no llevar extensión, o
+/// llevar la que use cada sistema, así que no se filtra.
+///
+/// # Parámetros
+/// - `titulo`: el título del diálogo, ya traducido.
+///
+/// # Devuelve
+/// El archivo elegido por el usuario, o `None` si canceló.
+///
+/// # Efectos secundarios
+/// Abre una ventana modal y **bloquea el hilo actual** hasta que el usuario responde.
+pub fn pedir_archivo(titulo: &str) -> Option<PathBuf> {
+    if dialogos_desactivados() {
+        return None;
+    }
+    rfd::FileDialog::new().set_title(titulo).pick_file()
+}
+
+/// Muestra el diálogo nativo para elegir una carpeta: la de código que se va a mapear, la de
+/// destino de un mapa o la de configuración de una cuenta de agente.
+///
+/// # Parámetros
+/// - `titulo`: el título del diálogo, ya traducido.
 ///
 /// # Devuelve
 /// La carpeta elegida por el usuario, o `None` si canceló.
@@ -207,5 +273,8 @@ pub fn pedir_archivo_freemind_para_importar(idioma: crate::textos::Idioma) -> Op
 /// # Efectos secundarios
 /// Abre una ventana modal y **bloquea el hilo actual** hasta que el usuario responde.
 pub fn pedir_carpeta(titulo: &str) -> Option<PathBuf> {
+    if dialogos_desactivados() {
+        return None;
+    }
     rfd::FileDialog::new().set_title(titulo).pick_folder()
 }

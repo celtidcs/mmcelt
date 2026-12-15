@@ -9,11 +9,12 @@ El texto generado no es una lista desordenada; sigue una estructura lógica muy 
 2. **Visión del proyecto:** Incluye la descripción que redactaste en la pestaña Proyecto para que la IA no pierda de vista el objetivo global.
 3. **Resumen de estado:** Métricas clave del mapa (cuántas tareas hay pendientes, completadas o en investigación).
 4. **Estructura jerárquica del mapa:** Cada nodo, subtarea y nota explicativa organizada por niveles de encabezado.
-5. **Directivas humanas:** Señala claramente qué partes has aprobado tú y qué partes marcaste como pendientes de corrección.
+5. **Directivas humanas:** Señala claramente qué partes has aprobado tú, qué partes marcaste como pendientes de corrección y qué caminos descartaste. En listas aparte van los caminos que descartó la propia IA y las correcciones que la IA ya atendió, que esperan tu revisión y no se presentan como órdenes tuyas.
 6. **Conexiones cruzadas y dependencias:** Describe las relaciones entre ramas distintas para que la IA entienda qué bloquea a qué.
 7. **Dudas y bloqueos:** Destaca los puntos marcados con dudas para que el modelo les dé prioridad.
 8. **Diagrama Mermaid embebido:** Un diagrama de flujo en texto que muchas IAs pueden dibujar visualmente en sus chats.
 9. **Prompts de acción listos para usar:** Plantillas de preguntas frecuentes que puedes copiar y pegar en un chat (auditoría técnica, planificación por fases, etc.).
+10. **Cómo devolver el trabajo:** Las instrucciones para que un agente conectado devuelva su avance al mismo mapa por el servidor MCP de MMCelt, con las herramientas, las reglas de supervisión y los valores que admite cada campo.
 
 ### ⚡ Previsualización y exportación rápida:
 

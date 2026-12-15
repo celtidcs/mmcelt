@@ -39,13 +39,19 @@ ou de manière transparente si vous avez utilisé l'envoi automatique.
   `🤖 Intelligence artificielle` → `🛑 Envoyer corrections et directives à l'IA...`.
 - **Vérifier avant d'envoyer :** avec `🤖 Intelligence artificielle` → `👁️ Aperçu du Markdown pour l'IA (.md)...`,
   vous pouvez lire à l'écran le texte exact généré avant de l'expédier vers une console ou de le copier dans un chat.
-- **Ce qui est demandé cette fois-ci :** dans l'aperçu d'envoi, le bloc « Mission de cette session ».
-- **Comment vous souhaitez qu'elle travaille toujours :** dans ce même aperçu, le bloc des règles communes.
+- **Ce qui est demandé cette fois-ci :** vous l'écrivez dans `🧭 Projet et instructions pour l’IA`, onglet **Modèles de mission**, et l'aperçu d'envoi l'affiche, en lecture seule, dans le bloc « Tâche de cette session ».
+- **Comment vous souhaitez qu'elle travaille toujours :** vous l'écrivez dans cette même fenêtre, onglet **Instructions**, et l'aperçu l'affiche, lui aussi en lecture seule, dans le bloc « Règles communes du projet ».
 
 Avant l'envoi, vous pouvez également tout préparer depuis **`🧭 Projet et instructions pour l’IA`**.
 L'onglet **Instructions** permet de choisir la **Langue du document pour l’IA**, d'enregistrer des règles
 communes et d'inspecter les sources natives. L'onglet **Modèles de mission** copie une seule recette dans la
 mission, et **Aperçu complet** affiche la chaîne exacte.
+
+La langue du document suit celle des menus tant que vous n'en choisissez pas une autre dans cette liste :
+ouvrir et fermer la fenêtre ne la fixe pas. Tout ce que reçoit l'agent est dans cette langue : le document,
+le contrat, la commande de la console et les réponses du serveur MCP, qui voit le changement sans
+redémarrer la session. Quand vous la changez, les règles recommandées et le modèle de mission que vous
+n'avez pas modifiés sont traduits ; ce que vous avez écrit vous-même reste tel quel, et MMCelt vous le signale.
 
 Une source native n'est jamais intégrée du simple fait de sa présence sur le disque. Elle apparaît d'abord
 comme **Nouvelle source** ; après avoir cliqué sur **Accepter cette version**, elle reste présélectionnée
@@ -65,12 +71,31 @@ nouvelle carte. Ce sont six outils et pas un de plus.
 vous avez autorisé, ni **décréter que vous avez validé quoi que ce soit**. Tout ce qu'elle apporte naît marqué
 comme généré par l'IA, et faire passer cela à l'état approuvé relève exclusivement de votre décision, toujours.
 
-De plus, une traçabilité est conservée : le texte exact que vous avez validé est consigné dans `.mmcelt/sesiones`,
-et si une modification automatique survient sur une carte que vous avez retouchée, une copie `.bak` est créée au préalable.
+De plus, une traçabilité est conservée : la tâche et le texte exact que vous avez validé sont consignés dans `Travail avec les agents/Demandes envoyées`,
+avec l'historique des demandes, et si une modification automatique survient sur une carte que vous avez retouchée,
+une copie est d'abord enregistrée dans `Travail avec les agents/Copies de sauvegarde`.
 
 La confirmation n'est pas une simple capture décorative. Juste avant le lancement, MMCelt revérifie
 la carte, les règles et les fichiers sources. Si l'un d'eux a été modifié, l'application signale que la
 confirmation est expirée, n'ouvre pas l'agent et vous invite à procéder à une nouvelle vérification.
+
+### 🔁 La deuxième tâche, dans la même conversation
+
+Le premier envoi ouvre la console de l'agent. Les suivants n'en ouvrent pas d'autre tant que
+celle-ci reste ouverte : la tâche arrive dans la même conversation, sans rien copier ni coller.
+
+- **Claude Code et agy** : à la fin de chaque tâche, l'agent laisse en arrière-plan une commande
+  de MMCelt, `mmcelt --esperar-encargo`. Quand vous envoyez la suivante, MMCelt la dépose dans
+  `.mmcelt/conversaciones/` et la barre d'état l'indique ; la commande en attente la récupère et
+  l'agent s'y met.
+- **Codex** : au démarrage, il note sa conversation avec `mmcelt --anotar-hilo`, et MMCelt lui
+  remet les tâches suivantes dans celle-ci avec `codex queue`.
+- **Si vous avez fermé la console**, MMCelt en ouvre une autre qui poursuit la même conversation
+  avec Claude Code et avec Codex. Avec agy, il ouvre une nouvelle conversation, car MMCelt ne
+  connaît pas l'identifiant de la précédente.
+
+Pendant qu'un agent travaille sur la carte, `📤 Envoyer à...` est désactivé et en donne la
+raison : la tâche suivante attendrait une carte que l'agent n'a pas encore rendue.
 
 ### ⚠️ Ce que ce dispositif n'est pas
 

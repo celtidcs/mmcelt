@@ -4,11 +4,13 @@
 //! autorizada, las extensiones válidas, los enlaces y la política de copias de seguridad.
 
 use super::error::ErrorHerramienta;
-use super::operaciones::VARIABLE_ESPACIO_TRABAJO;
+use super::operaciones::{para_el_agente, VARIABLE_ESPACIO_TRABAJO};
 use super::EspacioMcp;
 use crate::devolucion_agentes::{OperacionDevolucion, ReciboDevolucion};
 use crate::proyecto_trabajo::{CargaProyecto, ContextoProyecto, RepositorioProyecto};
+use crate::textos::{componer_para_el_agente, Texto, TextoAgente};
 use std::path::{Path, PathBuf};
+
 /// Para qué se va a usar una ruta, y por tanto qué se le puede exigir.
 ///
 /// Antes había un solo `bool` —«¿es para escribir?»— y una única lista de extensiones para
@@ -67,27 +69,37 @@ pub(super) fn espacio_de_trabajo(espacio: &EspacioMcp) -> Result<PathBuf, ErrorH
         .ruta_configurada()
         .filter(|ruta| !ruta.as_os_str().is_empty())
         .ok_or_else(|| {
-            ErrorHerramienta::seguridad(format!(
-                "El servidor no tiene definida la carpeta de trabajo \
-                 ({VARIABLE_ESPACIO_TRABAJO}), así que no puede leer ni escribir nada. \
-                 Vuelve a conectar el agente desde MMCelt, en «🤖 Inteligencia Artificial → \
-                 🔌 Conectar MMCelt con mis IAs...», para que quede escrita en su \
-                 configuración."
+            // Los rótulos del menú salen de la interfaz, en el mismo idioma: así el agente
+            // cita a la persona exactamente lo que ve en pantalla.
+            let idioma = super::operaciones::idioma_del_usuario();
+            ErrorHerramienta::seguridad(componer_para_el_agente(
+                TextoAgente::EspacioSinDefinir,
+                idioma,
+                &[
+                    ("variable", VARIABLE_ESPACIO_TRABAJO),
+                    ("menu", Texto::MenuInteligenciaArtificial.en(idioma)),
+                    ("opcion", Texto::IaConectarConMisIas.en(idioma)),
+                ],
             ))
         })?;
 
     if !bruta.exists() {
-        return Err(ErrorHerramienta::seguridad(format!(
-            "La carpeta de trabajo configurada («{}») no existe en el disco. \
-             Crea la carpeta o actualiza la variable de entorno {VARIABLE_ESPACIO_TRABAJO}.",
-            bruta.display()
+        return Err(ErrorHerramienta::seguridad(para_el_agente(
+            TextoAgente::EspacioInexistente,
+            &[
+                ("carpeta", bruta.display().to_string().as_str()),
+                ("variable", VARIABLE_ESPACIO_TRABAJO),
+            ],
         )));
     }
 
     bruta.canonicalize().map_err(|e| {
-        ErrorHerramienta::seguridad(format!(
-            "No se pudo resolver la carpeta de trabajo («{}»): {e}",
-            bruta.display()
+        ErrorHerramienta::seguridad(para_el_agente(
+            TextoAgente::EspacioIrresoluble,
+            &[
+                ("carpeta", bruta.display().to_string().as_str()),
+                ("error", e.to_string().as_str()),
+            ],
         ))
     })
 }
@@ -97,17 +109,24 @@ fn contexto_proyecto_configurado(
     espacio: &EspacioMcp,
 ) -> Result<Option<ContextoProyecto>, ErrorHerramienta> {
     let espacio = espacio_de_trabajo(espacio)?;
-    if !espacio.join(".mmcelt/configuracion.json").is_file() {
+    if !espacio
+        .join(crate::proyecto_trabajo::RUTA_CONFIGURACION_PROYECTO)
+        .is_file()
+    {
         return Ok(None);
     }
-    match RepositorioProyecto::cargar(&espacio)
-        .map_err(|error| ErrorHerramienta::seguridad(error.mensaje_usuario().en(super::operaciones::idioma_del_usuario())))?
-    {
+    match RepositorioProyecto::cargar(&espacio).map_err(|error| {
+        ErrorHerramienta::seguridad(
+            error
+                .mensaje_usuario()
+                .en(super::operaciones::idioma_del_usuario()),
+        )
+    })? {
         CargaProyecto::Confirmado(contexto) => Ok(Some(contexto)),
-        CargaProyecto::Trasladado { .. } => Err(ErrorHerramienta::seguridad(
-            "La carpeta conserva la identidad de otro emplazamiento. Vuelve a conectarla desde MMCelt para confirmar el traslado."
-                .to_string(),
-        )),
+        CargaProyecto::Trasladado { .. } => Err(ErrorHerramienta::seguridad(para_el_agente(
+            TextoAgente::IdentidadDeOtroEmplazamiento,
+            &[],
+        ))),
     }
 }
 
@@ -126,12 +145,14 @@ pub(super) fn preparar_devolucion(
         return Ok(None);
     };
     let relativa = ruta.strip_prefix(contexto.raiz()).map_err(|_| {
-        ErrorHerramienta::seguridad("El mapa queda fuera del proyecto activo.".to_string())
+        ErrorHerramienta::seguridad(para_el_agente(TextoAgente::MapaFueraDelProyecto, &[]))
     })?;
     let modelo = nombre_agente
         .map(str::trim)
         .filter(|nombre| !nombre.is_empty())
-        .unwrap_or("Agente MCP");
+        .unwrap_or_else(|| {
+            TextoAgente::AutorPorDefecto.en(super::operaciones::idioma_del_usuario())
+        });
     let mut recibo =
         ReciboDevolucion::nuevo(&contexto, relativa, modelo, operacion).map_err(|error| {
             ErrorHerramienta::argumento(
@@ -169,7 +190,10 @@ pub(super) fn publicar_devolucion(
             )
         })?;
     let contenido = serde_json::to_vec_pretty(recibo).map_err(|error| {
-        ErrorHerramienta::ejecucion(format!("No se pudo crear el recibo: {error}"))
+        ErrorHerramienta::ejecucion(para_el_agente(
+            TextoAgente::ReciboNoCreado,
+            &[("error", error.to_string().as_str())],
+        ))
     })?;
     crate::storage::escribir_de_forma_atomica(&ruta, &contenido).map_err(|error| {
         ErrorHerramienta::ejecucion(
@@ -181,54 +205,6 @@ pub(super) fn publicar_devolucion(
 }
 
 // ============================================================================
-/// Resuelve una ruta que todavía no existe, apoyándose en el primer antepasado que sí.
-///
-/// `Path::canonicalize` deshace los enlaces y las uniones, pero **solo funciona sobre algo
-/// que exista**. Para una ruta que se va a crear hay que subir hasta el antepasado más
-/// profundo que ya esté en el disco, resolver ese, y volver a colgar de él los componentes
-/// que faltaban. Así el resultado tiene los enlaces deshechos aunque el destino sea nuevo, y
-/// la comprobación de contención decide sobre la ruta real y no sobre el texto.
-///
-/// # Parámetros
-/// - `candidata`: la ruta a resolver, ya compuesta a partir del espacio de trabajo.
-///
-/// # Devuelve
-/// La ruta con los enlaces deshechos hasta donde el disco permite comprobarlo.
-///
-/// # Errores
-/// Devuelve un error de seguridad si ningún antepasado de la ruta existe: sin un punto de
-/// apoyo real no hay forma de saber adónde apunta, y adivinar es lo que abría el escape.
-fn resolver_desde_el_antepasado_existente(candidata: &Path) -> Result<PathBuf, ErrorHerramienta> {
-    let mut pendientes: Vec<std::ffi::OsString> = Vec::new();
-    let mut cursor = candidata;
-
-    loop {
-        if let Some(nombre) = cursor.file_name() {
-            pendientes.push(nombre.to_os_string());
-        }
-
-        let Some(padre) = cursor.parent() else {
-            return Err(ErrorHerramienta::seguridad(
-                "No se puede comprobar dónde acabaría esa ruta: ninguna de sus carpetas \
-                 existe. Crea la carpeta destino dentro del espacio de trabajo y vuelve a \
-                 intentarlo."
-                    .to_string(),
-            ));
-        };
-
-        if let Ok(base) = padre.canonicalize() {
-            let mut resuelta = base;
-            // Se apilaron de dentro hacia fuera, así que se devuelven al revés.
-            for nombre in pendientes.iter().rev() {
-                resuelta.push(nombre);
-            }
-            return Ok(resuelta);
-        }
-
-        cursor = padre;
-    }
-}
-
 /// Comprueba que una ruta enviada por un modelo es segura, y la devuelve resuelta.
 ///
 /// Es la única puerta por la que pasan todas las rutas del servidor MCP. Rechaza, en este
@@ -246,7 +222,9 @@ fn resolver_desde_el_antepasado_existente(candidata: &Path) -> Result<PathBuf, E
 /// 5. Los nombres terminados en punto o en espacio, y los compuestos solo de puntos, que en
 ///    Windows no se pueden borrar ni gestionar con las herramientas del sistema.
 /// 6. Todo lo que, una vez resuelto, caiga fuera del espacio de trabajo.
-/// 7. Las extensiones que ese uso concreto no admita.
+/// 7. Si la ruta es para escribir, lo que caiga en la carpeta visible de la persona, con su
+///    historial, sus envíos y sus copias de seguridad, con su nombre en cualquier idioma.
+/// 8. Las extensiones que ese uso concreto no admita.
 ///
 /// El paso 2 no es redundante con la resolución posterior: `canonicalize` neutraliza los `..`
 /// pero **solo si la ruta existe**, y aquí el caso corriente es una ruta que todavía no
@@ -268,9 +246,10 @@ pub(super) fn validar_ruta(
     uso: UsoDeLaRuta,
 ) -> Result<PathBuf, ErrorHerramienta> {
     if ruta.trim().is_empty() {
-        return Err(ErrorHerramienta::argumento(
-            "La ruta del archivo no puede estar vacía.",
-        ));
+        return Err(ErrorHerramienta::argumento(para_el_agente(
+            TextoAgente::RutaVacia,
+            &[],
+        )));
     }
 
     rechazar_si_sube_de_carpeta(ruta)?;
@@ -282,23 +261,71 @@ pub(super) fn validar_ruta(
     let candidata = raiz.join(ruta);
 
     // La ruta puede no existir aún, porque se va a crear. En ese caso hay que resolver el
-    // antepasado que **sí** exista, y volver a colgar de él lo que falte.
-    let resuelta = match candidata.canonicalize() {
-        Ok(r) => r,
-        Err(_) => resolver_desde_el_antepasado_existente(&candidata)?,
-    };
+    // antepasado que **sí** exista, y volver a colgar de él lo que falte. Sin ningún antepasado
+    // resoluble no hay forma de saber adónde apunta, y se rechaza.
+    let resuelta = crate::proyecto_trabajo::canonizar_hasta_ancestro_existente(&candidata)
+        .ok_or_else(|| {
+            ErrorHerramienta::seguridad(para_el_agente(TextoAgente::RutaSinAntepasado, &[]))
+        })?;
 
     if !resuelta.starts_with(&raiz) {
-        return Err(ErrorHerramienta::seguridad(
-            "Ruta fuera del espacio de trabajo permitido. \
-             Solo se permite operar dentro de la carpeta asignada al agente."
-                .to_string(),
-        ));
+        return Err(ErrorHerramienta::seguridad(para_el_agente(
+            TextoAgente::RutaFueraDelEspacio,
+            &[],
+        )));
     }
 
+    if uso != UsoDeLaRuta::Lectura {
+        rechazar_si_entra_en_la_carpeta_para_personas(&resuelta, &raiz)?;
+    }
     rechazar_si_la_extension_no_se_admite(&resuelta, uso)?;
 
     Ok(resuelta)
+}
+
+/// Dice si una carpeta de la raíz del espacio es la carpeta visible para la persona, con las
+/// copias de seguridad y los envíos: lo que hay en ella no son mapas de trabajo.
+pub(super) fn es_carpeta_para_personas(nombre: &str) -> bool {
+    crate::carpeta_de_trabajo::es_la_carpeta_para_personas(nombre)
+}
+
+/// Impide que un agente escriba en la carpeta visible de la persona.
+///
+/// Ahí MMCelt guarda lo que es de la persona: el historial de encargos, lo enviado a cada agente
+/// y las copias de seguridad de los mapas. Un agente que escribiera ahí podría pisar la copia
+/// que protege el trabajo de la persona o hacer pasar por suyo un envío. Leer sí puede: la
+/// lectura no cambia nada.
+///
+/// Se mira la ruta ya resuelta, y solo la parte que cuelga del espacio de trabajo: así da igual
+/// que el agente la escriba relativa o absoluta, con una barra u otra, o a través de un enlace,
+/// y una carpeta de la persona que se llame igual por encima del espacio no bloquea nada. Se
+/// compara sin distinguir mayúsculas, igual que con `.mmcelt`, porque en Windows otra caja
+/// nombra la misma carpeta, y con su nombre en cualquiera de los seis idiomas, porque la
+/// carpeta conserva el del idioma con que se creó.
+///
+/// # Parámetros
+/// - `resuelta`: la ruta ya resuelta y comprobada dentro del espacio.
+/// - `raiz`: el espacio de trabajo resuelto.
+///
+/// # Errores
+/// [`ErrorHerramienta::seguridad`] si cualquiera de las carpetas de la ruta, contada desde el
+/// espacio de trabajo, es la carpeta visible de la persona.
+fn rechazar_si_entra_en_la_carpeta_para_personas(
+    resuelta: &Path,
+    raiz: &Path,
+) -> Result<(), ErrorHerramienta> {
+    let relativa = resuelta.strip_prefix(raiz).unwrap_or(resuelta);
+    let Some(carpeta) = relativa
+        .components()
+        .map(|componente| componente.as_os_str().to_string_lossy())
+        .find(|nombre| es_carpeta_para_personas(nombre))
+    else {
+        return Ok(());
+    };
+    Err(ErrorHerramienta::seguridad(para_el_agente(
+        TextoAgente::CarpetaParaPersonasReservada,
+        &[("carpeta", carpeta.as_ref())],
+    )))
 }
 
 /// Impide que una ruta proporcionada por un agente entre en la carpeta privada `.mmcelt`.
@@ -310,14 +337,13 @@ pub(super) fn validar_ruta(
 /// # Errores
 /// [`ErrorHerramienta::seguridad`] si cualquiera de los componentes se llama `.mmcelt`.
 fn rechazar_si_entra_en_la_carpeta_de_control(ruta: &str) -> Result<(), ErrorHerramienta> {
-    if ruta
-        .split(['/', '\\'])
-        .any(|componente| componente.eq_ignore_ascii_case(".mmcelt"))
-    {
-        return Err(ErrorHerramienta::seguridad(
-            "La carpeta «.mmcelt» está reservada para los datos de control de MMCelt y no se puede modificar desde una herramienta MCP."
-                .to_string(),
-        ));
+    if ruta.split(['/', '\\']).any(|componente| {
+        componente.eq_ignore_ascii_case(crate::proyecto_trabajo::CARPETA_DE_CONTROL)
+    }) {
+        return Err(ErrorHerramienta::seguridad(para_el_agente(
+            TextoAgente::CarpetaDeControlReservada,
+            &[],
+        )));
     }
     Ok(())
 }
@@ -335,7 +361,7 @@ fn rechazar_si_entra_en_la_carpeta_de_control(ruta: &str) -> Result<(), ErrorHer
 ///
 /// En Windows eso no llegaba a ocurrir, pero por accidente: `canonicalize` devuelve allí rutas
 /// con un prefijo de espacio de nombres extendido que la ruta sin resolver no lleva, de modo
-/// que la comparación falla y la ruta se rechaza. En Linux y macOS no hay tal prefijo, así que
+/// que la comparación falla y la ruta se rechaza. En Linux no hay tal prefijo, así que
 /// la protección dependía de en qué sistema se ejecutara.
 ///
 /// # Por qué se parte por las dos barras
@@ -367,10 +393,10 @@ fn rechazar_si_sube_de_carpeta(ruta: &str) -> Result<(), ErrorHerramienta> {
         || ruta.split(['/', '\\']).any(|segmento| segmento == "..");
 
     if sube {
-        return Err(ErrorHerramienta::seguridad(
-            "La ruta no puede contener «..». Indica la ruta dentro del espacio de trabajo."
-                .to_string(),
-        ));
+        return Err(ErrorHerramienta::seguridad(para_el_agente(
+            TextoAgente::RutaQueSubeDeCarpeta,
+            &[],
+        )));
     }
     Ok(())
 }
@@ -412,11 +438,10 @@ fn rechazar_si_algun_nombre_lleva_dos_puntos(ruta: &str) -> Result<(), ErrorHerr
     });
 
     if lleva_dos_puntos {
-        return Err(ErrorHerramienta::seguridad(
-            "El nombre de un archivo o de una carpeta no puede llevar dos puntos. En Windows \
-             eso no nombra un archivo, sino un flujo de datos oculto dentro de otro."
-                .to_string(),
-        ));
+        return Err(ErrorHerramienta::seguridad(para_el_agente(
+            TextoAgente::NombreConDosPuntos,
+            &[],
+        )));
     }
     Ok(())
 }
@@ -447,12 +472,10 @@ fn rechazar_si_algun_nombre_acaba_en_punto_o_espacio(ruta: &str) -> Result<(), E
     });
 
     if nombre_ingobernable {
-        return Err(ErrorHerramienta::seguridad(
-            "El nombre de un archivo o carpeta no puede terminar en punto ni en espacio, \
-             ni estar compuesto únicamente de puntos. En Windows estos nombres no se pueden \
-             gestionar ni borrar con las herramientas habituales del sistema."
-                .to_string(),
-        ));
+        return Err(ErrorHerramienta::seguridad(para_el_agente(
+            TextoAgente::NombreIngobernable,
+            &[],
+        )));
     }
     Ok(())
 }
@@ -485,9 +508,12 @@ fn rechazar_si_la_extension_no_se_admite(
         .to_lowercase();
 
     if !admitidas.contains(&extension.as_str()) {
-        return Err(ErrorHerramienta::seguridad(format!(
-            "Extensión no permitida para esta operación: «{extension}». Solo se admiten: {}.",
-            admitidas.join(", ")
+        return Err(ErrorHerramienta::seguridad(para_el_agente(
+            TextoAgente::ExtensionNoPermitida,
+            &[
+                ("extension", extension.as_str()),
+                ("admitidas", admitidas.join(", ").as_str()),
+            ],
         )));
     }
     Ok(())
@@ -511,15 +537,20 @@ pub(super) enum PoliticaDeCopia {
     ///
     /// **Reservado a `mmcelt_sync_ai_progress`**, que actualiza el mismo archivo una y otra
     /// vez conforme avanza el trabajo: una copia por cada informe de progreso llenaría la
-    /// carpeta del usuario de archivos que no ha pedido. Esa herramienta no borra nodos, no
-    /// retira un descarte ni firma una aprobación, así que lo que puede estropear está
-    /// acotado. Ninguna otra la usa.
+    /// carpeta del usuario de archivos que no ha pedido. Esa herramienta solo borra hojas que
+    /// escribió la IA y que nadie ha tocado, no retira un descarte ni firma una aprobación, así
+    /// que lo que puede estropear está acotado. Ninguna otra la usa.
     SinCopiaPorSincronizacion,
 }
 
 /// Escribe un archivo conservando el contenido anterior si ya existía.
 ///
+/// La copia va a la carpeta de copias de seguridad de la carpeta visible para la persona, con
+/// la fecha y la hora en el nombre, y de cada archivo se conservan solo las más recientes que
+/// haya elegido el usuario.
+///
 /// # Parámetros
+/// - `espacio`: el espacio de trabajo, de cuya raíz cuelga la carpeta de copias.
 /// - `ruta`: destino, ya validado.
 /// - `contenido`: lo que se va a escribir.
 /// - `politica`: si se conserva copia de lo que había. Ver [`PoliticaDeCopia`].
@@ -530,6 +561,7 @@ pub(super) enum PoliticaDeCopia {
 /// # Errores
 /// Devuelve error de ejecución si la copia, la carpeta destino o la escritura fallan.
 pub(super) fn escribir_con_respaldo(
+    espacio: &EspacioMcp,
     ruta: &Path,
     contenido: &str,
     politica: PoliticaDeCopia,
@@ -537,21 +569,37 @@ pub(super) fn escribir_con_respaldo(
     let mut respaldo = None;
 
     if politica == PoliticaDeCopia::DejarCopia {
-        respaldo = crate::respaldo::copiar_antes_de_sobrescribir(ruta).map_err(|e| {
-            ErrorHerramienta::ejecucion(format!("No se pudo crear la copia de seguridad: {e}"))
+        let raiz = espacio_de_trabajo(espacio)?;
+        respaldo = crate::carpeta_de_trabajo::copias_de_los_mapas::copiar_antes_de_sobrescribir(
+            &raiz,
+            ruta,
+            super::operaciones::idioma_del_usuario(),
+        )
+        .map_err(|e| {
+            ErrorHerramienta::ejecucion(para_el_agente(
+                TextoAgente::CopiaDeSeguridadNoCreada,
+                &[("error", e.to_string().as_str())],
+            ))
         })?;
     }
 
     if let Some(carpeta) = ruta.parent() {
         std::fs::create_dir_all(carpeta).map_err(|e| {
-            ErrorHerramienta::ejecucion(format!("No se pudo crear la carpeta destino: {e}"))
+            ErrorHerramienta::ejecucion(para_el_agente(
+                TextoAgente::CarpetaDestinoNoCreada,
+                &[("error", e.to_string().as_str())],
+            ))
         })?;
     }
 
     // Atómica: aquí escribe un agente de IA, y lo hace en cada informe de progreso. Un corte
     // a media escritura dejaría el mapa del usuario truncado.
-    crate::storage::escribir_de_forma_atomica(ruta, contenido.as_bytes())
-        .map_err(|e| ErrorHerramienta::ejecucion(format!("No se pudo escribir el archivo: {e}")))?;
+    crate::storage::escribir_de_forma_atomica(ruta, contenido.as_bytes()).map_err(|e| {
+        ErrorHerramienta::ejecucion(para_el_agente(
+            TextoAgente::ArchivoNoEscrito,
+            &[("error", e.to_string().as_str())],
+        ))
+    })?;
 
     Ok(respaldo)
 }

@@ -57,14 +57,25 @@ Este es el recorrido más directo con OpenAI cuando quieres trabajar desde una c
 
 La preparación se hace una sola vez por carpeta autorizada. Abre el mapa que vas a utilizar y entra
 en «Inteligencia Artificial → Conectar MMCelt con mis IAs...». Comprueba la carpeta que se
-autorizará: debe ser la raíz del proyecto, no una carpeta general de documentos. Pulsa «Conectar» o
-«Actualizar la carpeta» en la fila de Codex, y después cierra y vuelve a abrir Codex CLI para que lea
+autorizará: es la carpeta del mapa abierto, y debe ser la raíz del proyecto, no una carpeta general
+de documentos. Si no quieres que Codex te pida permiso cada vez que use una herramienta de MMCelt,
+marca antes la casilla «Permitir que el agente use las herramientas de MMCelt sin preguntar». Pulsa
+«Conectar» o «Actualizar la carpeta» en la fila de Codex, y después cierra y vuelve a abrir Codex CLI para que lea
 su configuración.
 
 MMCelt añade una entrada mcp_servers.mmcelt al archivo config.toml de la cuenta de Codex, que es
 ~/.codex/config.toml para la cuenta por defecto, o el de la carpeta que señale CODEX_HOME o la de
 cualquier otra cuenta que aparezca en su propia ficha. Conserva el resto del
-archivo y deja una copia antes de modificarlo. La entrada ejecuta el mismo binario con la opción
+archivo y deja una copia antes de modificarlo; de esas copias guarda las diez más recientes. Si la
+entrada ya existía, solo reescribe sus claves command, args y env, y conserva las aprobaciones de
+herramientas y cualquier otro ajuste que hayas puesto en ella. Con la casilla marcada, añade a esa
+entrada default_tools_approval_mode con el valor approve, para que Codex use las herramientas de
+MMCelt sin preguntar, y marca la carpeta de trabajo como de confianza (trust_level con el valor
+trusted) en la tabla projects. La casilla es un solo ajuste para todos los agentes, y al cambiarla
+MMCelt vuelve a conectar enseguida los agentes ya conectados a la carpeta de trabajo. Al desmarcarla
+quita la línea default_tools_approval_mode = "approve" que había escrito, pero conserva un valor
+distinto puesto a mano y deja la confianza en la carpeta, que se quita a mano borrando su sección de
+la tabla projects o su línea trust_level en ese mismo config.toml. La entrada ejecuta el mismo binario con la opción
 --mcp-server y define la variable MMCELT_WORKSPACE, que es el límite real de lectura y escritura.
 
 Cada vez que envíes trabajo, elige «Inteligencia Artificial → Enviar a... → Codex CLI». Revisa la
@@ -73,8 +84,9 @@ MMCelt, las reglas comunes del proyecto, el contexto generado desde el mapa y el
 esta sesión. Si quieres cambiar las reglas o el encargo, cancela y hazlo en la ventana «Proyecto e
 instrucciones para la IA»; nada sale mientras no confirmes. Cuando esté listo, pulsa «Iniciar en consola».
 
-MMCelt guarda entonces el mapa, genera el _AI.md, conserva el prompt exacto en
-.mmcelt/sesiones/<sesión>/inicio.md, abre Codex CLI en la carpeta del proyecto y empieza a vigilar el
+MMCelt guarda entonces el mapa, genera el _AI.md, conserva el encargo, el prompt exacto y los datos
+del envío en una carpeta propia dentro de la carpeta de envíos de la carpeta visible «Trabajo con
+agentes», lo anota en el historial de encargos, abre Codex CLI en la carpeta del proyecto y empieza a vigilar el
 mapa. Puedes seguir escribiendo instrucciones en esa consola sin volver a preparar el mapa. El agente
 puede consultar las correcciones nuevas mediante MCP y devolver avances con mmcelt_sync_ai_progress;
 cuando el archivo cambia de forma válida y no hay trabajo humano sin guardar, MMCelt lo recarga.
@@ -93,7 +105,8 @@ una conversación que ya tengas abierta.
 El recorrido seguro es este. Conecta Codex desde MMCelt y reinicia la aplicación Codex. En «Enviar
 a...», prepara la sesión para Codex; si MMCelt detecta la CLI, puede abrir su consola, pero preparar
 una sesión no crea por sí solo una tarea en otra aplicación. En tu tarea local de Codex, pide que lea
-.mmcelt/sesiones/<sesión>/inicio.md o el _AI.md que MMCelt acaba de generar. Comprueba en Codex que
+el archivo de instrucciones completas de la carpeta de ese envío o el _AI.md que MMCelt acaba de
+generar. Comprueba en Codex que
 el servidor mmcelt está disponible antes de pedir una modificación, y continúa hablando en la tarea.
 El agente devuelve el trabajo mediante las mismas herramientas MCP que usa la CLI.
 

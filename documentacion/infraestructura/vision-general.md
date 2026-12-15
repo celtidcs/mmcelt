@@ -113,17 +113,33 @@ son el trabajo del usuario, así que no deben borrarse a la ligera.
 Los archivos terminados en _AI.md aparecen junto al .mmcelt; los crea el servidor MCP o la
 exportación y se pueden borrar, porque se regeneran.
 
-Los archivos .bak aparecen junto al original; los crea el servidor MCP antes de sobrescribir y se
-pueden borrar, porque son copias de respaldo.
+La carpeta «Trabajo con agentes» aparece dentro de la carpeta de trabajo, con el nombre traducido al
+idioma de la interfaz; la crea la aplicación al enviar un mapa a un agente o el servidor MCP al
+hacer una copia. Contiene un léame, el historial de encargos, una carpeta por cada envío y las
+copias de seguridad que deja el servidor MCP antes de sobrescribir un mapa o su documento para la
+IA. Se pueden borrar las copias que no hagan falta y los envíos cuyo agente ya terminó; de cada
+archivo se conservan solo las diez copias más recientes, cifra que se cambia en preferencias.json
+con copias_de_seguridad_por_archivo.
+
+La carpeta oculta .mmcelt de la carpeta de trabajo es interna de MMCelt: guarda la identidad del
+proyecto, su configuración y las conversaciones con los agentes. No debe editarse ni borrarse.
+
+Los archivos .bak aparecen junto a la configuración de cada agente; los crea MMCelt al conectarlo,
+se conservan los diez más recientes de cada archivo y se pueden borrar, porque son copias de
+respaldo.
 
 El archivo mmcelt-errores.log aparece junto al ejecutable, solo si hay errores, y se puede borrar.
+Si en la carpeta del ejecutable no se puede escribir, va a la carpeta de datos de MMCelt, la misma
+de preferencias.json, y si esa carpeta no se puede determinar, a la carpeta temporal del sistema.
 
 El archivo sesion.autoguardado.json está en %APPDATA%\MMCelt\recuperacion\; lo crea la aplicación
 cada dos minutos si hay cambios, con un intervalo configurable. Se puede borrar, pero se pierde el
 trabajo sin guardar de la última sesión.
 
-El archivo preferencias.json está en %APPDATA%\MMCelt\; lo crea la aplicación al cambiar la escala,
-el tema o el idioma. Si se borra, se vuelve a los valores por defecto.
+El archivo preferencias.json está en %APPDATA%\MMCelt\ en Windows; en Linux, en
+$XDG_DATA_HOME/MMCelt si esa variable está definida y, si no, en ~/.local/share/MMCelt. La variable
+MMCELT_DATOS sustituye esa carpeta en cualquier sistema, y el archivo LÉEME.txt de la carpeta
+visible de los envíos da su ruta completa en cada equipo; lo crea la aplicación al cambiar la escala, el tema, el idioma u otro ajuste. Si se borra, se vuelve a los valores por defecto.
 
 La carpeta target, en la raíz del repositorio, la crea cargo al compilar. Se puede borrar y se
 regenera en la siguiente compilación.
@@ -150,7 +166,8 @@ Las versiones publicadas, con ejecutables para Windows y Linux, están en la pá
 
 Copias de seguridad
 
-El proyecto no gestiona copias de seguridad remotas de los mapas del usuario, más allá de los .bak
-automáticos con marca de tiempo que crea el servidor MCP antes de sobrescribir. Como son archivos
+El proyecto no gestiona copias de seguridad remotas de los mapas del usuario, más allá de las copias
+automáticas con fecha y hora que deja el servidor MCP en la carpeta «Trabajo con agentes» antes de
+sobrescribir. Como son archivos
 JSON normales, la estrategia habitual funciona: guardarlos en una carpeta sincronizada o en un
 repositorio git.

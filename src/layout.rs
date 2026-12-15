@@ -42,16 +42,71 @@ const ANCHO_POR_CARACTER: f32 = 8.5;
 /// Margen a los lados del título, sumado al ancho que ocupan sus caracteres.
 const MARGEN_HORIZONTAL_DEL_TITULO: f32 = 40.0;
 
-/// A partir de cuántos caracteres se da por hecho que el título ocupará dos líneas.
-///
-/// Se cuenta en caracteres, no en bytes. Antes se medía con `len()`, que devuelve bytes: en
-/// un programa cuyo contenido está en español, un título con tildes o con emojis alcanzaba
-/// el umbral antes que otro igual de largo sin ellas, y el ancho y el alto del mismo nodo se
-/// calculaban con criterios distintos.
-const CARACTERES_PARA_SEGUNDA_LINEA: usize = 25;
+/// Tamaño de la letra del título de una tarjeta, a escala natural.
+pub const LETRA_DEL_TITULO: f32 = 13.0;
 
-/// Altura extra cuando el título no cabe en una línea.
-const ALTURA_EXTRA_POR_TITULO_LARGO: f32 = 16.0;
+/// Tamaño de la letra del título de la raíz, a escala natural: algo mayor, para que destaque.
+pub const LETRA_DEL_TITULO_DE_LA_RAIZ: f32 = 15.0;
+
+/// Hueco horizontal de la tarjeta que no ocupa el texto del título: diez puntos a cada lado.
+pub const MARGEN_HORIZONTAL_DEL_TEXTO: f32 = 20.0;
+
+/// Lo que ocupan a la derecha del título los indicadores de la tarjeta cuando lleva todos.
+///
+/// Son dos como mucho, el de prioridad y el de control humano, de dieciséis puntos cada uno y
+/// cuatro de separación: lo mismo que `ui::canvas::reserva_horizontal_de_indicadores(2, 1.0)`.
+/// La estimación reserva siempre ese hueco porque no sabe cuántos tendrá la tarjeta.
+pub const RESERVA_MAXIMA_DE_INDICADORES: f32 = 36.0;
+
+/// Parte de cada línea que se da por aprovechada al partir el título en palabras.
+///
+/// Una línea se corta antes de la palabra que no cabe, así que casi nunca se llena del todo.
+const APROVECHAMIENTO_DE_LA_LINEA: f32 = 0.9;
+
+/// Alto de cada línea del título, como múltiplo del tamaño de su letra.
+const INTERLINEADO_DEL_TITULO: f32 = 1.3;
+
+/// Ancho estimado de un carácter, como fracción del tamaño de la letra.
+///
+/// Se cuenta por clases y por lo alto: un título de letra ancha («W», «M») o en chino ocupa
+/// el doble que uno de minúsculas con el mismo número de caracteres, y contarlos a todos
+/// igual dejaba esos títulos saliéndose de la tarjeta.
+fn ancho_del_caracter_en_letras(caracter: char) -> f32 {
+    match caracter {
+        ' ' | 'i' | 'l' | 'j' | 't' | 'f' | 'r' | 'I' | '.' | ',' | ':' | ';' | '\'' | '!'
+        | '|' => ANCHO_DE_UN_CARACTER_ESTRECHO,
+        'm' | 'w' | 'M' | 'W' | '@' | '%' | 'Ш' | 'Щ' | 'Ж' | 'Ю' | 'Ы' | 'ш' | 'щ' | 'ж' | 'ю'
+        | 'ы' => ANCHO_DE_UN_CARACTER_ANCHO,
+        c if c.is_uppercase() => ANCHO_DE_UNA_MAYUSCULA,
+        c if c.is_alphanumeric() && (c as u32) < PRIMER_CARACTER_DE_ANCHO_COMPLETO => {
+            ANCHO_DE_UN_CARACTER_CORRIENTE
+        }
+        _ => ANCHO_DE_UN_CARACTER_DE_ANCHO_COMPLETO,
+    }
+}
+
+/// Ancho de los caracteres estrechos (espacio, «i», «l», signos de puntuación), en letras.
+const ANCHO_DE_UN_CARACTER_ESTRECHO: f32 = 0.35;
+/// Ancho de las minúsculas, las cifras y las letras corrientes de otros alfabetos, en letras.
+const ANCHO_DE_UN_CARACTER_CORRIENTE: f32 = 0.6;
+/// Ancho de las mayúsculas que no son anchas, en letras.
+const ANCHO_DE_UNA_MAYUSCULA: f32 = 0.75;
+/// Ancho de las letras anchas («m», «w», «M», «W», «Ж», «Ш»…), en letras.
+const ANCHO_DE_UN_CARACTER_ANCHO: f32 = 0.95;
+/// Ancho de los caracteres de ancho completo (chino, japonés, coreano) y de los emojis: una
+/// letra entera, que es lo que miden en las fuentes que los dibujan.
+const ANCHO_DE_UN_CARACTER_DE_ANCHO_COMPLETO: f32 = 1.0;
+
+/// Primer punto de código de los sistemas de escritura de ancho completo (CJK, kana, hangul)
+/// y de los emojis: de ahí en adelante, todo cuenta como un carácter de ancho completo.
+const PRIMER_CARACTER_DE_ANCHO_COMPLETO: u32 = 0x2E80;
+
+/// Ancho que ocupa en la tarjeta el título tal como se pinta: el emoji del estado, un espacio
+/// y el título, con la letra que le toca.
+fn ancho_del_titulo_pintado(title: &str, letra: f32) -> f32 {
+    let caracteres: f32 = title.chars().map(ancho_del_caracter_en_letras).sum();
+    (caracteres + ancho_del_caracter_en_letras('✅') + ancho_del_caracter_en_letras(' ')) * letra
+}
 
 /// Altura extra cuando el nodo lleva etiquetas, que ocupan su propia línea.
 const ALTURA_EXTRA_POR_ETIQUETAS: f32 = 18.0;
@@ -99,24 +154,42 @@ const CURVATURA_MINIMA: f32 = 35.0;
 /// al repartir los nodos por el lienzo.
 ///
 /// # Parámetros
-/// - `title`: el título del nodo, del que se toma la longitud.
+/// - `title`: el título del nodo, del que se toma lo que ocupa.
 /// - `numero_de_etiquetas`: cuántas etiquetas lleva, que ocupan otra línea si hay alguna.
+/// - `es_la_raiz`: si es la raíz, cuyo título lleva la letra mayor.
 ///
 /// # Devuelve
 /// El par `(ancho, alto)` en puntos del lienzo, sin aplicar el zoom.
-pub fn estimar_tamano_del_nodo(title: &str, numero_de_etiquetas: usize) -> (f32, f32) {
-    let caracteres = title.chars().count();
-    let ancho = (caracteres as f32 * ANCHO_POR_CARACTER + MARGEN_HORIZONTAL_DEL_TITULO)
+pub fn estimar_tamano_del_nodo(
+    title: &str,
+    numero_de_etiquetas: usize,
+    es_la_raiz: bool,
+) -> (f32, f32) {
+    let letra = if es_la_raiz {
+        LETRA_DEL_TITULO_DE_LA_RAIZ
+    } else {
+        LETRA_DEL_TITULO
+    };
+    let hueco = MARGEN_HORIZONTAL_DEL_TEXTO + RESERVA_MAXIMA_DE_INDICADORES;
+    let texto = ancho_del_titulo_pintado(title, letra);
+    let por_caracteres =
+        title.chars().count() as f32 * ANCHO_POR_CARACTER + MARGEN_HORIZONTAL_DEL_TITULO;
+    let ancho = por_caracteres
+        .max(texto / APROVECHAMIENTO_DE_LA_LINEA + hueco)
         .clamp(ANCHO_MINIMO_NODO, ANCHO_MAXIMO_NODO);
 
-    let mut alto = ALTURA_BASE_NODO;
-    if caracteres > CARACTERES_PARA_SEGUNDA_LINEA {
-        alto += ALTURA_EXTRA_POR_TITULO_LARGO;
-    }
-    if numero_de_etiquetas > 0 {
-        alto += ALTURA_EXTRA_POR_ETIQUETAS;
-    }
-
+    // Las líneas salen de lo que ocupa el título en el ancho que le queda dentro de la
+    // tarjeta. Antes se contaban caracteres, y un título largo de letra ancha o en chino se
+    // salía por debajo.
+    let por_linea = (ancho - hueco) * APROVECHAMIENTO_DE_LA_LINEA;
+    let lineas = (texto / por_linea).ceil().max(1.0);
+    let alto = ALTURA_BASE_NODO
+        + (lineas - 1.0) * letra * INTERLINEADO_DEL_TITULO
+        + if numero_de_etiquetas > 0 {
+            ALTURA_EXTRA_POR_ETIQUETAS
+        } else {
+            0.0
+        };
     (ancho, alto)
 }
 
@@ -128,7 +201,12 @@ pub fn estimar_tamano_del_nodo(title: &str, numero_de_etiquetas: usize) -> (f32,
 /// # Parámetros
 /// - `proyecto`: el mapa cuyos nodos se van a recolocar. Se modifican sus posiciones; ni la
 ///   jerarquía ni el contenido se tocan.
+///
+/// Si alguna posición cambia, el mapa sube de revisión: es lo que avisa al lienzo de que su
+/// índice de tarjetas ya no vale. Sin ese aviso, reorganizar dejaba tarjetas que no se
+/// dibujaban o no respondían al clic en su sitio nuevo.
 pub fn aplicar_disposicion_automatica(proyecto: &mut Proyecto) {
+    let antes = posiciones(proyecto);
     match proyecto.layout_mode {
         ModoDisposicion::HorizontalTree => disponer_en_arbol_horizontal(proyecto),
         ModoDisposicion::RadialTree => disponer_en_radial(proyecto),
@@ -136,6 +214,18 @@ pub fn aplicar_disposicion_automatica(proyecto: &mut Proyecto) {
             // No sobrescribe las posiciones manuales fijadas por el usuario
         }
     }
+    if posiciones(proyecto) != antes {
+        proyecto.marcar_modificado();
+    }
+}
+
+/// La posición de cada nodo, para saber si una disposición ha movido alguno.
+fn posiciones(proyecto: &Proyecto) -> std::collections::BTreeMap<Uuid, [f32; 2]> {
+    proyecto
+        .nodes
+        .iter()
+        .map(|(id, nodo)| (*id, nodo.pos))
+        .collect()
 }
 
 /// Distribuye el mapa como un arbol horizontal equilibrado.
@@ -216,7 +306,7 @@ fn separacion_del_primer_nivel(proyecto: &Proyecto, root_id: Uuid) -> f32 {
     let (ancho_de_la_raiz, _) = proyecto
         .nodes
         .get(&root_id)
-        .map(|r| estimar_tamano_del_nodo(&r.title, r.tags.len()))
+        .map(|r| estimar_tamano_del_nodo(&r.title, r.tags.len(), r.parent_id.is_none()))
         .unwrap_or((ANCHO_MINIMO_NODO, ALTURA_BASE_NODO));
 
     // La mitad del ancho es lo que la raíz ocupa hacia ese lado; el resto es hueco.
@@ -313,7 +403,8 @@ fn calcular_altura_de_la_rama(
             continue;
         };
 
-        let (_, altura_propia) = estimar_tamano_del_nodo(&nodo.title, nodo.tags.len());
+        let (_, altura_propia) =
+            estimar_tamano_del_nodo(&nodo.title, nodo.tags.len(), nodo.parent_id.is_none());
 
         if nodo.children.is_empty() || nodo.collapsed {
             alturas.insert(id_actual, altura_propia);
@@ -387,7 +478,8 @@ fn disponer_rama(
         };
 
         nodo.pos = [pos_x, pos_y];
-        let (ancho, _) = estimar_tamano_del_nodo(&nodo.title, nodo.tags.len());
+        let (ancho, _) =
+            estimar_tamano_del_nodo(&nodo.title, nodo.tags.len(), nodo.parent_id.is_none());
         let hijos = nodo.children.clone();
         let plegado = nodo.collapsed;
 
@@ -442,7 +534,8 @@ pub fn caja_del_mapa(proyecto: &Proyecto) -> Option<egui::Rect> {
             continue;
         }
 
-        let (ancho, alto) = estimar_tamano_del_nodo(&nodo.title, nodo.tags.len());
+        let (ancho, alto) =
+            estimar_tamano_del_nodo(&nodo.title, nodo.tags.len(), nodo.parent_id.is_none());
         let centro = Pos2::new(nodo.pos[0], nodo.pos[1]);
         let del_nodo = egui::Rect::from_center_size(centro, egui::Vec2::new(ancho, alto));
 
@@ -468,7 +561,8 @@ pub fn caja_del_mapa(proyecto: &Proyecto) -> Option<egui::Rect> {
 /// # Devuelve
 /// El arco, en unidades del lienzo, que hay que reservarle sobre la circunferencia.
 fn arco_propio_del_nodo(nodo: &crate::model::Nodo) -> f32 {
-    let (ancho, _) = estimar_tamano_del_nodo(&nodo.title, nodo.tags.len());
+    let (ancho, _) =
+        estimar_tamano_del_nodo(&nodo.title, nodo.tags.len(), nodo.parent_id.is_none());
     ancho + SEPARACION_VERTICAL
 }
 
@@ -759,7 +853,8 @@ const VUELTAS_DE_BUSQUEDA_DE_HUECO: usize = 8;
 
 /// La caja que ocupa la tarjeta de un nodo en coordenadas del lienzo.
 fn caja_del_nodo(nodo: &crate::model::Nodo) -> egui::Rect {
-    let (ancho, alto) = estimar_tamano_del_nodo(&nodo.title, nodo.tags.len());
+    let (ancho, alto) =
+        estimar_tamano_del_nodo(&nodo.title, nodo.tags.len(), nodo.parent_id.is_none());
     egui::Rect::from_center_size(
         Pos2::new(nodo.pos[0], nodo.pos[1]),
         egui::Vec2::new(ancho, alto),
@@ -776,8 +871,8 @@ fn caja_del_nodo(nodo: &crate::model::Nodo) -> egui::Rect {
 /// - `arrastrado`: el nodo que se acaba de soltar.
 ///
 /// # Devuelve
-/// El nodo de debajo, o `None` si el centro cae en el vacío. Si caen varios, el primero por
-/// orden de identificador, para que el resultado no dependa del orden de una tabla hash.
+/// El nodo de debajo, o `None` si el centro cae en el vacío. Si caen varios, el que se dibuja
+/// encima, como en [`nodo_en_el_punto`].
 pub fn nodo_bajo_el_centro(proyecto: &Proyecto, arrastrado: Uuid) -> Option<Uuid> {
     let centro = caja_del_nodo(proyecto.nodes.get(&arrastrado)?).center();
     nodo_en_el_punto(proyecto, [centro.x, centro.y], Some(arrastrado))
@@ -791,8 +886,10 @@ pub fn nodo_bajo_el_centro(proyecto: &Proyecto, arrastrado: Uuid) -> Option<Uuid
 /// - `excluido`: un nodo que no cuenta, como el que se está arrastrando.
 ///
 /// # Devuelve
-/// El primero por orden de identificador, para que el resultado no dependa del orden de una
-/// tabla hash; `None` si el punto cae en el vacío.
+/// Si varias tarjetas contienen el punto, la que se dibuja encima: el lienzo las pinta por
+/// orden de identificador, así que es la última en ese orden. Es la misma que elige el clic
+/// izquierdo; con la primera, el clic derecho abría el menú de la tarjeta de debajo. `None`
+/// si el punto cae en el vacío.
 pub fn nodo_en_el_punto(
     proyecto: &Proyecto,
     punto: [f32; 2],
@@ -804,8 +901,9 @@ pub fn nodo_en_el_punto(
         .nodes
         .iter()
         .filter(|(id, _)| Some(**id) != excluido && !ocultos.contains(id))
-        .find(|(_, nodo)| caja_del_nodo(nodo).contains(punto))
+        .filter(|(_, nodo)| caja_del_nodo(nodo).contains(punto))
         .map(|(id, _)| *id)
+        .next_back()
 }
 
 /// Posición libre junto al nodo `destino`, lo más cerca posible de `punto`.

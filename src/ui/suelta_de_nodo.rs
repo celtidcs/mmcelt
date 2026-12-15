@@ -280,7 +280,8 @@ pub fn explicacion_si_no_se_puede(opcion: OpcionDeSuelta) -> Option<Texto> {
         OpcionDeSuelta::HacerHijo => Some(Texto::SueltaNoSePuedeHacerHijo),
         OpcionDeSuelta::HacerHermano => Some(Texto::SueltaNoSePuedeHacerHermano),
         OpcionDeSuelta::Conectar => Some(Texto::SueltaNoSePuedeConectar),
-        OpcionDeSuelta::MoverSinTapar | OpcionDeSuelta::Cancelar => None,
+        OpcionDeSuelta::MoverSinTapar => Some(Texto::SueltaNoSePuedeMover),
+        OpcionDeSuelta::Cancelar => None,
     }
 }
 
@@ -338,9 +339,9 @@ fn elegir(app: &mut AplicacionMapaMental, suelta: &SueltaPendiente, opcion: Opci
     app.lienzo_mut().actualizar_vista().suelta_pendiente = None;
     let resultado = resolver(app.mapa_mut().proyecto_para_editar(), suelta, opcion);
     app.lienzo_mut().invalidar_indice_espacial();
-    if resultado.is_err() {
-        let explicacion =
-            explicacion_si_no_se_puede(opcion).unwrap_or(Texto::SueltaNoSePuedeHacerHijo);
+    // Cada opción da su propio motivo. Antes, la que no tenía uno tomaba prestado el de
+    // «Hacer hijo», que hablaba de algo que la persona no había pedido.
+    if let (Err(_), Some(explicacion)) = (resultado, explicacion_si_no_se_puede(opcion)) {
         app.establecer_estado(explicacion.en(app.idioma()));
     }
 }

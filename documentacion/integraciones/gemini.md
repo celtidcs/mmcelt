@@ -8,9 +8,11 @@ conversación, permisos ni herramientas.
 Qué conecta MMCelt hoy
 
 El programa se conecta con tres agentes oficiales de consola: Claude Code, Codex CLI y Antigravity
-CLI (agy). Google ha sustituido Gemini CLI por Antigravity CLI. Lo que esta
-guía cuenta sobre el entorno gráfico antiguo de Antigravity se conserva únicamente como referencia
-histórica de cómo funcionaba esa plataforma, que ya no se conecta desde MMCelt. El motivo está en el
+CLI (agy). Google ha sustituido Gemini CLI por Antigravity CLI: el 19 de mayo de 2026 anunció que,
+desde el 18 de junio de 2026, Gemini CLI deja de atender a las cuentas personales y solo sigue
+disponible con claves de API de pago y licencias de empresa
+(https://developers.googleblog.com/en/an-important-update-transitioning-gemini-cli-to-antigravity-cli/).
+El entorno gráfico antiguo de Antigravity ya no se conecta desde MMCelt; el motivo está en el
 apartado «Conectarlo con tu IA» del README.md de la raíz del repositorio.
 
 Con Antigravity CLI (agy), «Enviar a...» abre la consola interactiva con el expediente; usa el MCP
@@ -20,11 +22,10 @@ conversación sigue en el navegador.
 
 Acceso con cuenta normal de Google
 
-A diferencia de clientes anteriores que requerían una clave de API o cuentas autorizadas especiales,
-Antigravity CLI (agy) admite el inicio de sesión interactivo con una cuenta personal estándar de
-Google. No hace falta configurar claves de API en Google AI Studio ni utilizar cuentas de pago. MMCelt
-se integra con Antigravity CLI preparando el envío, redactando el expediente y vigilando la actividad
-en el mapa.
+Según la guía de instalación de Google, Antigravity CLI (agy) admite el inicio de sesión en el
+navegador con una cuenta personal de Google, y usar una clave de API de Gemini en su lugar es
+opcional (https://antigravity.google/docs/install). MMCelt no pide ninguna clave: se integra con
+Antigravity CLI preparando el envío, redactando el expediente y vigilando la actividad en el mapa.
 
 Preparación común para los clientes locales
 
@@ -34,12 +35,13 @@ Conecta Antigravity CLI (agy) y después cierra por completo la consola y vuelve
 configuración MCP se carga al arrancar.
 
 MMCelt registra su propio ejecutable con la opción --mcp-server en el archivo mcp_config.json de
-Antigravity y limita el acceso mediante la variable MMCELT_WORKSPACE. La documentación oficial de
-Google Antigravity contempla dos ubicaciones para este registro: la configuración global en la
-carpeta de configuración del usuario, que es la gestionada por MMCelt, y la configuración local
-por espacio de trabajo en la carpeta .agents del proyecto. MMCelt configura la ubicación global
-para asegurar la disponibilidad en todas las sesiones y no pide claves de API ni elige el modelo:
-utiliza la sesión autenticada con tu cuenta de Google.
+Antigravity y limita el acceso mediante la variable MMCELT_WORKSPACE. La guía de Google para pasar de
+Gemini CLI a Antigravity CLI contempla dos ubicaciones para este registro: la global, en
+.gemini/config/mcp_config.json dentro de tu carpeta personal, que es la que gestiona MMCelt, y la del
+espacio de trabajo, en .agents/mcp_config.json dentro del proyecto
+(https://antigravity.google/docs/cli/gcli-migration). MMCelt configura la ubicación global para
+asegurar la disponibilidad en todas las sesiones y no pide claves de API ni elige el modelo: utiliza
+la sesión autenticada con tu cuenta de Google.
 
 Con Antigravity CLI, MMCelt solo trabaja
 con la cuenta por defecto. Claude Code y Codex CLI permiten tener varias cuentas, cada una en su
@@ -47,11 +49,14 @@ carpeta, y elegirla con una variable de entorno; agy no documenta nada parecido 
 configuración de la misma carpeta. Por eso en la ventana de conexiones no se pueden añadir cuentas
 de agy a mano: no se usarían ni al conectar ni al abrir la consola.
 
+La casilla «Permitir que el agente use las herramientas de MMCelt sin preguntar» de la ventana de
+conexiones no cambia nada en Antigravity CLI: solo escribe permisos en Codex CLI y en Claude Code.
+
 Antigravity CLI: MMCelt abre la consola
 
 No hace falta abrirla antes. Elige «Enviar a... → Antigravity CLI (agy)», revisa el prompt y pulsa
-«Iniciar en consola». MMCelt guarda el mapa, genera el archivo _AI.md, escribe el expediente en
-.mmcelt/sesiones/<sesión>/inicio.md, abre Antigravity CLI con la opción -i en la carpeta del proyecto y
+«Iniciar en consola». MMCelt guarda el mapa, genera el archivo _AI.md, escribe el expediente del envío
+en su carpeta, dentro de la carpeta visible «Trabajo con agentes», abre Antigravity CLI con la opción -i en la carpeta del proyecto y
 activa la vigilancia. A partir de ahí sigues escribiendo en esa terminal.
 
 Pide al agente que empiece por mmcelt_workspace_info, lea el mapa y consulte las correcciones humanas

@@ -32,33 +32,42 @@
 
 mod ai_bridge;
 mod ai_export;
+mod apertura_en_segundo_plano;
 mod aplicacion;
 mod autoguardado;
 mod aviso_de_version;
 mod bloqueo_por_agente;
 mod busqueda;
+mod busqueda_de_agentes;
 mod carga_en_segundo_plano;
+/// Carpeta visible para la persona en la carpeta de trabajo: léame, envíos y copias de seguridad.
+mod carpeta_de_trabajo;
 mod cierre_con_cambios;
 mod conectores;
 mod configuracion_agente_proyecto;
+mod consola_del_agente;
 mod consola_windows;
 mod devolucion_agentes;
 mod envio_agente;
 mod envio_agente_comando;
 mod error;
 mod escaner_repositorio;
+mod escritura_xml;
 mod exportacion_freemind;
 mod exportacion_freemind_comando;
 mod exportacion_opml;
 mod exportacion_opml_comando;
 mod guardado_como;
+mod guardado_en_segundo_plano;
 mod historial;
+mod inspeccion;
 mod lanzador_agentes;
 mod layout;
 mod mcp_server;
 mod model;
 mod plantillas;
 mod preferencias;
+mod preparacion_del_envio;
 mod proyecto_trabajo;
 mod proyectos;
 mod respaldo;
@@ -66,6 +75,7 @@ mod sesiones_agentes;
 mod storage;
 mod textos;
 mod theme;
+mod trabajador_unico;
 mod traslado;
 mod ui;
 mod version;
@@ -76,10 +86,15 @@ mod vigilante;
 #[cfg(test)]
 mod arnes_interfaz;
 
+pub(crate) use aplicacion::AccionSobreElMapa;
 use aplicacion::AplicacionMapaMental;
 
 /// Argumento que arranca el ejecutable como servidor MCP en lugar de como aplicación.
 const ARGUMENTO_SERVIDOR_MCP: &str = "--mcp-server";
+
+/// Argumento que arranca la aplicación entera sin ventana, gobernada por JSON en la entrada y la
+/// salida estándar, para que un agente la pruebe como lo haría una persona.
+const ARGUMENTO_INSPECCION: &str = "--inspeccion";
 
 /// Píxeles del icono de la ventana, sin comprimir.
 ///
@@ -91,6 +106,12 @@ const ICONO_RGBA: &[u8] = include_bytes!("../assets/icono/mmcelt-64.rgba");
 
 /// Lado del icono de la ventana, en píxeles.
 const ICONO_LADO: u32 = 64;
+
+/// Tamaño con el que se abre la ventana, en puntos de la interfaz: ancho y alto.
+const TAMANO_INICIAL_DE_LA_VENTANA: [f32; 2] = [1280.0, 800.0];
+
+/// Lo más que se puede encoger la ventana, en puntos de la interfaz: ancho y alto.
+const TAMANO_MINIMO_DE_LA_VENTANA: [f32; 2] = [800.0, 500.0];
 
 /// Construye el icono que Windows muestra en la barra de título y en la barra de tareas.
 ///
@@ -108,19 +129,46 @@ fn icono_de_la_ventana() -> egui::IconData {
     }
 }
 
+/// Compone el título de la ventana: el nombre del programa con su versión, en el idioma dado.
+///
+/// La versión va en el título porque identifica la compilación incluso con varias instancias
+/// abiertas a la vez, sin tener que entrar en ningún menú. Lo usa también el modo de inspección,
+/// que no abre ventana pero informa del título que tendría.
+///
+/// # Parámetros
+/// - `idioma`: idioma de la interfaz.
+pub(crate) fn titulo_de_la_ventana(idioma: textos::Idioma) -> String {
+    textos::Texto::TituloDeLaVentana
+        .en(idioma)
+        .replacen("{}", version::VERSION, 1)
+}
+
 /// Punto de entrada principal.
 ///
-/// El mismo ejecutable sirve para dos cosas:
+/// El mismo ejecutable sirve para varias cosas:
 ///
 /// - **Sin argumentos**: abre la aplicación de escritorio.
 /// - **Con `--mcp-server`**: se comporta como servidor del Model Context Protocol,
 ///   hablando JSON-RPC por la entrada y la salida estándar.
+/// - **Con `--inspeccion --carpeta <ruta>`**: ejecuta la aplicación entera sin ventana y la
+///   deja gobernar por JSON, una petición por línea (ver `documentacion/inspeccion.md`).
+/// - **Con `--esperar-encargo --carpeta <raíz> --agente <agente>`**: espera, sin ventana, el
+///   siguiente encargo de la persona para un agente que ya tiene su consola abierta.
+/// - **Con `--anotar-hilo --carpeta <raíz>`**: anota la conversación de Codex que la ejecuta.
 ///
 /// Ese segundo modo es lo que permite conectar MMCelt con un agente de IA **sin instalar
 /// nada más**: lo que se registra en el agente es este mismo binario. Un servidor
 /// separado en otro lenguaje obligaría a que el equipo de destino tuviera ese lenguaje
 /// instalado, lo que estropea el caso de pasarle la aplicación a otra persona.
 fn main() -> eframe::Result<()> {
+    // El paso intermedio de la consola de un agente va antes que todo: detrás de su argumento
+    // vienen los del agente, que pueden contener los de cualquier otro modo, y pueden no ser
+    // UTF-8 válido.
+    let argumentos_del_sistema: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    if consola_del_agente::es_el_paso_intermedio(&argumentos_del_sistema) {
+        std::process::exit(consola_del_agente::ejecutar(&argumentos_del_sistema));
+    }
+
     let argumentos: Vec<String> = std::env::args().collect();
 
     // `--version` responde por consola y termina. Sirve para comprobar qué es un
@@ -138,16 +186,41 @@ fn main() -> eframe::Result<()> {
         std::process::exit(mcp_server::ejecutar());
     }
 
-    // La versión va en el título de la ventana: identifica la compilación incluso con
-    // varias instancias abiertas a la vez, sin tener que entrar en ningún menú.
-    let titulo = format!("MMCelt v{} - Mapas Mentales para IA", version::VERSION);
+    if argumentos
+        .iter()
+        .any(|a| a == lanzador_agentes::escucha::ARGUMENTO_ESPERAR_ENCARGO)
+    {
+        // La espera la deja el agente en segundo plano: no abre ventana y termina al llegar un
+        // encargo nuevo, imprimiendo su ruta.
+        std::process::exit(lanzador_agentes::escucha::ejecutar_la_espera(&argumentos));
+    }
+
+    if argumentos
+        .iter()
+        .any(|a| a == lanzador_agentes::escucha::ARGUMENTO_ANOTAR_HILO)
+    {
+        // Codex anota su conversación para que los encargos siguientes se le encolen en ella.
+        std::process::exit(lanzador_agentes::escucha::ejecutar_la_anotacion(
+            &argumentos,
+        ));
+    }
+
+    if argumentos.iter().any(|a| a == ARGUMENTO_INSPECCION) {
+        // Tampoco aquí se abre ventana ni se usa la GPU: la aplicación se dibuja en memoria y
+        // el proceso termina cuando se cierra su entrada o se le pide salir.
+        std::process::exit(inspeccion::ejecutar(&argumentos));
+    }
+
+    // El título sale en el idioma que el usuario tiene elegido; la ventana aún no existe, así
+    // que se lee directamente de sus preferencias.
+    let titulo = titulo_de_la_ventana(preferencias::idioma_elegido());
 
     let opciones_de_ventana = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(&titulo)
             .with_icon(icono_de_la_ventana())
-            .with_inner_size([1280.0, 800.0])
-            .with_min_inner_size([800.0, 500.0])
+            .with_inner_size(TAMANO_INICIAL_DE_LA_VENTANA)
+            .with_min_inner_size(TAMANO_MINIMO_DE_LA_VENTANA)
             .with_active(true),
         ..Default::default()
     };
@@ -312,13 +385,16 @@ mod tests {
         Espero que te sea de utilidad.
         "#;
 
-        let importado = ai_bridge::importar_de_texto_de_ia(respuesta_de_ejemplo);
+        let importado = ai_bridge::importar_de_texto_de_ia(
+            respuesta_de_ejemplo,
+            crate::textos::Idioma::Espanol,
+        );
         assert!(
             importado.is_ok(),
             "la importación debería funcionar: {:?}",
             importado.err()
         );
-        let proyecto = importado.unwrap();
+        let proyecto = importado.unwrap().proyecto;
 
         assert_eq!(proyecto.title, "Ecosistema Drone Autónomo");
         assert_eq!(

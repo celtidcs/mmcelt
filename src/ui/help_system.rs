@@ -5,7 +5,7 @@
 //! - **Panel de Ayuda Extensa a la Derecha**: Guías detalladas sobre qué hace cada opción,
 //!   por dónde continuar, opciones disponibles y mejores prácticas.
 
-use crate::textos::Idioma;
+use crate::textos::{Idioma, Texto, MARCADOR_DE_MINUTOS_DE_AUTOGUARDADO};
 use crate::ui::ayuda_textos;
 
 /// Tema estable que enlaza una ayuda breve de la interfaz con su guía extensa traducida.
@@ -147,4 +147,63 @@ impl TemaDeAyuda {
     pub fn guia_completa(&self, idioma: Idioma) -> &'static str {
         ayuda_textos::guia_de(*self, idioma)
     }
+}
+
+/// Resumen del tema con el intervalo de autoguardado que el usuario tiene elegido.
+///
+/// El de «Guardado y recuperación» cita ese intervalo, que se puede cambiar: decir siempre «cada
+/// dos minutos» era falso en cuanto se cambiaba.
+///
+/// # Parámetros
+/// - `tema`: el tema de ayuda.
+/// - `idioma`: el del usuario.
+/// - `minutos`: el intervalo elegido; cero si el autoguardado está desactivado.
+///
+/// # Devuelve
+/// El resumen listo para pintar.
+pub fn resumen_con_intervalo(tema: TemaDeAyuda, idioma: Idioma, minutos: u64) -> String {
+    con_intervalo_de_autoguardado(tema.resumen_de_galleta(idioma), idioma, minutos)
+}
+
+/// Guía del tema con el intervalo de autoguardado que el usuario tiene elegido.
+///
+/// # Parámetros
+/// - `tema`: el tema de ayuda.
+/// - `idioma`: el del usuario.
+/// - `minutos`: el intervalo elegido; cero si el autoguardado está desactivado.
+///
+/// # Devuelve
+/// La guía en Markdown, lista para pintar.
+pub fn guia_con_intervalo(tema: TemaDeAyuda, idioma: Idioma, minutos: u64) -> String {
+    con_intervalo_de_autoguardado(tema.guia_completa(idioma), idioma, minutos)
+}
+
+/// Pone el intervalo de autoguardado donde el texto lleva su marcador.
+///
+/// Con el autoguardado desactivado no hay intervalo que citar: cada línea que lo citaba se
+/// sustituye entera por la frase que dice que está desactivado.
+///
+/// # Parámetros
+/// - `texto`: el resumen o la guía, tal como salen del catálogo de la ayuda.
+/// - `idioma`: el del usuario.
+/// - `minutos`: el intervalo elegido; cero si el autoguardado está desactivado.
+fn con_intervalo_de_autoguardado(texto: &str, idioma: Idioma, minutos: u64) -> String {
+    if !texto.contains(MARCADOR_DE_MINUTOS_DE_AUTOGUARDADO) {
+        return texto.to_string();
+    }
+    if minutos > 0 {
+        return texto.replace(MARCADOR_DE_MINUTOS_DE_AUTOGUARDADO, &minutos.to_string());
+    }
+    let desactivado = Texto::AyudaAutoguardadoDesactivado.en(idioma);
+    texto
+        .split('\n')
+        .map(|linea| {
+            if linea.contains(MARCADOR_DE_MINUTOS_DE_AUTOGUARDADO) {
+                desactivado
+            } else {
+                linea
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
