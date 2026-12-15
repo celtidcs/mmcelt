@@ -104,7 +104,8 @@ use std::path::{Path, PathBuf};
 /// Por este orden:
 ///
 /// 1. De la inyección de entorno `MMCELT_IDIOMA`, si trae un idioma que el programa habla (la
-///    usan las pruebas del sistema).
+///    usan las pruebas del sistema). En las pruebas unitarias, el idioma fijo de las pruebas
+///    manda por delante de todo.
 /// 2. Del idioma del documento para la IA del proyecto de `MMCELT_WORKSPACE`, guardado en su
 ///    `.mmcelt/configuracion-agente.json`. Es el mismo que usa la aplicación al enviar el mapa a
 ///    un agente, así que el agente recibe todo en una sola lengua.
@@ -133,6 +134,11 @@ pub(crate) fn idioma_del_usuario() -> Idioma {
     let inyectado = std::env::var(VARIABLE_DEL_IDIOMA_INYECTADO)
         .ok()
         .and_then(|variable| idioma_desde_cadena(&variable));
+    // En las pruebas unitarias manda siempre el idioma de las pruebas, por delante de la
+    // variable: ni el entorno, ni las preferencias, ni el idioma del equipo que las ejecuta
+    // cambian lo que responde el servidor.
+    #[cfg(test)]
+    let inyectado = Some(crate::textos::idioma_en_las_pruebas::IDIOMA).or(inyectado);
     // Con un idioma inyectado no se lee nada del disco: el resultado de las pruebas no puede
     // depender de las preferencias de quien las ejecuta.
     super::idioma::elegir_idioma_del_servidor(inyectado, || {

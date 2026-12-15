@@ -6,6 +6,10 @@ El historial empieza en la 0.7.0, que es la primera versión que se publicó. La
 
 Cómo se numeran las versiones. El último número sube cuando se corrige un defecto sin añadir nada nuevo, y en este proyecto sube con cada arreglo que se confirma, se publique o no; por eso hay números que nunca llegan a una descarga. El número del medio sube cuando aparece una funcionalidad nueva o cambia una pieza de fondo aunque no se vea, como el motor gráfico. El primer número subirá cuando se rompa la compatibilidad hacia fuera: que un mapa .mmcelt guardado siga abriéndose igual, que un agente ya conectado por MCP siga funcionando y que la configuración que MMCelt escribió en un agente siga sirviendo. Mientras el primer número sea 0, ese compromiso no está dado, porque el estándar considera las versiones 0.y.z desarrollo inicial. La 1.0.0 llegará cuando el formato y el protocolo se declaren estables. Una prueba del proyecto comprueba que la versión declarada en Cargo.toml tiene su entrada en este historial.
 
+Versión 0.18.1 — 2026-12-15
+
+Corrige el fallo que impidió publicar la 0.18.0 y no cambia el comportamiento del programa. Cuando no hay preferencias guardadas, el servidor MCP de MMCelt habla el idioma del sistema, y algunas pruebas comprobaban sus mensajes en castellano sin fijar antes el idioma: en un Windows en inglés, como el que usa la integración continua de GitHub, fallaban. Ahora esas pruebas fijan el idioma que comprueban y la batería da el mismo resultado sea cual sea el idioma del sistema. La 0.18.0 llegó a etiquetarse, pero no tiene ejecutables publicados: lo que se cuenta para ella, más abajo, llega con esta versión.
+
 Versión 0.18.0 — 2026-12-15
 
 Lo que se hace con los agentes queda ordenado para la persona. Dentro de la carpeta de trabajo aparece una carpeta visible, «Trabajo con agentes» en español, con su nombre y el de lo que contiene en el idioma de la interfaz; si se cambia de idioma, se sigue usando la que ya existía. Lleva un léame que explica cada cosa, un historial de encargos en texto plano, una carpeta por cada envío y las copias de seguridad de los mapas. La carpeta oculta .mmcelt sigue siendo solo del programa.

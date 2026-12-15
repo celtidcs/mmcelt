@@ -190,8 +190,12 @@ impl Idioma {
     /// El idioma del sistema, o el castellano si el sistema no lo dice o si es uno de los
     /// que el programa no habla. El castellano es el idioma en que se escribió MMCelt y
     /// sigue siendo el respaldo.
+    ///
+    /// En las pruebas no pregunta al sistema: usa la etiqueta fija de las pruebas, o la que una
+    /// prueba simule, para que el resultado de la batería no dependa del idioma del equipo que
+    /// la ejecuta.
     pub fn del_sistema() -> Idioma {
-        etiqueta_del_sistema()
+        etiqueta_declarada_por_el_sistema()
             .as_deref()
             .and_then(Idioma::desde_etiqueta_del_sistema)
             .unwrap_or(Idioma::Espanol)
@@ -259,6 +263,80 @@ pub(crate) fn etiqueta_del_sistema() -> Option<String> {
         .iter()
         .find_map(|nombre| std::env::var(nombre).ok())
         .filter(|valor| !valor.is_empty())
+}
+
+/// La etiqueta con que [`Idioma::del_sistema`] decide el idioma: la que declara el sistema
+/// operativo.
+#[cfg(not(test))]
+fn etiqueta_declarada_por_el_sistema() -> Option<String> {
+    etiqueta_del_sistema()
+}
+
+/// En las pruebas, la etiqueta de [`idioma_en_las_pruebas`] y nunca la del equipo: así el
+/// idioma de primer arranque, y todo lo que se compone con él, sale igual en cualquier máquina.
+#[cfg(test)]
+fn etiqueta_declarada_por_el_sistema() -> Option<String> {
+    idioma_en_las_pruebas::etiqueta_del_hilo()
+}
+
+/// El idioma de la batería de pruebas, independiente del idioma del equipo que la ejecuta.
+///
+/// Sin esto, la batería daba resultados distintos según la configuración regional de la máquina:
+/// sin preferencias guardadas, la aplicación y el servidor MCP hablan el idioma del sistema, y
+/// las pruebas escritas con los textos en castellano fallaban en un equipo en inglés.
+///
+/// Las pruebas hablan siempre [`IDIOMA`]. Una prueba puede simular, solo en su propio hilo, que
+/// el sistema declara otra etiqueta con [`simular_sistema_en`]; las que corren a la vez no se
+/// enteran, porque no se toca el entorno del proceso.
+#[cfg(test)]
+pub(crate) mod idioma_en_las_pruebas {
+    use super::Idioma;
+    use std::cell::Cell;
+
+    /// El idioma en que se escribieron las pruebas: el castellano, idioma de origen de MMCelt y
+    /// respaldo de [`Idioma::del_sistema`].
+    pub(crate) const IDIOMA: Idioma = Idioma::Espanol;
+
+    /// La etiqueta del sistema que corresponde a [`IDIOMA`].
+    pub(crate) const ETIQUETA: &str = "es-ES";
+
+    thread_local! {
+        /// La etiqueta que el «sistema» declara al hilo actual. Si faltara, se preguntaría al
+        /// sistema de verdad; cada hilo empieza con [`ETIQUETA`].
+        static ETIQUETA_DEL_HILO: Cell<Option<&'static str>> = const { Cell::new(Some(ETIQUETA)) };
+    }
+
+    /// La etiqueta que el «sistema» declara al hilo actual.
+    pub(super) fn etiqueta_del_hilo() -> Option<String> {
+        ETIQUETA_DEL_HILO
+            .with(Cell::get)
+            .map(str::to_owned)
+            .or_else(super::etiqueta_del_sistema)
+    }
+
+    /// Simula, solo en el hilo actual, que el sistema operativo declara `etiqueta`.
+    ///
+    /// # Devuelve
+    /// La simulación: mientras viva, [`Idioma::del_sistema`] decide con `etiqueta`; al soltarla,
+    /// el hilo vuelve a la etiqueta que tenía, también si la prueba falla.
+    pub(crate) fn simular_sistema_en(etiqueta: &'static str) -> SistemaSimulado {
+        SistemaSimulado {
+            anterior: ETIQUETA_DEL_HILO.with(|actual| actual.replace(Some(etiqueta))),
+        }
+    }
+
+    /// Una etiqueta del sistema simulada en el hilo actual; al soltarse, vuelve la anterior.
+    #[must_use = "la simulación acaba en cuanto se suelta"]
+    pub(crate) struct SistemaSimulado {
+        /// La etiqueta que declaraba el hilo antes de la simulación.
+        anterior: Option<&'static str>,
+    }
+
+    impl Drop for SistemaSimulado {
+        fn drop(&mut self) {
+            ETIQUETA_DEL_HILO.with(|actual| actual.set(self.anterior));
+        }
+    }
 }
 
 /// Marcador del intervalo de autoguardado en los textos de la ayuda.

@@ -1,6 +1,6 @@
 [package]
 name = "mmcelt"
-version = "0.18.0"
+version = "0.18.1"
 edition = "2021"
 # Versión mínima de Rust: la que declaran egui y eframe 0.37 en su propio Cargo.toml. Con un Rust
 # anterior, cargo se niega a compilar con un error que lo dice, en lugar de fallar más adelante.

@@ -26525,6 +26525,124 @@ fn las_pruebas_no_dependen_de_la_configuracion_de_quien_las_ejecuta() {
     }
 }
 
+/// Las pruebas no dependen del idioma del equipo que las ejecuta.
+///
+/// ## El defecto que vigila
+///
+/// Sin preferencias guardadas, la aplicación y el servidor MCP hablan el idioma del sistema
+/// operativo, y las pruebas comprueban textos en castellano. En un equipo configurado en inglés,
+/// dos pruebas del servidor que pasaban en uno en castellano fallaban: «no existe en el disco»
+/// llegaba como «does not exist on disk». La batería certificaba el idioma de la máquina, no el
+/// programa.
+///
+/// ## Qué comprueba
+///
+/// Simula, solo en este hilo, un sistema en inglés, y exige:
+///
+/// 1. Que la simulación surte efecto: el idioma de primer arranque pasa a ser el inglés. Sin
+///    esto, lo demás pasaría sin comprobar nada.
+/// 2. Que el servidor MCP sigue respondiendo en el idioma de las pruebas, con el aviso de una
+///    carpeta de trabajo inexistente, que es uno de los dos que fallaban.
+/// 3. Que `idioma_del_usuario` fija el idioma de las pruebas antes de acudir a las
+///    preferencias. Se mira en el fuente porque el idioma leído del disco se recuerda para
+///    todo el proceso: sin la fijación, el resultado del punto 2 dependería de qué prueba
+///    llegara antes a esa memoria.
+///
+/// Si una ruta del servidor vuelve a componer con el idioma del sistema, el punto 2 sale en
+/// inglés y la prueba se pone en rojo en cualquier equipo, no solo en uno en inglés.
+#[test]
+fn las_pruebas_no_dependen_del_idioma_del_equipo_que_las_ejecuta() {
+    use crate::textos::idioma_en_las_pruebas::{simular_sistema_en, ETIQUETA, IDIOMA};
+    use crate::textos::TextoAgente;
+
+    /// Etiqueta de un sistema configurado en un idioma distinto del de las pruebas.
+    const ETIQUETA_DE_OTRO_SISTEMA: &str = "en-US";
+
+    // Lo que no depende de la plantilla: el tramo fijo del aviso, entre la carpeta y la variable.
+    let tramo_fijo = |idioma: Idioma| -> &'static str {
+        TextoAgente::EspacioInexistente
+            .en(idioma)
+            .split("{carpeta}")
+            .nth(1)
+            .and_then(|resto| resto.split("{variable}").next())
+            .expect("el aviso lleva la carpeta antes que la variable")
+    };
+
+    assert_eq!(
+        Idioma::desde_etiqueta_del_sistema(ETIQUETA),
+        Some(IDIOMA),
+        "la etiqueta fija de las pruebas tiene que corresponder a su idioma"
+    );
+    assert_eq!(
+        Idioma::del_sistema(),
+        IDIOMA,
+        "sin simulación, las pruebas ven el sistema en su propio idioma"
+    );
+    let otro = Idioma::desde_etiqueta_del_sistema(ETIQUETA_DE_OTRO_SISTEMA)
+        .expect("el programa habla el idioma del otro sistema");
+    assert_ne!(otro, IDIOMA, "el otro sistema tiene que hablar otro idioma");
+    assert_ne!(
+        tramo_fijo(otro),
+        tramo_fijo(IDIOMA),
+        "el aviso tiene que distinguir los dos idiomas"
+    );
+
+    let _espacio = aislar_espacio_mcp("idioma_del_equipo");
+    let carpeta_inexistente = _espacio.carpeta.join("no_existe");
+    fijar_espacio_mcp_de_prueba(Some(carpeta_inexistente));
+    let simulado = simular_sistema_en(ETIQUETA_DE_OTRO_SISTEMA);
+
+    assert_eq!(
+        crate::preferencias::Preferencias::primer_arranque().idioma,
+        otro,
+        "la simulación no llega al idioma de primer arranque: la prueba no comprobaría nada"
+    );
+    let respuesta = procesar_peticion(
+        &serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": "mmcelt_create_mindmap",
+                "arguments": {
+                    "file_path": "mapa.mmcelt",
+                    "title": "Intento",
+                    "mindmap_data": { "root_node": { "title": "raíz" } }
+                }
+            }
+        })
+        .to_string(),
+    )
+    .expect("el servidor debería responder");
+    drop(simulado);
+
+    assert!(
+        respuesta.contains(tramo_fijo(IDIOMA)) && !respuesta.contains(tramo_fijo(otro)),
+        "con el sistema en {otro:?}, el servidor tiene que seguir hablando {IDIOMA:?}: {respuesta}"
+    );
+    assert_eq!(
+        Idioma::del_sistema(),
+        IDIOMA,
+        "al soltar la simulación, el hilo vuelve al idioma de las pruebas"
+    );
+
+    let fuente = sin_comentarios(include_str!("mcp_server/operaciones.rs"));
+    let inicio = fuente
+        .find("fn idioma_del_usuario")
+        .expect("`idioma_del_usuario` debería existir en `mcp_server/operaciones.rs`");
+    let cuerpo = &fuente[inicio..];
+    let cuerpo = &cuerpo[..cuerpo
+        .find("\n}")
+        .expect("el cuerpo de `idioma_del_usuario` debería cerrarse")];
+    let fijacion = cuerpo.find("idioma_en_las_pruebas::IDIOMA");
+    let disco = cuerpo.find("Preferencias::cargar");
+    assert!(
+        matches!((fijacion, disco), (Some(fijacion), Some(disco)) if fijacion < disco),
+        "`idioma_del_usuario` tiene que fijar el idioma de las pruebas antes de leer las \
+         preferencias; si no, el servidor habla en las pruebas el idioma del equipo"
+    );
+}
+
 /// MMCelt reconoce su propio documento exportado **en los seis idiomas**.
 ///
 /// ## El defecto que vigila
