@@ -74,8 +74,8 @@ inglés, francés, alemán, ruso y chino simplificado.
 
 Qué hace
 
-Es un solo archivo. El ejecutable de la versión 0.16.1 ocupa 12,60 MiB (13,21 MB) en Windows y
-16,28 MiB (17,07 MB) en Linux, y no necesita instalador, ni WebView2, ni Node, ni Python. Se copia a un lápiz de memoria y funciona.
+Es un solo archivo. El ejecutable de la versión 0.18.2 ocupa 13,40 MiB (14,05 MB) en Windows y
+17,11 MiB (17,94 MB) en Linux, y no necesita instalador, ni WebView2, ni Node, ni Python. Se copia a un lápiz de memoria y funciona.
 
 Ofrece un lienzo infinito: paneo con el botón central o derecho del ratón, zoom con la rueda centrado
 en el cursor, y disposición automática en árbol horizontal, radial o libre.
@@ -241,7 +241,7 @@ documento requisitos.md de la carpeta documentacion/infraestructura.
 
 Versión y publicación
 
-La última versión publicada es la 0.16.1, disponible en el repositorio público
+La última versión publicada es la 0.18.2, disponible en el repositorio público
 https://github.com/celtidcs/mmcelt con ejecutables para Windows y Linux en su página de publicaciones
 (Releases). Cada versión se publica después de pasar las pruebas automáticas en las dos plataformas.
 
