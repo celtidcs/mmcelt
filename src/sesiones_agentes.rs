@@ -741,8 +741,7 @@ fn resolver_ruta_del_mapa(contexto: &ContextoProyecto, ruta: &Path) -> AppResult
         contexto.resolver_relativa(ruta)?
     };
     comprobar_ruta_interior(contexto, &propuesta)?;
-    let canonica = propuesta
-        .canonicalize()
+    let canonica = crate::proyecto_trabajo::canonizacion::canonizar_tolerando_reemplazo(&propuesta)
         .map_err(|error| AppError::lectura(&propuesta, error))?;
     comprobar_ruta_interior(contexto, &canonica)?;
     if canonica.is_file() {

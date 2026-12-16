@@ -78,6 +78,8 @@ mod pruebas_sincronizacion_ampliada;
 #[path = "pruebas_conexion_de_agentes.rs"]
 mod pruebas_conexion_de_agentes;
 
+#[path = "pruebas_canonizacion_tolerante.rs"]
+mod pruebas_canonizacion_tolerante;
 #[path = "pruebas_duplicados_de_la_interfaz.rs"]
 mod pruebas_duplicados_de_la_interfaz;
 #[path = "pruebas_duplicados_de_los_agentes.rs"]
@@ -9554,7 +9556,9 @@ fn las_pantallas_de_interfaz_no_llevan_ningun_rotulo_escrito_a_mano() {
     /// Para no ser auditado, un archivo debe declararse aquí con su motivo obligatorio no vacío.
     /// Además, si algún archivo exento invoca primitivas de pintado en pantalla, la prueba salta
     /// igualmente para impedir que se cuelen componentes visuales bajo una exención técnica.
-    const ARCHIVOS_EXENTOS_NO_DIBUJAN: [(&str, &str); 140] = [
+    const ARCHIVOS_EXENTOS_NO_DIBUJAN: [(&str, &str); 142] = [
+        ("proyecto_trabajo/canonizacion.rs", "canoniza rutas tolerando un archivo que otro proceso reemplaza; los nombres de carpeta de NTFS no son rótulos; no dibuja interfaz"),
+        ("pruebas_canonizacion_tolerante.rs", "pruebas de la canonización que tolera un reemplazo en curso; los textos son datos de prueba, no rótulos"),
         ("carpeta_de_trabajo.rs", "decide los nombres de la carpeta visible para la persona y de lo que contiene; los nombres salen del catálogo; no dibuja interfaz"),
         ("carpeta_de_trabajo/copias_de_los_mapas.rs", "copia los mapas antes de que un agente los sobrescriba y poda las antiguas; el contexto del registro de errores va al log; no dibuja interfaz"),
         ("carpeta_de_trabajo/leeme.rs", "compone y escribe el léame de la carpeta visible; su texto sale del catálogo; no dibuja interfaz"),

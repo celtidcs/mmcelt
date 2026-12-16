@@ -8,6 +8,9 @@ use uuid::Uuid;
 /// Creación, solo cuando hace falta, de la carpeta de mapas que MMCelt propone por omisión.
 pub(crate) mod carpeta_por_defecto;
 
+/// Canonización que tolera un archivo que otro proceso está reemplazando.
+pub(crate) mod canonizacion;
+
 /// Versión inicial de la identidad portable de una carpeta de proyecto.
 const VERSION_CONFIGURACION_PROYECTO: u32 = 1;
 
@@ -378,7 +381,9 @@ fn contexto_nuevo_para_raiz(raiz: &Path) -> AppResult<ContextoProyecto> {
 /// contención decide sobre la ruta real y no sobre el texto.
 ///
 /// Es la única implementación: la usan el límite del proyecto y el servidor MCP, cada uno con
-/// su propio error.
+/// su propio error. El antepasado se canoniza con
+/// [`canonizacion::canonizar_tolerando_reemplazo`], para que un mapa que un agente está
+/// reemplazando en ese instante no parezca estar fuera del proyecto.
 ///
 /// # Devuelve
 /// La ruta resuelta, o `None` si ningún antepasado existe, si un tramo pendiente no tiene nombre
@@ -392,7 +397,7 @@ pub(crate) fn canonizar_hasta_ancestro_existente(ruta: &Path) -> Option<PathBuf>
         ancestro = ancestro.parent()?;
     }
 
-    let mut resultado = ancestro.canonicalize().ok()?;
+    let mut resultado = canonizacion::canonizar_tolerando_reemplazo(ancestro).ok()?;
     // Se apilaron de dentro hacia fuera, así que se devuelven al revés.
     for nombre in pendientes.iter().rev() {
         resultado.push(nombre);
